@@ -51,8 +51,15 @@ http.createServer(async (req, res) => {
       if (!rp) return send(res, r && r.status === 'error' ? 500 : 200, r && r.status === 'error' ? 'Scenario failed' : 'Accepted');
       return send(res, rp.status, typeof rp.body === 'string' ? rp.body : JSON.stringify(rp.body), rp.headers);
     }
+    // read-only list of blocked reps for scenarios still in Make (key = GATEWAY_KEY, already in those blueprints)
+    if (u.pathname === '/blocked-reps' && E.GATEWAY_KEY && u.searchParams.get('key') === E.GATEWAY_KEY) { const B = require('./blocked-reps'); const n = await B.names(); return send(res, 200, { names: n, joined: '|' + n.join('|') + '|' }); }
     // ---- admin ----
-    if (!E.ADMIN_KEY || (u.searchParams.get('key') !== E.ADMIN_KEY && req.headers['x-admin-key'] !== E.ADMIN_KEY)) return send(res, 401, { error: 'unauthorized' });
+    const given = u.searchParams.get('key') || req.headers['x-admin-key'];
+    const isAdmin = !!E.ADMIN_KEY && given === E.ADMIN_KEY;
+    // TASK_KEY: limited key for scheduled Claude tasks that cannot read Railway variables.
+    // It may run scenarios and read run logs, data stores and saved files; nothing else (no mode switches, no Google passthrough).
+    const isTask = !!E.TASK_KEY && given === E.TASK_KEY && /^\/admin\/(run\/\d+|runs\/\d+|ds\/\d+|files(\/.*)?|scenarios|green\/[A-Za-z]+)$/.test(u.pathname) && (req.method === 'GET' || /^\/admin\/(run|green)\//.test(u.pathname));
+    if (!isAdmin && !isTask) return send(res, 401, { error: 'unauthorized' });
     const body = req.method === 'POST' ? parseBody(await readBody(req), 'application/json', []) : {};
     let m;
     if (u.pathname === '/admin/scenarios') {
@@ -86,6 +93,11 @@ http.createServer(async (req, res) => {
       const method = req.method === 'POST' ? (body.method || 'PUT') : 'GET';
       return send(res, 200, await api({ url: u.searchParams.get('url'), method, body: req.method === 'POST' ? body.body : undefined, qs: body.qs }).catch((e) => ({ error: String(e.message) })));
     }
+    if ((m = /^\/admin\/green\/([A-Za-z]+)$/.exec(u.pathname))) { // Green API via wa-gateway (which holds the Green credentials)
+      const gu = new URL(`https://wa-gateway-production-3ddb70bf.up.railway.app/green/${m[1]}`); for (const [k, v] of u.searchParams) if (k !== 'key') gu.searchParams.set(k, v); gu.searchParams.set('key', E.GATEWAY_KEY || '');
+      const r = await fetch(gu, { method: req.method, headers: { 'Content-Type': 'application/json' }, body: req.method === 'POST' ? JSON.stringify(body) : undefined });
+      res.writeHead(r.status, { 'Content-Type': 'application/json' }); return res.end(await r.text());
+    }
     if (u.pathname === '/admin/blocked-reps') { const B = require('./blocked-reps'); if (u.searchParams.get('refresh') === '1') B.reset(); await B.names(); return send(res, 200, B.status()); }
     if (u.pathname === '/admin/files') return send(res, 200, store.listFiles());
     if ((m = /^\/admin\/files\/(.+)$/.exec(u.pathname))) {
@@ -116,6 +128,10 @@ http.createServer(async (req, res) => {
       const dry = u.searchParams.get('dry') !== '0';
       return send(res, 200, await runDedupe({ dry, notify: u.searchParams.get('notify') === '1', full: u.searchParams.get('full') === '1' ? true : undefined }));
     }
+    if (u.pathname === '/admin/dedupe/pinned') { // GET list / POST {"names":["..."]} – campaigns Steve asked to prioritize
+      const G = require('./guard'); if (req.method === 'POST') G.setPinned(body.names); return send(res, 200, { pinned: G.pinned() });
+    }
+    if (u.pathname === '/admin/upload-guard') return send(res, 200, store.load('jobs/upload-guard', []).slice(0, Number(u.searchParams.get('n')) || 20));
     if (u.pathname === '/admin/dedupe/runs') return send(res, 200, store.load('jobs/dedupe', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/tochat' && req.method === 'POST') return send(res, 200, await require('./modules/tochat').call(body).catch((e) => ({ error: String(e.message) })));
     return send(res, 404, { error: 'not found' });
@@ -143,6 +159,13 @@ async function runDedupe({ dry, notify, full }) {
 setInterval(() => {
   const mode = (E.DEDUPE_MODE || 'live').toLowerCase(); if (mode === 'off' || dedupeBusy) return;
   const D = require('./dedupe'); const now = new Date();
+  const G = require('./guard');
+  if (scheduler.due(G.MORNING_SCHEDULE, scheduler.lastRun('job_pinned_ask'), now)) {
+    scheduler.markRun('job_pinned_ask', now.toISOString());
+    const wa = scenarios.all()['9900449'];
+    G.morningMessage().then((msg) => wa && mode !== 'dry' && enqueue(wa, { type: 'manual', body: { phone: E.DEDUPE_ALERT_PHONE || '972544604246', message: msg }, input: { phone: E.DEDUPE_ALERT_PHONE || '972544604246', message: msg } }, { dry: false })).catch((e) => log({ ev: 'pinned_ask_err', err: String(e.message) }));
+  }
+  if (scheduler.due(D.FULL_SCHEDULE, scheduler.lastRun('job_dedupe_full'), now)) { scheduler.markRun('job_dedupe_full', now.toISOString()); runDedupe({ dry: mode === 'dry', notify: true, full: true }); return; }
   if (!scheduler.due(D.SCHEDULE, scheduler.lastRun('job_dedupe'), now)) return;
   scheduler.markRun('job_dedupe', now.toISOString());
   runDedupe({ dry: mode === 'dry', notify: true });
