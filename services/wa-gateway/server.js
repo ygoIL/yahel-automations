@@ -19,8 +19,43 @@ const ACK_NEG = /הקדמ|להקדים|ניתוק|חשמל|^\s*(עזרה|תפר�
 // Kinds whose logic still lives in Make (Sheets-heavy scenarios); forwarded to the old Make bot hook.
 const MAKE_KINDS = (E.MAKE_KINDS || 'shikuf,disc,port,cancel,save,shikdone,advance').split(',');
 
+// RULE (Steve 18/11/2026): in the group מנהלים yes only messages of יורן טוויטו (יורן יס) count.
+// Each one (text, image or file) is forwarded as-is to "הנהלה מצומצם"; text also goes through the group AI filter into the bot's
+// knowledge (DS 206718). Senders = YES_FWD_SENDERS (comma-separated phones), default יורן 050-8680888. Do not remove.
+const YES_GROUP = /מנהלים\s*yes/i;
+const YES_SENDERS = String(E.YES_FWD_SENDERS || '0508680888').split(',').map((x) => x.replace(/\D/g, '').slice(-9)).filter((x) => x.length === 9);
+const MGMT_GROUP = E.MGMT_GROUP || '120363430128240440@g.us'; // הנהלה מצומצם
+async function handleYesGroup(p) {
+  const md = p.messageData || {}, sd = p.senderData || {};
+  if (!YES_SENDERS.includes(String(sd.sender || '').replace(/\D/g, '').slice(-9))) return;
+  const text = String((md.textMessageData && md.textMessageData.textMessage) || (md.extendedTextMessageData && md.extendedTextMessageData.text)
+    || (md.fileMessageData && md.fileMessageData.caption) || '').trim();
+  log({ ev: 'yes_group', chat: sd.chatName, type: md.typeMessage });
+  const head = `📢 ${sd.senderName || ''} בקבוצת ${sd.chatName}:`;
+  await wa.send(MGMT_GROUP, head);
+  if (!(await wa.forward(MGMT_GROUP, sd.chatId, p.idMessage)) && text) await wa.send(MGMT_GROUP, text);
+  if (text.length >= 12) {
+    const g = await post(`${BOT}/group?key=${BOT_KEY}`, JSON.stringify({ chatId: sd.chatId, sender: sd.sender, senderName: sd.senderName || '', text }), 60000);
+    if (String((g.data && g.data.result) || '').includes('כן')) makeDsAdd(DS_GROUP_KNOWLEDGE, p.idMessage, { ts: p.timestamp, chat: sd.chatName, text, sender: sd.senderName });
+  }
+}
+
+// RULE (Steve 26/11/2026): the social agent (Instagram yahel.tik) uses this same bot line. Private messages of
+// SOCIAL_SENDERS (default ירדן + סטיב) are offered to social-agent first (/claim): photos/videos with the word "סושיאל",
+// "סושיאל ..." texts and answers on a "🎬 סושיאל #" preview. Anything it doesn't claim continues to the reps bot as before. Do not remove.
+const SOCIAL_SENDERS = String(E.SOCIAL_SENDERS || '504445169,544604246').split(',').map((x) => x.replace(/\D/g, '').slice(-9)).filter(Boolean);
+async function socialClaim(p) {
+  if (!E.SOCIAL_URL || !E.SOCIAL_KEY || p.typeWebhook !== 'incomingMessageReceived') return false;
+  const sd = p.senderData || {};
+  if (!String(sd.chatId || '').endsWith('@c.us') || !SOCIAL_SENDERS.includes(String(sd.sender || '').replace(/\D/g, '').slice(-9))) return false;
+  try { const r = await post(`${E.SOCIAL_URL}/claim?key=${E.SOCIAL_KEY}`, p, 8000); return !!(r.data && r.data.handled); }
+  catch (e) { log({ ev: 'social_claim_err', err: String(e) }); return false; }
+}
+
 async function handleIncoming(p, depth = 0) {
   const md = p.messageData || {}, sd = p.senderData || {}, qm = md.quotedMessage || {};
+  if (p.typeWebhook === 'incomingMessageReceived' && String(sd.chatId || '').endsWith('@g.us') && YES_GROUP.test(String(sd.chatName || ''))) return handleYesGroup(p);
+  if (depth === 0 && (await socialClaim(p))) { log({ ev: 'social', chat: sd.chatId }); return; }
   const r = classify({
     type: p.typeWebhook, chatId: sd.chatId, sender: sd.sender, senderName: sd.senderName, chatName: sd.chatName,
     t1: md.textMessageData && md.textMessageData.textMessage, t2: md.extendedTextMessageData && md.extendedTextMessageData.text,
@@ -94,7 +129,7 @@ process.on('SIGTERM', () => {
 const readBody = (req) => new Promise((res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => res(b)); });
 
 http.createServer(async (req, res) => {
-  const u = new URL(req.url, 'http://x');
+  const u = new URL(req.url, 'http://x'); let m;
   const ok = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
   if (u.pathname === '/health') return ok(200, { ok: true, wa: (({ active, last_state, last_check }) => ({ active, last_state, last_check }))(wa.state()) });
   if (!GW_KEY || u.searchParams.get('key') !== GW_KEY) return ok(401, { error: 'unauthorized' });
@@ -112,6 +147,12 @@ http.createServer(async (req, res) => {
     }
     if (u.pathname === '/gate' && req.method === 'POST') { // former Make Shabbat gate hook
       const r = await wa.gate(body); return ok(r.ok ? 200 : 400, r);
+    }
+    if ((m = /^\/green\/([A-Za-z]+)$/.exec(u.pathname))) { // Green API passthrough on the primary account (make-runner /admin/green, scheduled tasks). Live since 18/11; do not remove.
+      const gu = new URL(`${String(E.GREEN_P_BASE).replace(/\/$/, '')}/${m[1]}/${E.GREEN_P_TOKEN}`);
+      for (const [k, v] of u.searchParams) if (k !== 'key') gu.searchParams.set(k, v);
+      const r = await fetch(gu, { method: req.method, headers: { 'Content-Type': 'application/json' }, body: req.method === 'POST' ? JSON.stringify(body) : undefined });
+      res.writeHead(r.status, { 'Content-Type': 'application/json' }); return res.end(await r.text());
     }
     ok(404, { error: 'not found' });
   } catch (e) { log({ ev: 'route_err', path: u.pathname, err: String(e) }); ok(500, { error: 'internal' }); }
