@@ -92,8 +92,7 @@
 </section>
 
 <section id="about" class="sec alt">
-<div class="wrap grid2" style="align-items:center">
-<div class="photo"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m3 17 5-4 4 3 3-2 6 4"/></svg><span>[תמונה אמיתית של הצוות במוקד]</span></div>
+<div class="wrap">
 <div>
 <p class="kicker">אודות יהל תקשורת</p>
 <h2>מוקד מכירות ושירות <span>מהצפון.</span></h2>
@@ -115,18 +114,6 @@
 </div>
 </section>
 
-<section id="reviews" class="sec alt">
-<div class="wrap">
-<p class="kicker">המלצות</p>
-<h2 style="margin-bottom:44px">לקוחות ושותפים <span>מספרים</span></h2>
-<div class="cols" style="gap:20px">
-<div class="card"><p class="quote">[המלצה אמיתית של לקוח פרטי – להשלים]</p><p class="by">[שם הלקוח, יישוב]</p></div>
-<div class="card"><p class="quote">[המלצה אמיתית של נציג בצוות – להשלים]</p><p class="by">[שם, תפקיד]</p></div>
-<div class="card"><p class="quote">[המלצה אמיתית של שותף עסקי – להשלים]</p><p class="by">[שם, חברה]</p></div>
-</div>
-</div>
-</section>
-
 <section id="contact" class="sec">
 <div class="wrap grid2">
 <div>
@@ -135,19 +122,19 @@
 <p class="sub" style="margin-bottom:28px">פנו ישירות לאיש הקשר המתאים, או השאירו פרטים ונחזור אליכם.</p>
 <div class="people">
 <div class="person"><small>גיוס עובדים ושותפים עסקיים</small><strong>שחר, מנהלת המשרד</strong><span><a href="tel:+972542607144" dir="ltr">054-2607144</a></span></div>
-<div class="person"><small>לקוחות פרטיים</small><strong>[שם איש הקשר]</strong><span><a href="tel:+972000000000">[טלפון]</a></span></div>
 <div class="person"><small>הנהלה</small><strong>ירדן מיכאל בן שלוש, מנכ"ל</strong><span><a href="mailto:yarden@yahel.co">yarden@yahel.co</a></span></div>
 </div>
 <div class="ctas" style="margin-top:28px"><a href="https://wa.me/972542607144" class="btn btn-wa"><svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>שליחת הודעה בוואטסאפ</a></div>
 </div>
-<form class="form">
+<form class="form" novalidate>
 <h3>השאירו פרטים ונחזור אליכם</h3>
 <label class="field">סוג הפנייה
 <select name="type"><option>לקוח פרטי – הצעת מחיר</option><option>מועמדות לעבודה</option><option>שותפות עסקית</option></select></label>
-<label class="field">שם מלא<input type="text" name="name" autocomplete="name"/></label>
-<label class="field">טלפון<input type="tel" name="phone" autocomplete="tel" dir="ltr"/></label>
-<button type="button" class="btn">שליחת הפנייה</button>
-<p class="note">הפרטים ישמשו ליצירת קשר בלבד, בהתאם למדיניות הפרטיות.</p>
+<label class="field">שם מלא<input type="text" name="name" required autocomplete="name"/></label>
+<label class="field">טלפון<input type="tel" name="phone" required autocomplete="tel" dir="ltr"/></label>
+<p class="formmsg" role="status" aria-live="polite"></p>
+<button type="submit" class="btn">שליחת הפנייה</button>
+<p class="note">הפרטים ישמשו ליצירת קשר בלבד.</p>
 </form>
 </div>
 </section>

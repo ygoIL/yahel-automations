@@ -53,7 +53,6 @@
 <p class="sub">כל הפרטים החשובים, לפני שמגישים מועמדות.</p>
 <div class="spec">
 <div class="cell"><small>שעות העבודה</small><strong dir="ltr">09:30–17:30</strong><span>ימים א׳–ה׳, ללא ימי שישי.</span></div>
-<div class="cell"><small>שכר</small><strong>[שכר בסיס]</strong><span>בתוספת עמלות ובונוסים: [פירוט מודל התגמול].</span></div>
 <div class="cell"><small>הכשרה</small><strong>מלאה</strong><span>הדרכה מקצועית וליווי צמוד מהיום הראשון.</span></div>
 <div class="cell"><small>מיקום</small><strong>נהריה</strong><span>היוצרים 2, עם חניה בשפע.</span></div>
 </div>
@@ -66,28 +65,11 @@
 <h2 style="margin-bottom:40px">המשרות הפתוחות <span>כעת</span></h2>
 <div class="rows">
 <div class="row"><div><h3>נציג/ת מכירות טלפוניות</h3><p>משרה מלאה · המוקד בנהריה · ללא צורך בניסיון קודם</p></div><a href="#contact" class="btn btn-line">להגשת מועמדות</a></div>
-<div class="row"><div><h3>[משרה נוספת – להשלים]</h3><p>[היקף משרה · מיקום · דרישות]</p></div><a href="#contact" class="btn btn-line">להגשת מועמדות</a></div>
 </div>
 </div>
 </section>
 
-<section id="growth" class="sec">
-<div class="wrap grid2" style="align-items:center">
-<div>
-<p class="kicker">אפשרויות קידום</p>
-<h2>מסלול התפתחות <span>ברור.</span></h2>
-<p class="sub" style="margin-bottom:36px">קידום אצלנו נקבע לפי תוצאות והתמדה. [להשלים: תנאי המעבר בין השלבים]</p>
-<div class="cols">
-<div class="col"><span class="ghost">01</span><h3>נציג/ת מכירות</h3><p>הכשרה ותחילת מכירה</p></div>
-<div class="col"><span class="ghost">02</span><h3>[נציג/ה בכיר/ה]</h3><p>[לאשר שם תפקיד]</p></div>
-<div class="col"><span class="ghost">03</span><h3>[ראש צוות]</h3><p>[לאשר שם תפקיד]</p></div>
-</div>
-</div>
-<div class="photo"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m3 17 5-4 4 3 3-2 6 4"/></svg><span>[תמונה אמיתית של הצוות במוקד]</span></div>
-</div>
-</section>
-
-<section id="contact" class="sec alt">
+<section id="contact" class="sec">
 <div class="wrap grid2">
 <div>
 <p class="kicker">הגשת מועמדות</p>
@@ -98,16 +80,17 @@
 </div>
 <div class="ctas" style="margin-top:28px"><a href="https://wa.me/972542607144" class="btn btn-wa"><svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>שליחת קורות חיים בוואטסאפ</a></div>
 </div>
-<form class="form">
+<form class="form" novalidate>
 <h3>טופס מועמדות</h3>
-<label class="field">שם מלא<input type="text" name="name" autocomplete="name"/></label>
-<label class="field">טלפון<input type="tel" name="phone" autocomplete="tel" dir="ltr"/></label>
+<label class="field">שם מלא<input type="text" name="name" required autocomplete="name"/></label>
+<label class="field">טלפון<input type="tel" name="phone" required autocomplete="tel" dir="ltr"/></label>
 <label class="field">יישוב מגורים<input type="text" name="city"/></label>
 <label class="field">ניסיון במכירות
 <select name="exp"><option>ללא ניסיון</option><option>עד שנה</option><option>שנה ומעלה</option></select></label>
-<label class="field">קורות חיים (לא חובה)<input type="file" name="cv"/></label>
-<button type="button" class="btn">הגשת מועמדות</button>
-<p class="note">הפרטים ישמשו לתהליך הגיוס בלבד, בהתאם למדיניות הפרטיות.</p>
+<p class="formmsg" role="status" aria-live="polite"></p>
+<button type="submit" class="btn">הגשת מועמדות</button>
+<p class="note">קורות חיים אפשר לצרף בוואטסאפ, אחרי שליחת הפרטים.</p>
+<p class="note">הפרטים ישמשו לתהליך הגיוס בלבד.</p>
 </form>
 </div>
 </section>
