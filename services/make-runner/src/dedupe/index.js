@@ -60,7 +60,9 @@ async function writeFollowupList(phones, partial) {
 
 // Campaigns Steve asked to prioritize ("pinned") come before the fixed order; open follow-ups still win over everything.
 const pinnedList = () => { try { return require('../guard').pinned(); } catch { return []; } };
-const rank = (name) => { const n = String(name || '').trim(); const pi = pinnedList().indexOf(n); if (pi >= 0) return -100 + pi; const i = PRIORITY.findIndex((re) => re.test(n)); return i < 0 ? PRIORITY.length : i; };
+// אין מענה 5 נסיונות is always last (Steve 29/11): a customer open there and anywhere else keeps the other copy. It cannot be pinned.
+const NA = /^אין מענה 5 נסיונות/;
+const rank = (name) => { const n = String(name || '').trim(); if (NA.test(n)) return 1000; const pi = pinnedList().indexOf(n); if (pi >= 0) return -100 + pi; const i = PRIORITY.findIndex((re) => re.test(n)); return i < 0 ? PRIORITY.length : i; };
 const time = (l) => { const d = new Date(l.lastCall || l.createDate || ''); return isNaN(d) ? null : d.getTime(); };
 const created = (l) => { const d = new Date(l.createDate || ''); return isNaN(d) ? Infinity : d.getTime(); };
 const isFU = (l) => FOLLOW.test(String(l.status || ''));
@@ -114,8 +116,18 @@ function decide(leads, ours) {
     for (const l of L) if (!isFU(l)) close.push({ lead: l, fu: false, why: `ללקוח פולואפ פתוח אצל ${owner.followByName || '?'} (${owner.campaignName || ''})` });
     return { keep, close, review: review && `${review}: ${fu.map(label).join(' / ')}` };
   }
-  const s = L.slice().sort((a, b) => rank(a.campaignName) - rank(b.campaignName) || created(a) - created(b));
-  return { keep: [s[0]], close: s.slice(1).map((l) => ({ lead: l, fu: false, why: `כפילות – הלקוח נשאר בקמפיין ${s[0].campaignName || ''}` })), review: null };
+  // No ping-pong (Steve 29/11): a customer moved to אין מענה 5 נסיונות never goes back to the campaign he was moved from
+  // (audience of the אין מענה lead = source campaign) – that source copy is closed, then the normal priority applies to the rest.
+  const close0 = []; let R = L;
+  const na = L.find((l) => NA.test(String(l.campaignName || '').trim()) && String(l.audience || '').trim());
+  if (na) {
+    const back = L.filter((l) => l !== na && String(l.campaignName || '').trim() === String(na.audience).trim());
+    for (const l of back) close0.push({ lead: l, fu: false, why: `הלקוח כבר הועבר לאין מענה 5 נסיונות מהקמפיין הזה – לא חוזר אחורה` });
+    R = L.filter((l) => !back.includes(l));
+  }
+  if (R.length < 2) return { keep: R, close: close0, review: null };
+  const s = R.slice().sort((a, b) => rank(a.campaignName) - rank(b.campaignName) || created(a) - created(b));
+  return { keep: [s[0]], close: close0.concat(s.slice(1).map((l) => ({ lead: l, fu: false, why: `כפילות – הלקוח נשאר בקמפיין ${s[0].campaignName || ''}` }))), review: null };
 }
 
 // All open leads of one campaign (follows pageToken; handles array / {leads} / {items} shapes).
@@ -169,13 +181,15 @@ async function run({ dry = false, full: full_, log = () => {} } = {}) {
   const where = new Map(); // phone -> Set(campaignId)
   const focusPhones = new Set();
   const fuPhones = new Set();
+  const naCands = []; // אין מענה 5 נסיונות: PENDING leads with 5+ attempts seen in this hourly pass
+  const NAm = require('../noanswer');
   let waits = 0;
   for (let i = 0; i < camps.length; i++) {
     const c = camps[i];
     try {
       const L = await openLeads(c.id); res.campaigns++; res.openLeads += L.length;
       memo[c.id] = { ...(memo[c.id] || {}), at: new Date().toISOString(), rows: L.length };
-      for (const l of L) { const p = tc.normPhone(l.displayPhone || l.phone || (l.customer && l.customer.phone)); if (!p) continue; if (!where.has(p)) where.set(p, new Set()); where.get(p).add(c.id); if (!full && isFocus(c)) focusPhones.add(p); if (isFU(l)) fuPhones.add(p); }
+      for (const l of L) { const p = tc.normPhone(l.displayPhone || l.phone || (l.customer && l.customer.phone)); if (!p) continue; if (!where.has(p)) where.set(p, new Set()); where.get(p).add(c.id); if (!full && isFocus(c)) focusPhones.add(p); if (isFU(l)) fuPhones.add(p); if (!full) { const x = NAm.candidate(l, c); if (x) naCands.push(x); } }
     } catch (e) {
       if (/429/.test(String(e.message))) {
         // full (nightly) scan: the hourly ToChat budget ran out – wait for the next clock hour and continue (up to FULL_MAX_WAITS hours)
@@ -227,6 +241,8 @@ async function run({ dry = false, full: full_, log = () => {} } = {}) {
       if (c.fu) { res.closedFU++; res.fuConflicts.push({ p: pl.p, kept: label(pl.keep[0]), closed: label(c.lead) }); }
     }
   }
+  // hourly pass only: move PENDING leads with 5+ unanswered calls to אין מענה 5 נסיונות (after the dedupe closes)
+  if (!full) { try { const na = await NAm.process(naCands, { dry, log }); res.noanswer = { mode: na.mode, candidates: na.candidates, moved: na.moved, wouldMove: na.wouldMove, failedAdd: na.failedAdd, failedClose: na.failedClose, blocked: na.blocked }; } catch (e) { res.errors.push('אין מענה 5 נסיונות: ' + String(e.message).slice(0, 120)); } }
   res.secs = Math.round((Date.now() - started) / 1000);
   const runs = store.load('jobs/dedupe', []); runs.unshift(res); if (runs.length > 60) runs.length = 60; store.save('jobs/dedupe', runs);
   log({ ev: 'dedupe_done', closed: res.closed, closedFU: res.closedFU, review: res.review.length, errors: res.errors.length, secs: res.secs });
