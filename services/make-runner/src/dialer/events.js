@@ -159,6 +159,21 @@ async function retryPending() {
   // callSummary re-queues a still-pending one; keep only one copy of each
   const uniq = new Map(keep.map((x) => [x.callId, x])); save('pending', [...uniq.values()]);
 }
+// Backfill: past calls (before the hooks existed, or a lost delivery) → the same rows, once per call.
+async function backfillSummaries({ from, to, dry = true }) {
+  const list = await require('./client').calls({ from, to, minTalkSeconds: MIN_SUMMARY_SEC(), hasSummary: true });
+  const sorted = []; const sortedIds = []; let already = 0;
+  const when = (c) => String(c.endedAt || c.startedAt || '');
+  for (const c of [...list].sort((a, b) => when(a).localeCompare(when(b)))) { // oldest first, like the live rows
+    if (!c.summary || (Number(c.talkSeconds) || 0) < MIN_SUMMARY_SEC()) continue;
+    if (seen('summaries', c.callId)) { already++; continue; }
+    sorted.push([ilDate(when(c)), c.agentName || '', to972(c.phone) || String(c.phone || ''), c.customerName || '', mmss(c.talkSeconds), c.campaignName || '', String(c.summary).slice(0, 49000), '', '']);
+    sortedIds.push(c.callId);
+  }
+  if (!dry) for (let i = 0; i < sorted.length; i += 200) { await appendRows(sorted.slice(i, i + 200)); sortedIds.slice(i, i + 200).forEach((id) => remember('summaries', id)); }
+  return { dry, calls: list.length, toAppend: sorted.length, already, appended: dry ? 0 : sorted.length, sample: sorted.slice(0, 3).map((r) => r.slice(0, 6)) };
+}
+
 function prune() {
   const now = Date.now();
   const calls = st('calls', {}); for (const [k, v] of Object.entries(calls)) if (now - Date.parse(v.at) > 3 * DAY) delete calls[k]; save('calls', calls);
@@ -191,4 +206,4 @@ function start() {
   setInterval(prune, 6 * 3600000);
 }
 
-module.exports = { authorized, handle, asToChat, indexStatus, dealClosed, callSummary, retryPending, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };
+module.exports = { authorized, handle, asToChat, indexStatus, dealClosed, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };

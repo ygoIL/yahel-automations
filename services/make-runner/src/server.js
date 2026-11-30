@@ -147,6 +147,8 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/dialer') return send(res, 200, { target: require('./dialer/bridge').target(), ...require('./dialer/events').status() });
     if ((m = /^\/admin\/dialer\/customer\/([^/]+)$/.exec(u.pathname))) return send(res, 200, await require('./leads/tochat-client').customerStatus(decodeURIComponent(m[1])).catch((e) => ({ error: String(e.message) })));
     if (u.pathname === '/admin/dialer/campaign' && u.searchParams.get('ref')) return send(res, 200, await require('./dialer/bridge').resolveCampaign(u.searchParams.get('ref')).catch((e) => ({ error: String(e.message) })));
+    // POST {"from":ISO,"to":ISO} → dry by default (?dry=0 writes): past call summaries → "לוג שיקופים"
+    if (u.pathname === '/admin/dialer/backfill' && req.method === 'POST') return send(res, 200, await require('./dialer/events').backfillSummaries({ from: body.from, to: body.to, dry: u.searchParams.get('dry') !== '0' }).catch((e) => ({ error: String(e.message) })));
     if (u.pathname === '/admin/dialer/event' && req.method === 'POST') return send(res, 200, await require('./dialer/events').handle(body, null).catch((e) => ({ error: String(e.message) }))); // replay / test an event
     if (u.pathname === '/admin/tochat' && req.method === 'POST') return send(res, 200, await require('./modules/tochat').call(body).catch((e) => ({ error: String(e.message) })));
     return send(res, 404, { error: 'not found' });

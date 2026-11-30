@@ -77,4 +77,14 @@ async function openLeads(campaignId, { limit = 5000, max = 200000 } = {}) {
   return out;
 }
 
-module.exports = { request, ok, campaigns, customer, suppress, bulkLeads, openLeads, normPhone, to972, DialerError, _resetCache: () => { campCache = { at: 0, list: null }; } };
+// Past calls with their AI summary (GET /public/calls), window by end time, at most 7 days.
+async function calls({ from, to, minTalkSeconds, hasSummary, max = 50000 } = {}) {
+  const out = []; let cursor;
+  do {
+    const b = await ok('/public/calls', { qs: { from, to, minTalkSeconds, hasSummary, limit: 1000, cursor } });
+    out.push(...(b.items || [])); cursor = b.nextCursor || null;
+  } while (cursor && out.length < max);
+  return out;
+}
+
+module.exports = { request, ok, campaigns, customer, suppress, bulkLeads, openLeads, calls, normPhone, to972, DialerError, _resetCache: () => { campCache = { at: 0, list: null }; } };

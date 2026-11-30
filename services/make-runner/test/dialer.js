@@ -152,5 +152,24 @@ const D = require('../src/dialer/client');
   // TOCHAT_TARGET=tochat → old behaviour
   process.env.TOCHAT_TARGET = 'tochat'; assert.strictEqual(B.useDialer(), false); delete process.env.TOCHAT_TARGET;
 
+  // 8. backfill of past summaries: oldest first, short / no-summary / already-written calls skipped, dry writes nothing
+  reset(); appended = [];
+  route(/sheets\.googleapis\.com/, (u, b) => { appended.push({ u, b }); return [200, {}]; });
+  route(/public\/calls\?/, () => [200, { items: [
+    { callId: 'B2', agentName: 'יעל עמאר', phone: '0521112222', customerName: 'רון', talkSeconds: 200, campaignName: 'לידים חדשים', endedAt: '2026-11-30T12:00:00Z', summary: 'שני' },
+    { callId: 'B1', agentName: 'יעל עמאר', phone: '0521113333', customerName: 'גיל', talkSeconds: 61, campaignName: 'לידים חדשים', endedAt: '2026-11-30T09:00:00Z', summary: 'ראשון' },
+    { callId: 'B3', phone: '0521114444', talkSeconds: 30, endedAt: '2026-11-30T10:00:00Z', summary: 'קצר' },
+    { callId: 'B4', phone: '0521115555', talkSeconds: 300, endedAt: '2026-11-30T10:00:00Z', summary: null },
+    { callId: 'K1', phone: '0501234567', talkSeconds: 130, endedAt: '2026-11-30T15:05:00Z', summary: 'כבר נכתב' },
+  ], nextCursor: null }]);
+  let bf = await DE.backfillSummaries({ from: '2026-11-30T00:00:00Z', to: '2026-12-01T00:00:00Z', dry: true });
+  assert.deepStrictEqual([bf.toAppend, bf.already, bf.appended, appended.length], [2, 1, 0, 0]);
+  bf = await DE.backfillSummaries({ from: '2026-11-30T00:00:00Z', to: '2026-12-01T00:00:00Z', dry: false });
+  assert.strictEqual(appended.length, 1);
+  assert.deepStrictEqual(appended[0].b.values.map((r) => r[6]), ['ראשון', 'שני']);
+  assert.deepStrictEqual(appended[0].b.values[0].slice(0, 6), ['30/11/2026 11:00', 'יעל עמאר', '972521113333', 'גיל', '01:01', 'לידים חדשים']);
+  bf = await DE.backfillSummaries({ from: '2026-11-30T00:00:00Z', to: '2026-12-01T00:00:00Z', dry: false });
+  assert.strictEqual(bf.toAppend, 0); assert.strictEqual(appended.length, 1); // never twice
+
   console.log('dialer tests: ok');
 })().catch((e) => { console.error(e); process.exit(1); });
