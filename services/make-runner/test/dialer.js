@@ -1,0 +1,156 @@
+// Offline tests for the ToChat → Yahel Dialer move: event index, "עסקה נסגרה", call summary rows, the bridge.
+process.env.DATA_DIR = require('path').join(__dirname, '.data-dialer'); require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
+Object.assign(process.env, { DIALER_API_KEY: 'k', MANYCHAT_API_KEY: 'mc', DIALER_HOOK_TOKEN: 'tok_abcdefghijklmnop', TOCHAT_API_KEY: 'tc', GOOGLE_SERVICE_ACCOUNT_JSON: '{}' });
+const assert = require('assert');
+const crypto = require('crypto');
+
+// ---- fetch mock ----
+let calls = []; let routes = [];
+const route = (re, fn) => routes.push([re, fn]);
+global.fetch = async (url, opt = {}) => {
+  const u = String(url); const body = opt.body ? JSON.parse(opt.body) : undefined;
+  calls.push({ url: u, method: opt.method || 'GET', body });
+  for (const [re, fn] of routes) if (re.test(u)) { const [status, data] = await fn(u, body, opt); const txt = JSON.stringify(data); return { status, headers: new Map(), text: async () => txt, json: async () => data, arrayBuffer: async () => Buffer.from(txt) }; }
+  throw new Error('unmocked ' + u);
+};
+const reset = () => { calls = []; routes = []; };
+const google = require('../src/google'); google.sheets = async (o) => fetch('https://sheets.googleapis.com/v4' + o.url, { method: o.method, body: JSON.stringify(o.body) }).then(async (r) => ({ body: await r.json() })); // no real Google auth
+const blocked = require('../src/blocked-reps'); blocked._set(['אלמוג אשטון']);
+const DE = require('../src/dialer/events');
+const B = require('../src/dialer/bridge');
+const D = require('../src/dialer/client');
+
+(async () => {
+  // 1. auth: token in the path; signature only when secrets are configured
+  assert.ok(DE.authorized('tok_abcdefghijklmnop', Buffer.from('{}'), {}));
+  assert.ok(!DE.authorized('tok_abcdefghijklmnoX', Buffer.from('{}'), {}));
+  assert.ok(!DE.authorized('short', Buffer.from('{}'), {}));
+  process.env.DIALER_HOOK_SECRETS = 's1,s2';
+  const sig = crypto.createHmac('sha256', 's2').update('{"a":1}').digest('hex');
+  assert.ok(DE.authorized('tok_abcdefghijklmnop', Buffer.from('{"a":1}'), { 'x-yahel-signature': sig }));
+  assert.ok(!DE.authorized('tok_abcdefghijklmnop', Buffer.from('{"a":2}'), { 'x-yahel-signature': sig }));
+  delete process.env.DIALER_HOOK_SECRETS;
+
+  // 2. follow-up → index; another status on the same lead clears it; a sale is the closer
+  const base = { leadId: 'L1', campaignId: 'C1', campaignName: 'פולואפים כל הזמנים', customerName: 'דני כהן', phones: ['0501234567'], agentName: 'עמית הראל' };
+  await DE.handle({ event: 'STATUS_SAVED', data: { ...base, category: 'FOLLOW_UP', statusLabel: 'פולואפ', followUpAt: '2026-12-01T10:00:00Z' } }, 'd1');
+  let tc = DE.asToChat('972501234567');
+  assert.strictEqual(tc.activeLeads[0].followByName, 'עמית הראל');
+  assert.strictEqual(tc.activeLeads[0].status, 'FOLLOWUP');
+  // same delivery again = duplicate
+  assert.deepStrictEqual(await DE.handle({ event: 'STATUS_SAVED', data: { ...base, category: 'NOT_INTERESTED' } }, 'd1'), { duplicate: true });
+  assert.strictEqual(DE.asToChat('0501234567').activeLeads.length, 1);
+  await DE.handle({ event: 'STATUS_SAVED', data: { ...base, category: 'NOT_INTERESTED', statusLabel: 'לא מעוניין' } }, 'd2');
+  assert.strictEqual(DE.asToChat('0501234567').activeLeads.length, 0);
+
+  // 3. deal closed → ManyChat: find by WA ID, set "שם נציג" (first name), send flow; once per lead
+  reset();
+  route(/findByCustomField/, () => [200, { status: 'success', data: [] }]);
+  route(/findBySystemField/, () => [200, { status: 'success', data: null }]);
+  route(/createSubscriber/, () => [200, { status: 'success', data: { id: 777 } }]);
+  route(/setCustomField|sendFlow/, () => [200, { status: 'success', data: {} }]);
+  let r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...base, leadId: 'L2', category: 'SALE' } }, 'd3');
+  assert.strictEqual(r.sent, true);
+  const create = calls.find((c) => /createSubscriber/.test(c.url));
+  assert.strictEqual(create.body.whatsapp_phone, '+972501234567');
+  assert.strictEqual(create.body.first_name, 'דני');
+  assert.deepStrictEqual(calls.find((c) => /setCustomField/.test(c.url)).body, { subscriber_id: 777, field_id: 14028912, field_value: 'עמית' });
+  assert.strictEqual(calls.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content20251215153504_105845');
+  assert.strictEqual(DE.asToChat('0501234567').inactiveCampaigns[0].agentName, 'עמית הראל');
+  assert.strictEqual(DE.asToChat('0501234567').inactiveCampaigns[0].reason, 'CLOSED');
+  // STATUS_SAVED for the same sale (both hooks set) → not sent twice
+  reset();
+  r = await DE.handle({ event: 'STATUS_SAVED', data: { ...base, leadId: 'L2', category: 'SALE' } }, 'd4');
+  assert.strictEqual(r.skipped, 'already-sent'); assert.strictEqual(calls.length, 0);
+  // existing subscriber: no create
+  reset();
+  route(/findByCustomField/, () => [200, { status: 'success', data: [{ id: 555 }] }]);
+  route(/setCustomField|sendFlow/, () => [200, { status: 'success', data: {} }]);
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...base, leadId: 'L3', category: 'SALE' } }, 'd5');
+  assert.strictEqual(r.subscriber, 555); assert.ok(!calls.some((c) => /createSubscriber/.test(c.url)));
+  // blocked rep: nothing is sent, the customer is still indexed
+  reset();
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...base, leadId: 'L4', phones: ['0529999999'], agentName: 'אלמוג אשטון', category: 'SALE' } }, 'd6');
+  assert.strictEqual(r.skipped, 'blocked-rep'); assert.strictEqual(calls.length, 0);
+  assert.strictEqual(DE.asToChat('0529999999').inactiveCampaigns[0].agentName, 'אלמוג אשטון');
+  // a ManyChat error → throws (the endpoint answers 500, the dialer retries), not marked as sent
+  reset();
+  route(/findByCustomField/, () => [500, { status: 'error' }]);
+  await assert.rejects(DE.handle({ event: 'DEAL_CLOSED', data: { ...base, leadId: 'L5', category: 'SALE' } }, 'd7'));
+  reset();
+  route(/findByCustomField/, () => [200, { status: 'success', data: [{ id: 1 }] }]);
+  route(/setCustomField|sendFlow/, () => [200, { status: 'success', data: {} }]);
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...base, leadId: 'L5', category: 'SALE' } }, 'd7');
+  assert.strictEqual(r.sent, true);
+
+  // 4. call summary → "לוג שיקופים" row (summary may come before CALL_ENDED; short calls skipped)
+  reset();
+  let appended = [];
+  route(/sheets\.googleapis\.com/, (u, b) => { appended.push({ u, b }); return [200, {}]; });
+  r = await DE.handle({ event: 'CALL_SUMMARY', data: { callId: 'K1', leadId: 'L1', campaignId: 'C1', summary: 'הלקוח שאל מה כלול' } }, 'd8');
+  assert.strictEqual(r.pending, true);
+  await DE.handle({ event: 'CALL_ENDED', data: { callId: 'K1', leadId: 'L1', campaignId: 'C1', agentName: 'עמית הראל', phone: '0501234567', talkSeconds: 130, endedAt: '2026-11-30T15:05:00Z' } }, 'd9');
+  await DE.retryPending();
+  assert.strictEqual(appended.length, 1);
+  assert.ok(/'%D7%9C%D7%95%D7%92%20%D7%A9%D7%99%D7%A7%D7%95%D7%A4%D7%99%D7%9D'!A%3AI:append|לוג שיקופים/.test(decodeURIComponent(appended[0].u)));
+  assert.deepStrictEqual(appended[0].b.values[0], ['30/11/2026 17:05', 'עמית הראל', '972501234567', 'דני כהן', '02:10', 'פולואפים כל הזמנים', 'הלקוח שאל מה כלול', '', '']);
+  await DE.retryPending(); assert.strictEqual(appended.length, 1); // not twice
+  await DE.handle({ event: 'CALL_ENDED', data: { callId: 'K2', phone: '0501234567', talkSeconds: 40, endedAt: '2026-11-30T15:05:00Z' } }, 'd10');
+  r = await DE.handle({ event: 'CALL_SUMMARY', data: { callId: 'K2', summary: 'x' } }, 'd11');
+  assert.strictEqual(r.skipped, 'short-call'); assert.strictEqual(appended.length, 1);
+  assert.strictEqual(DE.ilDate('2026-07-01T21:30:00Z'), '02/07/2026 00:30'); // summer time
+  assert.strictEqual(DE.mmss(3725), '62:05');
+
+  // 5. bridge: dialer customer → ToChat shape; merged with ToChat history
+  reset(); D._resetCache();
+  route(/dialer\.yahelglobal\.co\.il\/api\/v1\/public\/customers\//, () => [200, { found: true, customer: { name: 'דני' }, openLeads: [{ campaignId: 'u1', campaignName: 'לידים חדשים', category: 'FOLLOW_UP', ownerName: 'רון לוי', followUpAt: 'x' }], closedLeads: [{ campaignId: 'u2', campaignName: 'בוסט', category: 'SALE', agentName: 'שירן', closedAt: '2026-11-30T10:00:00Z' }] }]);
+  let c = await B.customer('0501234567', async () => ({ activeLeads: [{ status: 'FOLLOWUP', followByName: 'ישן מטוצאט' }], inactiveCampaigns: [{ reason: 'CLOSED', agentName: 'מטוצאט', timestamp: '2026-10-01' }] }));
+  assert.deepStrictEqual(c.activeLeads.map((l) => l.followByName), ['רון לוי']); // ToChat's open leads are gone
+  assert.deepStrictEqual(c.inactiveCampaigns.map((l) => l.agentName), ['שירן', 'מטוצאט']);
+  assert.deepStrictEqual(c.sources, ['dialer', 'tochat-history']);
+  // dialer server without the endpoint yet (404 route) → event index + ToChat history
+  reset();
+  route(/public\/customers\//, () => [404, { message: 'Cannot GET' }]);
+  c = await B.customer('0501234567', async () => null);
+  assert.deepStrictEqual(c.sources, ['dialer-events']);
+  assert.strictEqual(c.inactiveCampaigns[0].reason, 'CLOSED');
+
+  // 6. campaigns: ToChat id → ToChat name → dialer campaign of the same name; map overrides
+  reset(); D._resetCache();
+  route(/public\/campaigns$/, () => [200, [{ id: '11111111-1111-1111-1111-111111111111', name: 'לידים חדשים', status: 'ACTIVE' }, { id: '22222222-2222-2222-2222-222222222222', name: 'תקשורת כל החברות', status: 'ACTIVE' }, { id: '33333333-3333-3333-3333-333333333333', name: 'שיחות ידניות', status: 'ACTIVE', systemKind: 'MANUAL' }]]);
+  route(/api\.tochat\.co\.il.*campaigns/, () => [200, [{ id: 'TCnew', name: 'לידים חדשים' }, { id: 'TCcomm', name: 'תקשורת כל החברות חדש' }]]);
+  assert.strictEqual((await B.resolveCampaign('TCnew')).id, '11111111-1111-1111-1111-111111111111');
+  assert.strictEqual((await B.resolveCampaign('22222222-2222-2222-2222-222222222222')).name, 'תקשורת כל החברות');
+  await assert.rejects(B.resolveCampaign('TCcomm'), /DIALER_CAMPAIGN_MAP/); // names differ → no guessing
+  process.env.DIALER_CAMPAIGN_MAP = JSON.stringify({ 'תקשורת כל החברות חדש': 'תקשורת כל החברות' });
+  assert.strictEqual((await B.resolveCampaign('TCcomm')).id, '22222222-2222-2222-2222-222222222222');
+  delete process.env.DIALER_CAMPAIGN_MAP;
+
+  // 7. upload through the Make module → dialer bulk, answer in ToChat's shape
+  route(/leads\/bulk$/, (u, b) => [200, { added: b.leads.filter((l) => l.phone !== '0521111111').map((l) => ({ phone: l.phone, leadId: 'n' + l.phone, existingCustomer: false })), skipped: [{ phone: '0521111111', reason: 'OPEN_ELSEWHERE', detail: 'פולואפ אצל רון' }] }]);
+  const reg = {}; require('../src/modules/tochat')((name, def) => { reg[name] = def; });
+  const out = await reg['tochat:AddLeadsToCampaign2'].run({ campaignId: 'TCnew', customers: [{ phone: '972501111111', firstName: 'א', audience: 'חם', notes: 'שאל על מחיר' }, { phone: '0521111111' }], dataSource: { name: 'גיליון', priority: 20 } });
+  assert.deepStrictEqual(out.created.map((x) => x.phone), ['0501111111']);
+  assert.strictEqual(out.failed[0].reason, 'OPEN_ELSEWHERE');
+  const bulk = calls.filter((x) => /leads\/bulk$/.test(x.url)).pop();
+  assert.ok(bulk.url.includes('/public/campaigns/11111111-1111-1111-1111-111111111111/leads/bulk'));
+  assert.deepStrictEqual(bulk.body.leads[0], { phone: '0501111111', firstName: 'א', note: 'חם | שאל על מחיר' });
+  assert.strictEqual(bulk.body.source, 'גיליון');
+  assert.ok(!calls.some((x) => /api\.tochat\.co\.il.*customers/.test(x.url))); // no ToChat upload, no ToChat guard
+  // makeAnApiCall GET customer (the follow-up reply flow) → dialer answer
+  route(/public\/customers\//, () => [200, { found: true, customer: {}, openLeads: [], closedLeads: [{ campaignName: 'בוסט', category: 'SALE', agentName: 'שירן', closedAt: 'z' }] }]);
+  route(/api\.tochat\.co\.il.*customers/, () => [404, {}]);
+  const g = await reg['tochat:makeAnApiCall'].run({ url: '/tenants/YahelCommunication/customers/972501234567', method: 'GET' });
+  assert.strictEqual(g.body.inactiveCampaigns[0].agentName, 'שירן');
+  // deny list
+  route(/public\/suppressions$/, (u, b) => [200, { added: b.items.length, already: 0, invalid: [] }]);
+  const dn = await reg['tochat:AddDenyListItem'].run({ items: [{ phone: '972541234567', name: null, note: 'לקוח מוטרד' }], dataSource: { name: 'make' } });
+  assert.strictEqual(dn.added, 1);
+  assert.deepStrictEqual(calls.filter((x) => /suppressions/.test(x.url)).pop().body, { items: [{ phone: '0541234567', note: 'לקוח מוטרד' }], reason: 'make' });
+  // closing a lead in ToChat is refused loudly, never silently
+  await assert.rejects(reg['tochat:MarkLeadAsDone'].run({ campaignId: 'x', phone: '1' }), /dialer/);
+  // TOCHAT_TARGET=tochat → old behaviour
+  process.env.TOCHAT_TARGET = 'tochat'; assert.strictEqual(B.useDialer(), false); delete process.env.TOCHAT_TARGET;
+
+  console.log('dialer tests: ok');
+})().catch((e) => { console.error(e); process.exit(1); });

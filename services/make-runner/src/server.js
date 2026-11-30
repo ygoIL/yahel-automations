@@ -51,6 +51,15 @@ http.createServer(async (req, res) => {
       if (!rp) return send(res, r && r.status === 'error' ? 500 : 200, r && r.status === 'error' ? 'Scenario failed' : 'Accepted');
       return send(res, rp.status, typeof rp.body === 'string' ? rp.body : JSON.stringify(rp.body), rp.headers);
     }
+    // ---- Yahel Dialer events (its "הודעות למערכות אחרות"): /dialer/events/<DIALER_HOOK_TOKEN> ----
+    const dm = /^\/dialer\/events\/([A-Za-z0-9_-]{16,})$/.exec(u.pathname);
+    if (dm && req.method === 'POST') {
+      const DE = require('./dialer/events'); const raw = await readBody(req);
+      if (!DE.authorized(dm[1], raw, req.headers)) return send(res, 401, { error: 'unauthorized' });
+      let payload; try { payload = JSON.parse(raw.toString('utf8')); } catch { return send(res, 400, { error: 'bad json' }); }
+      try { const out = await DE.handle(payload, req.headers['x-yahel-delivery']); return send(res, 200, { ok: true, ...out }); }
+      catch (e) { log({ ev: 'dialer_event_err', event: payload && payload.event, err: String(e && e.stack || e) }); return send(res, 500, { error: String(e.message || e).slice(0, 200) }); } // the dialer retries
+    }
     // read-only list of blocked reps for scenarios still in Make (key = GATEWAY_KEY, already in those blueprints)
     if (u.pathname === '/blocked-reps' && E.GATEWAY_KEY && u.searchParams.get('key') === E.GATEWAY_KEY) { const B = require('./blocked-reps'); const n = await B.names(); return send(res, 200, { names: n, joined: '|' + n.join('|') + '|' }); }
     // ---- admin ----
@@ -135,6 +144,10 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/noanswer/runs') return send(res, 200, store.load('jobs/noanswer-runs', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/noanswer/log') return send(res, 200, store.load('jobs/noanswer-log', []).slice(0, Number(u.searchParams.get('n')) || 200));
     if (u.pathname === '/admin/dedupe/runs') return send(res, 200, store.load('jobs/dedupe', []).slice(0, Number(u.searchParams.get('n')) || 10));
+    if (u.pathname === '/admin/dialer') return send(res, 200, { target: require('./dialer/bridge').target(), ...require('./dialer/events').status() });
+    if ((m = /^\/admin\/dialer\/customer\/([^/]+)$/.exec(u.pathname))) return send(res, 200, await require('./leads/tochat-client').customerStatus(decodeURIComponent(m[1])).catch((e) => ({ error: String(e.message) })));
+    if (u.pathname === '/admin/dialer/campaign' && u.searchParams.get('ref')) return send(res, 200, await require('./dialer/bridge').resolveCampaign(u.searchParams.get('ref')).catch((e) => ({ error: String(e.message) })));
+    if (u.pathname === '/admin/dialer/event' && req.method === 'POST') return send(res, 200, await require('./dialer/events').handle(body, null).catch((e) => ({ error: String(e.message) }))); // replay / test an event
     if (u.pathname === '/admin/tochat' && req.method === 'POST') return send(res, 200, await require('./modules/tochat').call(body).catch((e) => ({ error: String(e.message) })));
     return send(res, 404, { error: 'not found' });
   } catch (e) { log({ ev: 'http_err', path: u.pathname, err: String(e && e.stack || e) }); return send(res, 500, { error: String(e.message || e) }); }
@@ -173,6 +186,7 @@ setInterval(() => {
   runDedupe({ dry: mode === 'dry', notify: true });
 }, 30000);
 
+require('./dialer/events').start();
 // ---- scheduler tick ----
 setInterval(() => {
   const now = new Date();

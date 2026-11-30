@@ -17,8 +17,32 @@ async function call(mp) {
   if (r.status >= 400) throw new Error(`ToChat ${r.status}: ${String(txt).slice(0, 400)}`);
   return { body: data, headers: Object.fromEntries(r.headers), statusCode: r.status };
 }
+// Since 2026-11-30 the call center works in the Yahel Dialer: calls a blueprint still makes to ToChat are
+// answered by the dialer (src/dialer/bridge.js) while TOCHAT_TARGET=dialer (default). null = not bridged.
+async function viaDialer(mp) {
+  const B = require('../dialer/bridge'); if (!B.useDialer()) return null;
+  const method = String(mp.method || 'GET').toUpperCase(); const url = String(mp.url || '').split('?')[0];
+  let b = mp.body; try { if (typeof b === 'string') b = JSON.parse(b); } catch { b = null; }
+  const ok = (body) => ({ body, headers: {}, statusCode: 200 });
+  let m;
+  if (method === 'GET' && (m = /\/customers\/([^/]+)\/?$/.exec(url))) {
+    const phone = decodeURIComponent(m[1]);
+    const r = await B.customer(phone, async () => { try { return (await call(mp)).body; } catch (e) { if (/ToChat 404/.test(e.message)) return null; throw e; } });
+    if (!r.found) throw new Error('ToChat 404: customer not found (dialer + ToChat history)');
+    return ok({ activeLeads: r.activeLeads, inactiveCampaigns: r.inactiveCampaigns, sources: r.sources });
+  }
+  if (method === 'POST' && (m = /\/campaigns\/([^/]+)\/customers\/?$/.exec(url)) && b && Array.isArray(b.customers)) {
+    return ok(await B.addLeads(decodeURIComponent(m[1]), b.customers, b.dataSource && b.dataSource.name));
+  }
+  if (method === 'POST' && /\/deny-list\/?$/.test(url) && b) return ok(await B.deny(b.items, b.dataSource && b.dataSource.name));
+  if (method === 'GET' && /^\/?(tenants\/[^/]+\/)?campaigns\/?$/.test(url)) return ok(await B.campaignsAsToChat());
+  if (method === 'GET' && (m = /\/campaigns\/([^/]+)\/openLeads\/?$/.exec(url))) return ok(await B.openLeadsAsToChat(decodeURIComponent(m[1])));
+  if (/\/campaigns\/[^/]+\/(done|customers)\/?$/.test(url) && method !== 'GET') throw new Error(`ToChat ${method} ${url}: not available after the move to the dialer (close/update leads in the dialer)`);
+  return null; // closed leads, deny-list reads, anything else: ToChat history
+}
 const registerBase = (reg) => {
   reg('tochat:makeAnApiCall', { write: true, readOnlyWhen: (mp) => /^get$/i.test(mp.method || 'GET'), dryResult: () => ({ body: {}, statusCode: 200 }), run: async (mp) => {
+    const dv = await viaDialer(mp); if (dv) return dv;
     const m = /\/campaigns\/([^/?]+)\/customers\/?$/.exec(String(mp.url || ''));
     if (m && /^post$/i.test(mp.method || '')) { // lead upload through the generic call → same upload guard
       let b = mp.body; try { if (typeof b === 'string') b = JSON.parse(b); } catch { b = null; }
@@ -42,9 +66,11 @@ const enc = encodeURIComponent;
 const clean = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v !== undefined && v !== null && v !== ''));
 const W = { write: true, dryResult: () => ({ created: [], updated: [], failed: [] }) };
 const registerApp = (reg) => {
-  reg('tochat:GetCampaigns', { multi: true, run: async () => { const r = await call({ url: '/campaigns', method: 'GET' }); return Array.isArray(r.body) ? r.body : []; } });
+  const B = () => require('../dialer/bridge');
+  reg('tochat:GetCampaigns', { multi: true, run: async () => { if (B().useDialer()) return B().campaignsAsToChat(); const r = await call({ url: '/campaigns', method: 'GET' }); return Array.isArray(r.body) ? r.body : []; } });
   reg('tochat:AddLeadsToCampaign2', { ...W, run: async (mp) => {
     const customers = (Array.isArray(mp.customers) ? mp.customers : []).map((c) => { const o = clean(c); if (o.customLeadFields && !Object.keys(o.customLeadFields).length) delete o.customLeadFields; return o; });
+    if (B().useDialer()) return B().addLeads(mp.campaignId, customers, mp.dataSource && mp.dataSource.name);
     const g = await require('../guard').filter(mp.campaignId, customers); // upload guard: no customer that is open elsewhere
     if (!g.keep.length) return { created: [], updated: [], failed: g.skipped.map((x) => ({ phone: x.phone, reason: 'OPEN_ELSEWHERE', detail: x.why })) };
     customers.length = 0; customers.push(...g.keep);
@@ -55,17 +81,19 @@ const registerApp = (reg) => {
     return out;
   } });
   const page = (kind) => async (mp) => {
+    if (kind === 'openLeads' && B().useDialer()) return B().openLeadsAsToChat(mp.campaignId);
     const qs = [{ key: 'limit', value: String(mp.limit || 50000) }]; if (mp.pageToken) qs.push({ key: 'pageToken', value: mp.pageToken });
     if (kind === 'closedLeads') qs.push({ key: 'start', value: mp.start }, { key: 'end', value: mp.end });
     return (await call({ url: `/tenants/${T()}/campaigns/${enc(mp.campaignId)}/${kind}`, method: 'GET', qs })).body;
   };
   reg('tochat:GetOpenLeadsPage', { run: page('openLeads') });
   reg('tochat:GetClosedLeadsPage', { run: page('closedLeads') });
-  reg('tochat:GetOpenLeads', { multi: true, run: async (mp) => { const r = await call({ url: `/tenants/${T()}/campaigns/${enc(mp.campaignId)}/openLeads`, method: 'GET' }); return Array.isArray(r.body) ? r.body : (r.body.leads || []); } });
+  reg('tochat:GetOpenLeads', { multi: true, run: async (mp) => { if (B().useDialer()) return (await B().openLeadsAsToChat(mp.campaignId)).leads; const r = await call({ url: `/tenants/${T()}/campaigns/${enc(mp.campaignId)}/openLeads`, method: 'GET' }); return Array.isArray(r.body) ? r.body : (r.body.leads || []); } });
   reg('tochat:GetClosedLeads', { multi: true, run: async (mp) => { const r = await call({ url: `/tenants/${T()}/campaigns/${enc(mp.campaignId)}/closedLeads`, method: 'GET', qs: [{ key: 'start', value: mp.start }, { key: 'end', value: mp.end }] }); return Array.isArray(r.body) ? r.body : (r.body.leads || []); } });
-  reg('tochat:AddDenyListItem', { ...W, run: async (mp) => (await call({ url: `/tenants/${T()}/deny-list`, method: 'POST', body: { items: (mp.items || []).map((i) => ({ phone: String(i.phone || ''), name: i.name === '' ? null : i.name ?? null, note: i.note === '' ? null : i.note ?? null })), dataSource: clean(mp.dataSource) } })).body });
-  reg('tochat:MarkLeadAsDone', { ...W, run: async (mp) => (await call({ url: `/tenants/${T()}/campaigns/${enc(mp.campaignId)}/done`, method: 'POST', body: clean({ phone: mp.phone, reason: mp.reason, note: mp.note ?? '', subReasonId: mp.subReasonId, repEmail: mp.repEmail }) })).body });
+  reg('tochat:AddDenyListItem', { ...W, run: async (mp) => B().useDialer() ? B().deny(mp.items, mp.dataSource && mp.dataSource.name) : (await call({ url: `/tenants/${T()}/deny-list`, method: 'POST', body: { items: (mp.items || []).map((i) => ({ phone: String(i.phone || ''), name: i.name === '' ? null : i.name ?? null, note: i.note === '' ? null : i.note ?? null })), dataSource: clean(mp.dataSource) } })).body });
+  reg('tochat:MarkLeadAsDone', { ...W, run: async (mp) => { if (B().useDialer()) throw new Error('MarkLeadAsDone: not available after the move to the dialer'); return (await call({ url: `/tenants/${T()}/campaigns/${enc(mp.campaignId)}/done`, method: 'POST', body: clean({ phone: mp.phone, reason: mp.reason, note: mp.note ?? '', subReasonId: mp.subReasonId, repEmail: mp.repEmail }) })).body; } });
   reg('tochat:UpdateLead2', { ...W, run: async (mp) => {
+    if (B().useDialer()) throw new Error('UpdateLead2: not available after the move to the dialer');
     const b = clean({ phone: mp.phone, priority: mp.priority, externalId: mp.externalId, notes: mp.notes, audience: mp.audience, followDate: mp.followDate, followByEmail: mp.followByEmail, subStatus: mp.subStatus });
     if (b.priority !== undefined) b.priority = Number(b.priority);
     return (await call({ url: `/tenants/${T()}/campaigns/${enc(mp.campaignId)}/customers`, method: 'PATCH', body: b })).body;
