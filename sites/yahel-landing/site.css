@@ -207,7 +207,7 @@ html.js body .hero{padding-top:138px}
 .yt .links a:hover::after{transform:scaleX(1)}
 
 /* לוגו */
-.yt .logomark{transition:transform .45s cubic-bezier(.34,1.56,.64,1),box-shadow .3s}
+.yt .logomark{transition:transform .45s cubic-bezier(.34,1.56,.64,1),filter .3s}
 .yt .logo:hover .logomark{transform:rotate(-12deg) scale(1.08);box-shadow:0 0 22px rgba(167,139,250,.6)}
 
 /* שורות שירותים: אייקון קופץ ונדלק */
@@ -251,6 +251,6 @@ html.js body .hero{padding-top:138px}
 
 /* לוגו בתפריט */
 .yt .logo{padding:0 4px}
-.yt .logo img{display:block;height:44px;width:auto;padding:5px 12px;background:#fff;border-radius:999px;box-sizing:content-box;transition:transform .45s cubic-bezier(.34,1.56,.64,1),box-shadow .3s}
-@media (hover:hover) and (prefers-reduced-motion:no-preference){.yt .logo:hover img{transform:rotate(-3deg) scale(1.05);box-shadow:0 0 24px rgba(167,139,250,.55)}}
+.yt .logo img{display:block;height:48px;width:auto;transition:transform .45s cubic-bezier(.34,1.56,.64,1),filter .3s}
+@media (hover:hover) and (prefers-reduced-motion:no-preference){.yt .logo:hover img{transform:rotate(-3deg) scale(1.05);filter:drop-shadow(0 0 12px rgba(167,139,250,.6))}}
 @media (max-width:860px){.yt .logo img{height:36px}}
