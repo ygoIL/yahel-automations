@@ -425,6 +425,36 @@
             }
            },
            {
+            "id": 9,
+            "mapper": {
+             "url": "https://wa-gateway-production-3ddb70bf.up.railway.app/gate?key=__ENV:GATEWAY_KEY__",
+             "method": "post",
+             "contentType": "json",
+             "inputMethod": "dataStructure",
+             "shareCookies": false,
+             "parseResponse": true,
+             "allowRedirects": true,
+             "stopOnHttpError": false,
+             "bodyDataStructure": 656096,
+             "dataStructureBodyContent": {
+              "chatId": "972584896222@c.us",
+              "message": "✅ הקדמה אושרה\n👤 {{3.customer_name}} (לקוח {{3.customer_number}})\n🧑‍💼 נציג: {{3.rep_name}}{{if(3.source = \"לקוח\"; \" (הלקוח ביקש בוואטסאפ)\"; \"\")}}\n📅 הוקדם ל{{ifempty(2.result.alt_full_date; 3.new_date)}}\n🕐 {{ifempty(2.result.alt_slot; 3.new_slot)}}"
+             },
+             "requestCompressedContent": true
+            },
+            "module": "http:MakeRequest",
+            "version": 4,
+            "metadata": {
+             "designer": {
+              "x": 2000,
+              "y": 0
+             }
+            },
+            "parameters": {
+             "authenticationType": "noAuth"
+            }
+           },
+           {
             "id": 8,
             "mapper": {
              "url": "https://wa-gateway-production-3ddb70bf.up.railway.app/gate?key=__ENV:GATEWAY_KEY__",
