@@ -171,5 +171,17 @@ const D = require('../src/dialer/client');
   bf = await DE.backfillSummaries({ from: '2026-11-30T00:00:00Z', to: '2026-12-01T00:00:00Z', dry: false });
   assert.strictEqual(bf.toAppend, 0); assert.strictEqual(appended.length, 1); // never twice
 
+  // 9. ToChat closed: its campaign ids still resolve (saved snapshot), deny-list reads use the saved copy
+  reset(); D._resetCache();
+  route(/public\/campaigns$/, () => [200, [{ id: '44444444-4444-4444-4444-444444444444', name: 'פולואפים כל הזמנים', status: 'ACTIVE' }]]);
+  route(/api\.tochat\.co\.il/, () => [401, { error: 'closed' }]);
+  require('../src/dialer/bridge'); // fresh name cache is per process; force a re-read through the snapshot
+  assert.strictEqual((await B.resolveCampaign('ZquT0Z1L9NDzpEEAySsR')).id, '44444444-4444-4444-4444-444444444444');
+  require('../src/store').save('dialer/tochat-deny', ['0501110000']);
+  const tcc = require('../src/leads/tochat-client');
+  assert.deepStrictEqual([...(await tcc.denyList())], ['0501110000']);
+  const dl = await reg['tochat:makeAnApiCall'].run({ url: '/tenants/YahelCommunication/deny-list', method: 'GET' });
+  assert.deepStrictEqual(dl.body.items, [{ phone: '0501110000' }]);
+
   console.log('dialer tests: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

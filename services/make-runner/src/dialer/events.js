@@ -204,6 +204,9 @@ function start() {
   if (timer) return;
   timer = setInterval(() => { retryPending().catch((e) => log({ ev: 'dialer_pending_err', err: String(e.message || e) })); }, 60000);
   setInterval(prune, 6 * 3600000);
+  // Keep a copy of ToChat's deny list while ToChat still answers (it is being closed); refreshed daily.
+  const snap = () => require('../leads/tochat-client').denyList().then((d) => log({ ev: 'tochat_deny_snapshot', count: d.size })).catch(() => {});
+  setTimeout(snap, 30000); setInterval(snap, 24 * 3600000);
 }
 
 module.exports = { authorized, handle, asToChat, indexStatus, dealClosed, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };

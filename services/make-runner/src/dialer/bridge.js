@@ -24,7 +24,8 @@ async function tochatCampaignName(id) {
   if (!tcNames.map || Date.now() - tcNames.at > 30 * 60000) {
     try { const l = await require('../leads/tochat-client').listCampaignsToChat(); tcNames = { at: Date.now(), map: Object.fromEntries(l.map((c) => [c.id, c.name])) }; } catch { tcNames = { at: Date.now(), map: tcNames.map || {} }; }
   }
-  return tcNames.map[id] || null;
+  // ToChat is gone (2026-11-30): its ids (in blueprints and data stores) resolve from the saved snapshot.
+  return tcNames.map[id] || require('./tochat-campaigns.json')[id] || null;
 }
 // Returns { id, name } of the dialer campaign for a ToChat campaign id, a dialer id, or a campaign name.
 async function resolveCampaign(ref) {

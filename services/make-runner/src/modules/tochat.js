@@ -38,7 +38,10 @@ async function viaDialer(mp) {
   if (method === 'GET' && /^\/?(tenants\/[^/]+\/)?campaigns\/?$/.test(url)) return ok(await B.campaignsAsToChat());
   if (method === 'GET' && (m = /\/campaigns\/([^/]+)\/openLeads\/?$/.exec(url))) return ok(await B.openLeadsAsToChat(decodeURIComponent(m[1])));
   if (/\/campaigns\/[^/]+\/(done|customers)\/?$/.test(url) && method !== 'GET') throw new Error(`ToChat ${method} ${url}: not available after the move to the dialer (close/update leads in the dialer)`);
-  return null; // closed leads, deny-list reads, anything else: ToChat history
+  if (method === 'GET' && /\/deny-list\/?$/.test(url)) { // ToChat closed → its last saved deny list
+    try { return await call(mp); } catch (e) { return ok({ items: require('../store').load('dialer/tochat-deny', []).map((phone) => ({ phone })), nextPageToken: null, source: 'saved-copy' }); }
+  }
+  return null; // closed leads, anything else: ToChat history
 }
 const registerBase = (reg) => {
   reg('tochat:makeAnApiCall', { write: true, readOnlyWhen: (mp) => /^get$/i.test(mp.method || 'GET'), dryResult: () => ({ body: {}, statusCode: 200 }), run: async (mp) => {

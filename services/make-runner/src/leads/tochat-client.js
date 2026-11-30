@@ -57,7 +57,7 @@ function normPhone(p) {
 }
 
 // Collect every phone field anywhere in the deny-list payload (shape is not documented; handles arrays, {items}, pagination).
-async function denyList() {
+async function denyListToChat() {
   const out = new Set(); let pageToken; let guard = 0;
   do {
     const b = await ok(`/tenants/${enc(tenant())}/deny-list`, { qs: { pageToken } });
@@ -102,6 +102,14 @@ async function addLeads(campaignId, customers, sourceName) {
 
 // Since 2026-11-30 the call center works in the Yahel Dialer (TOCHAT_TARGET=dialer, default): open leads and
 // campaigns come from the dialer; ToChat keeps only the history (closed leads, its deny list).
+// ToChat's deny list, kept on the volume: once ToChat is closed the last copy is used (the dialer
+// enforces its own blocked list on every upload anyway).
+async function denyList() {
+  const B = require('../dialer/bridge'); const store = require('../store');
+  if (!B.useDialer()) return denyListToChat();
+  try { const s = await denyListToChat(); store.save('dialer/tochat-deny', [...s]); return s; }
+  catch (e) { return new Set(store.load('dialer/tochat-deny', [])); }
+}
 async function customerStatus(phone) {
   const B = require('../dialer/bridge');
   if (!B.useDialer()) return customerStatusToChat(phone);
@@ -114,4 +122,4 @@ async function listCampaigns() {
   return (await B.campaignsAsToChat()).map((c) => ({ id: c.id, name: c.name, raw: c }));
 }
 
-module.exports = { request, denyList, customerStatus, customerStatusToChat, listCampaigns, listCampaignsToChat, addLeads, normPhone, tenant, requireKey, MissingKeyError };
+module.exports = { request, denyList, denyListToChat, customerStatus, customerStatusToChat, listCampaigns, listCampaignsToChat, addLeads, normPhone, tenant, requireKey, MissingKeyError };
