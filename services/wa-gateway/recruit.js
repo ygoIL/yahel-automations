@@ -1,10 +1,11 @@
-// Contractor recruitment (קליטת קבלנים): lead intake from yahelglobal.co.il/partners.html, Zoom booking with Yarden,
-// and Shahar's bot commands. Calendar (Outlook yarden@yahel.co) and Zoom live in the Make scenario behind RECRUIT_CAL_HOOK:
+// Contractor recruitment (קליטת קבלנים): lead intake from yahelglobal.co.il/partners.html, Teams video-call booking with Yarden,
+// and Shahar's bot commands. Calendar (Outlook yarden@yahel.co, Teams meetings) lives in the Make scenario behind RECRUIT_CAL_HOOK:
 //   {action:'busy', from, to}  -> Graph calendarView body ({value:[{start:{dateTime},end:{dateTime},showAs,isCancelled}]}, UTC)
-//   {action:'book', start, end, name, phone, track} -> {join_url, meeting_id, event_id}
-// RULE (Yarden 01/12/2026): Zoom windows Sun–Thu 08:00–11:00 and 15:00–17:00 (Israel time), 30 minutes each.
+//   {action:'book', start, end, name, phone, track} -> {join_url, event_id}  (Outlook event with isOnlineMeeting, provider teamsForBusiness)
+// RULE (Yarden 01/12/2026): Teams instead of Zoom; candidates join from the browser with no account or email.
+// RULE (Yarden 01/12/2026): call windows Sun–Thu 08:00–11:00 and 15:00–17:00 (Israel time), 30 minutes each.
 // RULE (Yarden 01/12/2026): candidate messages never name Shahar; they are signed "יהל תקשורת". The "book a Zoom yourself" link
-// exists only on the landing page, never inside WhatsApp messages. The no-show message is firm and leaves a small opening.
+// call exists only on the landing page, never inside WhatsApp messages. The no-show message is firm and leaves a small opening.
 const { E, log, post, load, save, sheets } = require('./lib');
 const wa = require('./whatsapp');
 
@@ -63,7 +64,7 @@ async function ensureTab() {
   const has = ((r.body && r.body.sheets) || []).some((s) => s.properties.title === TAB);
   if (!has) {
     await sheets('POST', `spreadsheets/${SHEET}:batchUpdate`, { requests: [{ addSheet: { properties: { title: TAB, rightToLeft: true } } }] });
-    await sheets('PUT', `spreadsheets/${SHEET}/values/'${TAB}'!A1:J1`, { values: [['תאריך', 'שם', 'טלפון', 'מסלול', 'ניסיון', 'מקור', 'סטטוס', 'מועד זום', 'קישור זום', 'הערות']] }, { valueInputOption: 'RAW' });
+    await sheets('PUT', `spreadsheets/${SHEET}/values/'${TAB}'!A1:J1`, { values: [['תאריך', 'שם', 'טלפון', 'מסלול', 'ניסיון', 'מקור', 'סטטוס', 'מועד שיחה', 'קישור לשיחה', 'הערות']] }, { valueInputOption: 'RAW' });
   }
   tabReady = true; return true;
 }
@@ -122,12 +123,12 @@ async function freeSlots() {
 const MSG = {
   lead: (n) => `שלום ${n},\nתודה על פנייתך ליהל תקשורת בנושא הצטרפות כקבלן עצמאי.\nנציג מהצוות שלנו יחזור אליך בהקדם לשיחת היכרות קצרה.\n\nיהל תקשורת`,
   noAnswer: (n) => `שלום ${n}, כאן יהל תקשורת.\nניסינו להשיג אותך בטלפון בעקבות הפנייה שלך לגבי הצטרפות כקבלן עצמאי.\nמתי נוח לך שנחזור אליך? אפשר להשיב כאן עם יום ושעה.`,
-  confirm: (n, f, link) => `שלום ${n},\nנקבעה לך שיחת זום עם ירדן מיהל תקשורת:\n📅 יום ${f.day}, ${f.date}\n🕐 בשעה ${f.time}\n🔗 ${link}\n\nהשיחה נמשכת כחצי שעה. מומלץ להתחבר ממקום שקט.\nיהל תקשורת`,
-  reminder: (n, f, link) => `שלום ${n}, תזכורת: בעוד שעה (${f.time}) שיחת הזום עם ירדן מיהל תקשורת.\n🔗 ${link}\nאם משהו השתנה, נא לעדכן כאן.`,
-  noShow: (n, f) => `${n}, ירדן חיכה לך היום ב-${f.time} בזום שנקבע, ולא הגעת וגם לא עדכנת.\nאצלנו מתייחסים ברצינות לזמן, שלנו ושל המועמדים שממתינים בתור.\n\nאם זה עדיין רציני מבחינתך, שלח כאן יום ושעה שאתה בטוח שתגיע, ונבדוק אם נשאר מקום.`,
+  confirm: (n, f, link) => `שלום ${n},\nנקבעה לך שיחת וידאו עם ירדן מיהל תקשורת (Microsoft Teams):\n📅 יום ${f.day}, ${f.date}\n🕐 בשעה ${f.time}\n🔗 ${link}\n\nלא צריך חשבון, מייל או התקנה: פותחים את הקישור, בוחרים "להמשיך בדפדפן" (או נכנסים מאפליקציית Teams אם יש), מקלידים שם ומצטרפים. ירדן יכניס אותך לשיחה.\nהשיחה נמשכת כחצי שעה. מומלץ להתחבר ממקום שקט.\nיהל תקשורת`,
+  reminder: (n, f, link) => `שלום ${n}, תזכורת: בעוד שעה (${f.time}) שיחת הווידאו עם ירדן מיהל תקשורת.\n🔗 ${link}\nפותחים את הקישור, בוחרים "להמשיך בדפדפן" ומקלידים שם. אם משהו השתנה, נא לעדכן כאן.`,
+  noShow: (n, f) => `${n}, ירדן חיכה לך היום ב-${f.time} בשיחת הווידאו שנקבעה, ולא הגעת וגם לא עדכנת.\nאצלנו מתייחסים ברצינות לזמן, שלנו ושל המועמדים שממתינים בתור.\n\nאם זה עדיין רציני מבחינתך, שלח כאן יום ושעה שאתה בטוח שתגיע, ונבדוק אם נשאר מקום.`,
 };
 const alertStaff = async (text) => { for (const to of ALERT_TO) await wa.send(wa.normChat('', to), text); };
-const leadAlert = (l) => `📥 ליד קבלן חדש מהאתר\n👤 ${l.name}\n📞 ${local(l.phone)}\n🧭 ${l.track || '-'}${l.about ? '\n📝 ' + l.about : ''}${l.src ? '\nמקור: ' + l.src : ''}\n\nלקביעת זום: לצטט את ההודעה ולכתוב  זום 12/12 14:00\nאין מענה: לצטט ולכתוב  לא ענה`;
+const leadAlert = (l) => `📥 ליד קבלן חדש מהאתר\n👤 ${l.name}\n📞 ${local(l.phone)}\n🧭 ${l.track || '-'}${l.about ? '\n📝 ' + l.about : ''}${l.src ? '\nמקור: ' + l.src : ''}\n\nלקביעת שיחה: לצטט את ההודעה ולכתוב  פגישה 12/12 14:00\nאין מענה: לצטט ולכתוב  לא ענה`;
 
 function upsertLead(d, { name, phone, track, about, src }) {
   let l = d.leads.find((x) => p9(x.phone) === p9(phone));
@@ -147,11 +148,11 @@ async function book(l, start, by) {
   if (r.status >= 300 || !res || !res.join_url) { log({ ev: 'recruit_book_err', status: r.status, data: JSON.stringify(r.data).slice(0, 300) }); return { error: 'calendar' }; }
   const d = db();
   d.bookings.push({ id: 'B' + Date.now(), phone: l.phone, name: l.name, start, join: res.join_url, meeting: res.meeting_id || '', event: res.event_id || '', by, reminded: false, cancelled: false });
-  const ll = d.leads.find((x) => p9(x.phone) === p9(l.phone)); if (ll) ll.status = 'זום נקבע';
+  const ll = d.leads.find((x) => p9(x.phone) === p9(l.phone)); if (ll) ll.status = 'שיחה נקבעה';
   put(d); busyCache.at = 0;
   const f = fmt(start);
   await wa.send(wa.normChat('', l.phone), MSG.confirm(first(l.name), f, res.join_url));
-  sheetStatus(l.phone, 'זום נקבע', `${f.day} ${f.date} ${f.time}`, res.join_url, by === 'site' ? 'נקבע לבד באתר' : null);
+  sheetStatus(l.phone, 'שיחה נקבעה', `${f.day} ${f.date} ${f.time}`, res.join_url, by === 'site' ? 'נקבע לבד באתר' : null);
   return { ok: true, f, join: res.join_url };
 }
 
@@ -195,8 +196,8 @@ async function http(req, res, u, readBody) {
     if (isNew) sheetAdd(l);
     const r = await book(l, start, 'site');
     if (r.error === 'busy') return send(409, { error: 'slot' });
-    if (r.error) { await alertStaff(leadAlert(l) + '\n\n⚠️ ניסה לקבוע זום באתר ל-' + fmt(start).date + ' ' + fmt(start).time + ' ונכשל. צריך לחזור אליו.'); return send(502, { error: 'calendar' }); }
-    await alertStaff(`📅 זום נקבע מהאתר\n👤 ${l.name}\n📞 ${local(l.phone)}\n🧭 ${l.track || '-'}\n🕐 יום ${r.f.day} ${r.f.date} ב-${r.f.time}${l.about ? '\n📝 ' + l.about : ''}`);
+    if (r.error) { await alertStaff(leadAlert(l) + '\n\n⚠️ ניסה לקבוע שיחה באתר ל-' + fmt(start).date + ' ' + fmt(start).time + ' ונכשל. צריך לחזור אליו.'); return send(502, { error: 'calendar' }); }
+    await alertStaff(`📅 שיחת וידאו נקבעה מהאתר\n👤 ${l.name}\n📞 ${local(l.phone)}\n🧭 ${l.track || '-'}\n🕐 יום ${r.f.day} ${r.f.date} ב-${r.f.time}${l.about ? '\n📝 ' + l.about : ''}`);
     log({ ev: 'recruit_book', by: 'site' });
     return send(200, { ok: true, day: r.f.day, date: r.f.date, time: r.f.time });
   } catch (e) { log({ ev: 'recruit_http_err', path: u.pathname, err: String((e && e.stack) || e) }); return send(500, { error: 'internal' }); }
@@ -205,7 +206,7 @@ async function http(req, res, u, readBody) {
 // ---- bot commands (private messages from staff) ----
 const RX = {
   noAnswer: /^\s*לא\s*ענ(ה|תה|ו)(?![א-ת])/,
-  zoom: /^\s*זום(?![א-ת])/,
+  zoom: /^\s*(זום|טימס|פגישה)(?![א-ת])/,
   noShow: /^\s*לא\s*הגי(ע|עה|עו)(?![א-ת])/,
 };
 const PHONE_RX = /(?:\+?972[-\s]?|0)5\d(?:[-\s]?\d){7}/;
@@ -234,22 +235,23 @@ async function command({ chatId, sender, text, quoted }) {
   if (!kind) return false;
   const q = String(quoted || '');
   if (/עדכון מבזק/.test(q)) return false; // Bezeq replies keep their own route
-  const fromAlert = /ליד קבלן|זום נקבע מהאתר/.test(q);
+  const fromAlert = /ליד קבלן|נקבעה מהאתר/.test(q);
   const qPhone = fromAlert ? (q.match(PHONE_RX) || [])[0] : '';
   const tPhone = (text.match(PHONE_RX) || [])[0];
   const d = db();
   let name = '';
-  if (kind === 'zoom') { const nm = text.match(/זום\s+עם\s+(.+?)\s+(?:בתאריך|ב-?\d|ב\s*\d|\d|מחר|היום|מחרתיים)/); name = nm ? nm[1].replace(PHONE_RX, '').trim() : ''; }
+  if (kind === 'zoom') { const nm = text.match(/(?:זום|טימס|פגישה)\s+עם\s+(.+?)\s+(?:בתאריך|ב-?\d|ב\s*\d|\d|מחר|היום|מחרתיים)/); name = nm ? nm[1].replace(PHONE_RX, '').trim() : ''; }
   if (kind === 'noShow') name = text.replace(RX.noShow, '').replace(PHONE_RX, '').trim();
   let cands = qPhone || tPhone ? findLeads(d, { phone: qPhone || tPhone }) : findLeads(d, { name });
   // Only take over messages that are clearly about recruitment; anything else keeps its normal route.
   if (!fromAlert && !cands.length && s9 !== SHAHAR) return false;
+  if (kind === 'zoom' && !fromAlert && !tPhone && !cands.length && !parseWhen(text)) return false; // plain chat that happens to start with פגישה/זום
   const reply = (m) => wa.send(chatId, m);
 
   if (!cands.length && (qPhone || tPhone)) { // a candidate who didn't come through the site
     const { l } = upsertLead(d, { name: name || 'מועמד', phone: qPhone || tPhone, track: '', about: '', src: 'בוט' }); put(d); cands = [l]; sheetAdd(l);
   }
-  if (!cands.length) { await reply(`לא מצאתי מועמד${name ? ' בשם ' + name : ''}. אפשר לצטט את התראת הליד, או לכתוב עם טלפון, למשל:\n${kind === 'zoom' ? 'זום 0501234567 12/12 14:00' : kind === 'noShow' ? 'לא הגיע 0501234567' : 'לא ענה 0501234567'}`); return true; }
+  if (!cands.length) { await reply(`לא מצאתי מועמד${name ? ' בשם ' + name : ''}. אפשר לצטט את התראת הליד, או לכתוב עם טלפון, למשל:\n${kind === 'zoom' ? 'פגישה 0501234567 12/12 14:00' : kind === 'noShow' ? 'לא הגיע 0501234567' : 'לא ענה 0501234567'}`); return true; }
   if (cands.length > 1) { await reply('יש כמה מועמדים בשם הזה:\n' + cands.map((c) => `• ${c.name} ${local(c.phone)}`).join('\n') + '\nכתבו שוב עם הטלפון במקום השם.'); return true; }
   const l = cands[0];
 
@@ -262,16 +264,16 @@ async function command({ chatId, sender, text, quoted }) {
   }
   if (kind === 'noShow') {
     const bk = d.bookings.filter((b) => p9(b.phone) === p9(l.phone) && !b.cancelled && b.start < Date.now()).sort((a, b) => b.start - a.start)[0];
-    if (!bk) { await reply(`לא מצאתי זום שעבר עם ${l.name}.`); return true; }
+    if (!bk) { await reply(`לא מצאתי שיחה שעברה עם ${l.name}.`); return true; }
     bk.noShow = true; l.status = 'לא הגיע'; put(d);
     await wa.send(wa.normChat('', l.phone), MSG.noShow(first(l.name), fmt(bk.start)));
-    sheetStatus(l.phone, 'לא הגיע לזום');
+    sheetStatus(l.phone, 'לא הגיע לשיחה');
     await reply(`✅ נשלחה ל${l.name} הודעת "לא הגיע".`);
     return true;
   }
   // zoom
   const start = parseWhen(text);
-  if (!start) { await reply('לא הבנתי תאריך ושעה. כתבו למשל:\nזום עם דני בתאריך 12/12 בשעה 14:00'); return true; }
+  if (!start) { await reply('לא הבנתי תאריך ושעה. כתבו למשל:\nפגישה עם דני בתאריך 12/12 בשעה 14:00'); return true; }
   if (start < Date.now()) { await reply('המועד הזה כבר עבר. כתבו תאריך ושעה עתידיים.'); return true; }
   if (!CAL_HOOK) { await reply('⚠️ היומן של ירדן עדיין לא מחובר לבוט, אז לא קבעתי. צריך להשלים את החיבור ב-Make.'); return true; }
   const r = await book(l, start, 'bot');
@@ -279,10 +281,10 @@ async function command({ chatId, sender, text, quoted }) {
     const alt = (await freeSlots()).filter((s) => s >= start - 864e5).slice(0, 3).map((s) => { const f = fmt(s); return `• ${f.day} ${f.date} ${f.time}`; });
     await reply(`⛔ השעה הזו תפוסה ביומן של ירדן.${alt.length ? '\nהזמנים הפנויים הקרובים:\n' + alt.join('\n') : ''}`); return true;
   }
-  if (r.error) { await reply('⚠️ לא הצלחתי ליצור את הזום או את האירוע ביומן. לא נשלח כלום למועמד. נסו שוב בעוד כמה דקות.'); return true; }
+  if (r.error) { await reply('⚠️ לא הצלחתי ליצור את הפגישה ביומן של ירדן. לא נשלח כלום למועמד. נסו שוב בעוד כמה דקות.'); return true; }
   const mins = ilParts(start).h * 60 + ilParts(start).mi;
   const outside = !WORKDAYS.includes(r.f.wd) || !WINDOWS.some(([a, b]) => mins >= a && mins + SLOT <= b);
-  await reply(`✅ נקבע זום עם ${l.name} ליום ${r.f.day} ${r.f.date} ב-${r.f.time}. האישור נשלח אליו, והפגישה נכנסה ליומן של ירדן.${outside ? '\n⚠️ שימו לב: זה מחוץ לשעות הזום הקבועות (א׳–ה׳ 08:00–11:00, 15:00–17:00).' : ''}`);
+  await reply(`✅ נקבעה שיחת Teams עם ${l.name} ליום ${r.f.day} ${r.f.date} ב-${r.f.time}. האישור נשלח אליו, והפגישה נכנסה ליומן של ירדן.${outside ? '\n⚠️ שימו לב: זה מחוץ לשעות הקבועות (א׳–ה׳ 08:00–11:00, 15:00–17:00).' : ''}`);
   log({ ev: 'recruit_book', by: 'bot' });
   return true;
 }

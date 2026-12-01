@@ -1,4 +1,4 @@
-// עמוד שותפים: טופס לידים אמיתי + קביעת זום עם ירדן מול היומן (wa-gateway /recruit/*)
+// עמוד שותפים: טופס לידים אמיתי + קביעת שיחת Teams עם ירדן מול היומן (wa-gateway /recruit/*)
 (function () {
   var API = document.body.getAttribute('data-api') || '';
   var qs = new URLSearchParams(location.search);
@@ -37,7 +37,7 @@
     var btn = lf.querySelector('button[type=submit]'); btn.disabled = true; say(lf, 'שולח…', 'ok');
     postJSON('/recruit/lead', payload(lf)).then(function (j) {
       btn.disabled = false;
-      if (j.ok) { px('Lead'); lf.reset(); say(lf, 'תודה! קיבלנו את הפרטים, ונציג מהצוות יחזור אליך בהקדם. רוצה לחסוך את השיחה? אפשר לקבוע זום עם ירדן כבר עכשיו, למעלה בעמוד.', 'ok'); }
+      if (j.ok) { px('Lead'); lf.reset(); say(lf, 'תודה! קיבלנו את הפרטים, ונציג מהצוות יחזור אליך בהקדם. רוצה לחסוך את השיחה? אפשר לקבוע שיחת וידאו עם ירדן כבר עכשיו, למעלה בעמוד.', 'ok'); }
       else if (j._status === 400) say(lf, j.error === 'phone' ? 'נא למלא מספר טלפון תקין.' : 'נא למלא שם מלא.', 'err');
       else throw new Error('x');
     }).catch(function () { btn.disabled = false; say(lf, 'משהו השתבש בשליחה. אפשר לשלוח לנו את הפרטים בוואטסאפ: ', 'err'); var a = document.createElement('a'); a.href = waFallback(lf); a.textContent = 'פתיחת וואטסאפ'; a.target = '_blank'; a.rel = 'noopener'; lf.querySelector('.formmsg').appendChild(a); });
@@ -49,7 +49,7 @@
   var byDay = {}, order = [], chosen = null;
   function hideBooking() {
     document.getElementById('zoom').hidden = true;
-    Array.prototype.forEach.call(document.querySelectorAll('a[href="#zoom"]'), function (a) { a.setAttribute('href', '#contact'); if (/זום/.test(a.textContent)) a.textContent = a.classList.contains('btn-sm') ? 'השארת פרטים' : 'לתיאום שיחת היכרות'; });
+    Array.prototype.forEach.call(document.querySelectorAll('a[href="#zoom"]'), function (a) { a.setAttribute('href', '#contact'); if (/קביעת/.test(a.textContent)) a.textContent = a.classList.contains('btn-sm') ? 'השארת פרטים' : 'לתיאום שיחת היכרות'; });
   }
   function chip(text, cls, on) { var b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = text; b.addEventListener('click', on); return b; }
   function showDay(key) {
@@ -59,7 +59,7 @@
       var c = chip(s.time, 'bk-chip', function () {
         chosen = s;
         Array.prototype.forEach.call(timesEl.children, function (x) { x.setAttribute('aria-pressed', x === c ? 'true' : 'false'); });
-        chosenEl.textContent = 'יום ' + s.day + ', ' + s.date + ' בשעה ' + s.time + ' · זום של 30 דקות';
+        chosenEl.textContent = 'יום ' + s.day + ', ' + s.date + ' בשעה ' + s.time + ' · שיחת וידאו של 30 דקות';
         bf.hidden = false; say(bf, '', ''); bf.elements.name.focus({ preventScroll: true });
         bf.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       });
@@ -79,17 +79,17 @@
   }
   bf.addEventListener('submit', function (e) {
     e.preventDefault(); if (!chosen) return; if (!check(bf)) return;
-    var btn = bf.querySelector('button[type=submit]'); btn.disabled = true; say(bf, 'קובע את הזום…', 'ok');
+    var btn = bf.querySelector('button[type=submit]'); btn.disabled = true; say(bf, 'קובע את השיחה…', 'ok');
     postJSON('/recruit/book', payload(bf, { at: chosen.at })).then(function (j) {
       btn.disabled = false;
       if (j.ok) {
         px('Schedule'); px('Lead');
-        bk.innerHTML = '<div class="bk-done"><h3>הזום נקבע ✓</h3><p>יום ' + j.day + ', ' + j.date + ' בשעה ' + j.time + ' עם ירדן מיהל תקשורת.</p><p>האישור עם הקישור לזום נשלח אליך עכשיו בוואטסאפ, ותזכורת תגיע שעה לפני.</p></div>';
+        bk.innerHTML = '<div class="bk-done"><h3>השיחה נקבעה ✓</h3><p>יום ' + j.day + ', ' + j.date + ' בשעה ' + j.time + ' עם ירדן מיהל תקשורת, ב-Microsoft Teams.</p><p>האישור עם הקישור נשלח אליך עכשיו בוואטסאפ, ותזכורת תגיע שעה לפני. נכנסים מהדפדפן, בלי חשבון ובלי התקנה.</p></div>';
         return;
       }
       if (j._status === 409) { say(bf, 'השעה הזו נתפסה הרגע. בחרו שעה אחרת.', 'err'); bf.hidden = true; load(); return; }
       if (j._status === 400) { say(bf, j.error === 'phone' ? 'נא למלא מספר טלפון תקין.' : 'נא למלא שם מלא.', 'err'); return; }
-      say(bf, 'לא הצלחנו לקבוע את הזום כרגע. קיבלנו את הפרטים, ונחזור אליך לתאם.', 'err');
+      say(bf, 'לא הצלחנו לקבוע את השיחה כרגע. קיבלנו את הפרטים, ונחזור אליך לתאם.', 'err');
     }).catch(function () { btn.disabled = false; say(bf, 'משהו השתבש. נסו שוב, או השאירו פרטים בטופס למטה.', 'err'); });
   });
   load();
