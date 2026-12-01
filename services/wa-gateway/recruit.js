@@ -2,7 +2,7 @@
 // and Shahar's bot commands. Calendar (Outlook yarden@yahel.co, Teams meetings) lives in the Make scenario behind RECRUIT_CAL_HOOK:
 //   {action:'busy', from, to}  -> Graph calendarView body ({value:[{start:{dateTime},end:{dateTime},showAs,isCancelled}]}, UTC)
 //   {action:'book', start, end, name, phone, track} -> {join_url, event_id}  (Outlook event with isOnlineMeeting, provider teamsForBusiness)
-// RULE (Yarden 01/12/2026): Teams instead of Zoom; candidates join from the browser with no account or email.
+// RULE (Yarden 01/12/2026): candidates must be able to join the video call with no account or email.
 // RULE (Yarden 01/12/2026): call windows Sun–Thu 08:00–11:00 and 15:00–17:00 (Israel time), 30 minutes each.
 // RULE (Yarden 01/12/2026): candidate messages never name Shahar; they are signed "יהל תקשורת". The "book a Zoom yourself" link
 // call exists only on the landing page, never inside WhatsApp messages. The no-show message is firm and leaves a small opening.
@@ -10,6 +10,8 @@ const { E, log, post, load, save, sheets } = require('./lib');
 const wa = require('./whatsapp');
 
 const CAL_HOOK = E.RECRUIT_CAL_HOOK || '';
+const CAL_KEY = E.RECRUIT_CAL_KEY || '';
+const js = (s) => String(s == null ? '' : s).replace(/["\\]/g, ' ');
 const SHEET = E.RECRUIT_SHEET_ID || '';
 const TAB = 'קבלנים';
 const ALERT_TO = String(E.RECRUIT_ALERT || '972542607144,972544604246').split(',').map((x) => x.trim()).filter(Boolean); // שחר, סטיב
@@ -94,7 +96,7 @@ async function busy(force) {
   if (!CAL_HOOK) return [];
   if (!force && Date.now() - busyCache.at < 60e3) return busyCache.list;
   const from = new Date().toISOString(), to = new Date(Date.now() + (HORIZON_DAYS + 1) * 864e5).toISOString();
-  const r = await post(CAL_HOOK, { action: 'busy', from, to }, 30000);
+  const r = await post(CAL_HOOK, { action: 'busy', from, to, k: CAL_KEY }, 30000);
   let d = r.data; if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = {}; } }
   if (r.status >= 300 || !d || !Array.isArray(d.value)) throw new Error('busy: ' + r.status + ' ' + JSON.stringify(d).slice(0, 200));
   const iso = (x) => Date.parse(/[zZ]|[+-]\d\d:\d\d$/.test(x) ? x : x + 'Z');
@@ -123,8 +125,8 @@ async function freeSlots() {
 const MSG = {
   lead: (n) => `שלום ${n},\nתודה על פנייתך ליהל תקשורת בנושא הצטרפות כקבלן עצמאי.\nנציג מהצוות שלנו יחזור אליך בהקדם לשיחת היכרות קצרה.\n\nיהל תקשורת`,
   noAnswer: (n) => `שלום ${n}, כאן יהל תקשורת.\nניסינו להשיג אותך בטלפון בעקבות הפנייה שלך לגבי הצטרפות כקבלן עצמאי.\nמתי נוח לך שנחזור אליך? אפשר להשיב כאן עם יום ושעה.`,
-  confirm: (n, f, link) => `שלום ${n},\nנקבעה לך שיחת וידאו עם ירדן מיהל תקשורת (Microsoft Teams):\n📅 יום ${f.day}, ${f.date}\n🕐 בשעה ${f.time}\n🔗 ${link}\n\nלא צריך חשבון, מייל או התקנה: פותחים את הקישור, בוחרים "להמשיך בדפדפן" (או נכנסים מאפליקציית Teams אם יש), מקלידים שם ומצטרפים. ירדן יכניס אותך לשיחה.\nהשיחה נמשכת כחצי שעה. מומלץ להתחבר ממקום שקט.\nיהל תקשורת`,
-  reminder: (n, f, link) => `שלום ${n}, תזכורת: בעוד שעה (${f.time}) שיחת הווידאו עם ירדן מיהל תקשורת.\n🔗 ${link}\nפותחים את הקישור, בוחרים "להמשיך בדפדפן" ומקלידים שם. אם משהו השתנה, נא לעדכן כאן.`,
+  confirm: (n, f, link) => `שלום ${n},\nנקבעה לך שיחת וידאו עם ירדן מיהל תקשורת:\n📅 יום ${f.day}, ${f.date}\n🕐 בשעה ${f.time}\n🔗 ${link}\n\nלא צריך חשבון או מייל: פותחים את הקישור בזמן השיחה, מצטרפים מהדפדפן או מהאפליקציה ומקלידים שם. ירדן יכניס אותך לשיחה.\nהשיחה נמשכת כחצי שעה. מומלץ להתחבר ממקום שקט.\nיהל תקשורת`,
+  reminder: (n, f, link) => `שלום ${n}, תזכורת: בעוד שעה (${f.time}) שיחת הווידאו עם ירדן מיהל תקשורת.\n🔗 ${link}\nפותחים את הקישור ומקלידים שם, בלי חשבון ובלי מייל. אם משהו השתנה, נא לעדכן כאן.`,
   noShow: (n, f) => `${n}, ירדן חיכה לך היום ב-${f.time} בשיחת הווידאו שנקבעה, ולא הגעת וגם לא עדכנת.\nאצלנו מתייחסים ברצינות לזמן, שלנו ושל המועמדים שממתינים בתור.\n\nאם זה עדיין רציני מבחינתך, שלח כאן יום ושעה שאתה בטוח שתגיע, ונבדוק אם נשאר מקום.`,
 };
 const alertStaff = async (text) => { for (const to of ALERT_TO) await wa.send(wa.normChat('', to), text); };
@@ -143,7 +145,7 @@ async function book(l, start, by) {
   const end = start + SLOT * 6e4;
   const taken = db().bookings.filter((b) => !b.cancelled).map((b) => [b.start, b.start + SLOT * 6e4]);
   if (overlaps(start, end, (await busy(true)).concat(taken))) return { error: 'busy' };
-  const r = await post(CAL_HOOK, { action: 'book', start: new Date(start).toISOString(), end: new Date(end).toISOString(), name: l.name, phone: local(l.phone), track: l.track || '', by }, 60000);
+  const r = await post(CAL_HOOK, { action: 'book', k: CAL_KEY, start: new Date(start).toISOString(), end: new Date(end).toISOString(), name: js(l.name), phone: local(l.phone), track: js(l.track), by: by === 'site' ? 'האתר (המועמד קבע לבד)' : 'הבוט (שחר)' }, 60000);
   let res = r.data; if (typeof res === 'string') { try { res = JSON.parse(res); } catch { res = {}; } }
   if (r.status >= 300 || !res || !res.join_url) { log({ ev: 'recruit_book_err', status: r.status, data: JSON.stringify(r.data).slice(0, 300) }); return { error: 'calendar' }; }
   const d = db();
@@ -284,7 +286,7 @@ async function command({ chatId, sender, text, quoted }) {
   if (r.error) { await reply('⚠️ לא הצלחתי ליצור את הפגישה ביומן של ירדן. לא נשלח כלום למועמד. נסו שוב בעוד כמה דקות.'); return true; }
   const mins = ilParts(start).h * 60 + ilParts(start).mi;
   const outside = !WORKDAYS.includes(r.f.wd) || !WINDOWS.some(([a, b]) => mins >= a && mins + SLOT <= b);
-  await reply(`✅ נקבעה שיחת Teams עם ${l.name} ליום ${r.f.day} ${r.f.date} ב-${r.f.time}. האישור נשלח אליו, והפגישה נכנסה ליומן של ירדן.${outside ? '\n⚠️ שימו לב: זה מחוץ לשעות הקבועות (א׳–ה׳ 08:00–11:00, 15:00–17:00).' : ''}`);
+  await reply(`✅ נקבעה שיחת וידאו עם ${l.name} ליום ${r.f.day} ${r.f.date} ב-${r.f.time}. האישור נשלח אליו, והפגישה נכנסה ליומן של ירדן.${outside ? '\n⚠️ שימו לב: זה מחוץ לשעות הקבועות (א׳–ה׳ 08:00–11:00, 15:00–17:00).' : ''}`);
   log({ ev: 'recruit_book', by: 'bot' });
   return true;
 }

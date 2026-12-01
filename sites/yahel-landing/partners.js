@@ -1,4 +1,4 @@
-// עמוד שותפים: טופס לידים אמיתי + קביעת שיחת Teams עם ירדן מול היומן (wa-gateway /recruit/*)
+// עמוד שותפים: טופס לידים אמיתי + קביעת שיחת וידאו עם ירדן מול היומן (wa-gateway /recruit/*)
 (function () {
   var API = document.body.getAttribute('data-api') || '';
   var qs = new URLSearchParams(location.search);
@@ -84,7 +84,7 @@
       btn.disabled = false;
       if (j.ok) {
         px('Schedule'); px('Lead');
-        bk.innerHTML = '<div class="bk-done"><h3>השיחה נקבעה ✓</h3><p>יום ' + j.day + ', ' + j.date + ' בשעה ' + j.time + ' עם ירדן מיהל תקשורת, ב-Microsoft Teams.</p><p>האישור עם הקישור נשלח אליך עכשיו בוואטסאפ, ותזכורת תגיע שעה לפני. נכנסים מהדפדפן, בלי חשבון ובלי התקנה.</p></div>';
+        bk.innerHTML = '<div class="bk-done"><h3>השיחה נקבעה ✓</h3><p>יום ' + j.day + ', ' + j.date + ' בשעה ' + j.time + ' עם ירדן מיהל תקשורת.</p><p>האישור עם הקישור נשלח אליך עכשיו בוואטסאפ, ותזכורת תגיע שעה לפני. לא צריך חשבון או מייל כדי להצטרף.</p></div>';
         return;
       }
       if (j._status === 409) { say(bf, 'השעה הזו נתפסה הרגע. בחרו שעה אחרת.', 'err'); bf.hidden = true; load(); return; }
