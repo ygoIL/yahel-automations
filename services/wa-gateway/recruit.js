@@ -73,7 +73,7 @@ async function ensureTab() {
 async function sheetAdd(l) {
   try {
     if (!(await ensureTab())) return;
-    await sheets('POST', `spreadsheets/${SHEET}/values/'${TAB}'!A:J:append`, { values: [[new Date(l.ts).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' }), l.name, local(l.phone), l.track, l.about, l.src, l.status, '', '', '']] }, { valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS' });
+    await sheets('POST', `spreadsheets/${SHEET}/values/'${TAB}'!A:J:append`, { values: [[(() => { const q = ilParts(l.ts); return `-- :`; })(), l.name, local(l.phone), l.track, l.about, l.src, l.status, '', '', '']] }, { valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS' });
   } catch (e) { log({ ev: 'recruit_sheet_err', err: String(e) }); }
 }
 async function sheetStatus(phone, status, zoomAt, link, note) {
