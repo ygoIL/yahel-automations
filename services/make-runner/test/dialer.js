@@ -83,6 +83,30 @@ const D = require('../src/dialer/client');
   r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...base, leadId: 'L5', category: 'SALE' } }, 'd7');
   assert.strictEqual(r.sent, true);
 
+  // 3b. quick action "FOLLOWUP" on the lead card → ManyChat flow "פולואפ" + tag "קיבל פולואפ" + "שם נציג"
+  reset();
+  route(/findByCustomField/, () => [200, { status: 'success', data: [{ id: 55 }] }]);
+  route(/setCustomField|sendFlow|addTag/, () => [200, { status: 'success', data: {} }]);
+  const qa = { action: 'FOLLOWUP', actionLabel: 'FOLLOWUP', agentName: 'נועה סאלם', leadId: 'Q1', campaignId: 'C1', campaignName: 'כסף על הרצפה', customerName: 'רון', phones: ['0506793509'] };
+  r = await DE.handle({ event: 'QUICK_ACTION', data: qa }, 'q1');
+  assert.strictEqual(r.sent, true); assert.strictEqual(r.action, 'FOLLOWUP');
+  assert.strictEqual(calls.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content20251215152901_246779');
+  assert.deepStrictEqual(calls.find((c) => /addTag/.test(c.url)).body, { subscriber_id: 55, tag_id: 83595949 });
+  assert.strictEqual(calls.find((c) => /setCustomField/.test(c.url)).body.field_value, 'נועה');
+  assert.ok(calls.find((c) => /findByCustomField/.test(c.url)).url.includes('972506793509'));
+  // a double press (new delivery) within 10 minutes → once
+  calls = [];
+  r = await DE.handle({ event: 'QUICK_ACTION', data: qa }, 'q2');
+  assert.strictEqual(r.skipped, 'already-sent'); assert.ok(!calls.some((c) => /sendFlow/.test(c.url)));
+  // the label is enough ("שלח פולואפ"), a blocked rep sends nothing, an unknown action is ignored
+  r = await DE.handle({ event: 'QUICK_ACTION', data: { ...qa, leadId: 'Q2', action: 'send_fu', actionLabel: 'שלח פולואפ' } }, 'q3');
+  assert.strictEqual(r.sent, true);
+  calls = [];
+  r = await DE.handle({ event: 'QUICK_ACTION', data: { ...qa, leadId: 'Q3', agentName: 'אלמוג אשטון' } }, 'q4');
+  assert.strictEqual(r.skipped, 'blocked-rep'); assert.strictEqual(calls.length, 0);
+  r = await DE.handle({ event: 'QUICK_ACTION', data: { ...qa, leadId: 'Q4', action: 'PRICE', actionLabel: 'הצעת מחיר' } }, 'q5');
+  assert.strictEqual(r.ignored, 'unknown-action'); assert.strictEqual(calls.length, 0);
+
   // 4. call summary → "לוג שיקופים" row (summary may come before CALL_ENDED; short calls skipped)
   reset();
   let appended = [];

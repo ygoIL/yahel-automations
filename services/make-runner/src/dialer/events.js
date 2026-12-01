@@ -3,6 +3,7 @@
 //    (answers "who is this customer's rep" for the WhatsApp reply flows, like ToChat's customers/{phone}).
 //  * a closed deal (category SALE) → ManyChat flow "עסקה נסגרה" (ToChat did this directly; now the
 //    blocked-reps list applies to it too).
+//  * QUICK_ACTION "FOLLOWUP" (the button on the lead card) → ManyChat flow "פולואפ", like ToChat's button.
 //  * CALL_ENDED + CALL_SUMMARY → a row in the sheet "לוג שיקופים" (every call of 1 minute and up), which
 //    the hot-lead scoring reads.
 // Endpoint: POST /dialer/events/<DIALER_HOOK_TOKEN>. Idempotent per delivery id, per deal (lead) and per call.
@@ -94,17 +95,12 @@ async function findSubscriber(p972) {
   try { const d = await mc('GET', '/fb/subscriber/findBySystemField', null, { phone: '+' + p972 }); if (d && d.id) return d.id; } catch {}
   return null;
 }
-async function dealClosed(d) {
-  const leadId = d.leadId; if (!leadId || seen('deals', leadId)) return { skipped: 'already-sent' };
+// Find or create the customer in ManyChat, set "שם נציג" (rep first name), add a tag, send a flow.
+async function sendFlowTo(d, flowNs, tagId) {
   const phone = (Array.isArray(d.phones) ? d.phones : [d.phone]).map(to972).find(Boolean);
   if (!phone) return { skipped: 'no-phone' };
-  const list = await blocked.names();
-  if (d.agentName && blocked.match(list, [d.agentName])) { remember('deals', leadId); log({ ev: 'dialer_deal_blocked_rep', leadId, rep: d.agentName }); return { skipped: 'blocked-rep', rep: d.agentName }; }
   const repFirst = String(d.agentName || '').trim().split(/\s+/)[0] || '';
   const custFirst = String(d.customerName || '').trim().split(/\s+/)[0] || '';
-  const mode = dealMode();
-  if (mode === 'off') return { skipped: 'off' };
-  if (mode === 'dry') { log({ ev: 'dialer_deal_dry', leadId, phone, rep: repFirst }); return { dry: true, phone, rep: repFirst }; }
   let id = await findSubscriber(phone);
   if (!id) {
     try {
@@ -114,10 +110,55 @@ async function dealClosed(d) {
   }
   if (!id) throw new Error('ManyChat: no subscriber for ' + phone);
   if (repFirst) await mc('POST', '/fb/subscriber/setCustomField', { subscriber_id: Number(id), field_id: MC_REP_FIELD(), field_value: repFirst });
-  await mc('POST', '/fb/sending/sendFlow', { subscriber_id: Number(id), flow_ns: DEAL_FLOW_NS() });
-  remember('deals', leadId);
-  log({ ev: 'dialer_deal_flow_sent', leadId, subscriber: id, rep: repFirst });
-  return { sent: true, subscriber: id, rep: repFirst };
+  if (tagId) await mc('POST', '/fb/subscriber/addTag', { subscriber_id: Number(id), tag_id: Number(tagId) });
+  await mc('POST', '/fb/sending/sendFlow', { subscriber_id: Number(id), flow_ns: flowNs });
+  return { sent: true, subscriber: id, rep: repFirst, phone };
+}
+async function dealClosed(d) {
+  const leadId = d.leadId; if (!leadId || seen('deals', leadId)) return { skipped: 'already-sent' };
+  if (!(Array.isArray(d.phones) ? d.phones : [d.phone]).map(to972).find(Boolean)) return { skipped: 'no-phone' };
+  const list = await blocked.names();
+  if (d.agentName && blocked.match(list, [d.agentName])) { remember('deals', leadId); log({ ev: 'dialer_deal_blocked_rep', leadId, rep: d.agentName }); return { skipped: 'blocked-rep', rep: d.agentName }; }
+  const mode = dealMode();
+  if (mode === 'off') return { skipped: 'off' };
+  if (mode === 'dry') { log({ ev: 'dialer_deal_dry', leadId, rep: d.agentName }); return { dry: true, rep: String(d.agentName || '').split(/\s+/)[0] }; }
+  const r = await sendFlowTo(d, DEAL_FLOW_NS());
+  if (r.sent) { remember('deals', leadId); log({ ev: 'dialer_deal_flow_sent', leadId, subscriber: r.subscriber, rep: r.rep }); }
+  return r;
+}
+
+// ---- quick actions on the lead card (QUICK_ACTION): the "FOLLOWUP" button ----
+// ToChat's FOLLOWUP button sent the customer the ManyChat flow "פולואפ" (tag "קיבל פולואפ", "שם נציג");
+// the customer's reply then reaches the rep through "תשובה לפולואפ". Other keys: DIALER_QUICK_FLOWS
+// ({"KEY":"flow_ns"}). One send per lead and action per 10 minutes (a double press).
+const QUICK_FLOWS = () => {
+  let extra = {}; try { extra = JSON.parse(E.DIALER_QUICK_FLOWS || '{}'); } catch {}
+  return { FOLLOWUP: E.DIALER_FOLLOWUP_FLOW_NS || 'content20251215152901_246779', ...extra };
+};
+const FOLLOWUP_TAG = () => Number(E.MANYCHAT_FOLLOWUP_TAG || 83595949); // "קיבל פולואפ"
+const quickMode = () => (E.DIALER_QUICK_ACTIONS || 'live').toLowerCase(); // live | dry | off
+function quickKey(a) {
+  const k = String(a.action || '').trim().toUpperCase().replace(/[\s_-]+/g, '');
+  if (k === 'FOLLOWUP' || /פולואפ|follow/i.test(String(a.actionLabel || ''))) return 'FOLLOWUP';
+  return String(a.action || '').trim();
+}
+async function quickAction(d) {
+  const key = quickKey(d); const flow = QUICK_FLOWS()[key];
+  if (!flow) return { ignored: 'unknown-action', action: d.action };
+  if (d.agentName && blocked.match(await blocked.names(), [d.agentName])) { log({ ev: 'dialer_quick_blocked_rep', leadId: d.leadId, action: key, rep: d.agentName }); return { skipped: 'blocked-rep', rep: d.agentName }; }
+  const recent = st('quick', {}); const rk = `${d.leadId}|${key}`;
+  if (recent[rk] && Date.now() - Date.parse(recent[rk]) < 10 * 60000) return { skipped: 'already-sent', action: key };
+  const mode = quickMode();
+  if (mode === 'off') return { skipped: 'off' };
+  if (mode === 'dry') { log({ ev: 'dialer_quick_dry', leadId: d.leadId, action: key, rep: d.agentName }); return { dry: true, action: key }; }
+  const r = await sendFlowTo(d, flow, key === 'FOLLOWUP' ? FOLLOWUP_TAG() : null);
+  if (r.sent) {
+    recent[rk] = new Date().toISOString();
+    for (const [k, v] of Object.entries(recent)) if (Date.now() - Date.parse(v) > DAY) delete recent[k];
+    save('quick', recent);
+    log({ ev: 'dialer_quick_sent', leadId: d.leadId, action: key, subscriber: r.subscriber, rep: r.rep });
+  }
+  return { ...r, action: key };
 }
 
 // ---- call summary → "לוג שיקופים" ----
@@ -191,6 +232,7 @@ async function handle(payload, deliveryId) {
     case 'DEAL_CLOSED': indexStatus(d); out = await dealClosed(d); break;
     case 'CALL_ENDED': { const calls = st('calls', {}); calls[d.callId] = { ...d, at: new Date().toISOString() }; save('calls', calls); break; }
     case 'CALL_SUMMARY': out = await callSummary(d); break;
+    case 'QUICK_ACTION': out = await quickAction(d); break;
     case 'LEAD_CREATED': { const leads = st('leads', {}); if (d.leadId && !leads[d.leadId]) { leads[d.leadId] = { name: d.name || '', phones: [normPhone(d.phone)].filter(Boolean), campaignId: d.campaignId, at: new Date().toISOString() }; save('leads', leads); } break; }
     default: out = { ignored: true };
   }
@@ -209,4 +251,4 @@ function start() {
   setTimeout(snap, 30000); setInterval(snap, 24 * 3600000);
 }
 
-module.exports = { authorized, handle, asToChat, indexStatus, dealClosed, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };
+module.exports = { authorized, handle, asToChat, indexStatus, dealClosed, quickAction, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), quickActions: quickMode(), quickFlows: Object.keys(QUICK_FLOWS()), indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };
