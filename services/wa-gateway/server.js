@@ -7,6 +7,7 @@ const classify = require('./classify_mod');
 const { E, log, post, makeDsAdd, ilParts, ilStamp } = require('./lib');
 const wa = require('./whatsapp');
 const reminders = require('./reminders');
+const recruit = require('./recruit');
 const BOT = E.REPS_BOT_URL || 'https://reps-bot-production.up.railway.app';
 const BOT_KEY = E.REPS_BOT_KEY;
 const GW_KEY = E.GATEWAY_KEY;
@@ -56,6 +57,12 @@ async function handleIncoming(p, depth = 0) {
   const md = p.messageData || {}, sd = p.senderData || {}, qm = md.quotedMessage || {};
   if (p.typeWebhook === 'incomingMessageReceived' && String(sd.chatId || '').endsWith('@g.us') && YES_GROUP.test(String(sd.chatName || ''))) return handleYesGroup(p);
   if (depth === 0 && (await socialClaim(p))) { log({ ev: 'social', chat: sd.chatId }); return; }
+  // RULE (Yarden 01/12/2026): recruitment commands from staff (לא ענה / זום ... / לא הגיע) go to recruit.js first. Do not remove.
+  if (depth === 0 && p.typeWebhook === 'incomingMessageReceived' && String(sd.chatId || '').endsWith('@c.us')) {
+    const txt = String((md.textMessageData && md.textMessageData.textMessage) || (md.extendedTextMessageData && md.extendedTextMessageData.text) || '').trim();
+    const quoted = (qm.textMessage || '') + ((qm.extendedTextMessage && qm.extendedTextMessage.text) || '');
+    try { if (await recruit.command({ chatId: sd.chatId, sender: sd.sender, text: txt, quoted })) { log({ ev: 'recruit_cmd', chat: sd.chatId }); return; } } catch (e) { log({ ev: 'recruit_cmd_err', err: String((e && e.stack) || e) }); }
+  }
   const r = classify({
     type: p.typeWebhook, chatId: sd.chatId, sender: sd.sender, senderName: sd.senderName, chatName: sd.chatName,
     t1: md.textMessageData && md.textMessageData.textMessage, t2: md.extendedTextMessageData && md.extendedTextMessageData.text,
@@ -131,6 +138,7 @@ const readBody = (req) => new Promise((res) => { let b = ''; req.on('data', (c) 
 http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'); let m;
   const ok = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+  if (u.pathname.startsWith('/recruit/')) return recruit.http(req, res, u, readBody); // public, CORS for yahelglobal.co.il
   if (u.pathname === '/health') return ok(200, { ok: true, wa: (({ active, last_state, last_check }) => ({ active, last_state, last_check }))(wa.state()) });
   if (!GW_KEY || u.searchParams.get('key') !== GW_KEY) return ok(401, { error: 'unauthorized' });
   let body = {}; try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return ok(400, { error: 'bad json' }); }
@@ -161,6 +169,7 @@ http.createServer(async (req, res) => {
 // ---- schedulers ----
 let lastSunday = '';
 setInterval(() => wa.healthCheck().catch((e) => log({ ev: 'health_err', err: String(e) })), 5 * 60 * 1000);
+setInterval(() => recruit.tick().catch((e) => log({ ev: 'recruit_tick_err', err: String(e) })), 60 * 1000);
 setInterval(() => reminders.sendDue().catch((e) => log({ ev: 'rem_err', err: String(e) })), 60 * 1000);
 setInterval(() => {
   const p = ilParts(); const tag = `${p.y}-${p.mo}-${p.d}`;
