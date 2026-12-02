@@ -34,16 +34,20 @@ http.createServer(async (req, res) => {
     const hm = /^\/hook\/([a-z0-9]+)$/.exec(u.pathname);
     if (hm) {
       const sc = scenarios.byHook(hm[1]); const mode = sc && scenarios.mode(sc);
+      const raw = await readBody(req);
+      // A customer's free text from ManyChat also goes to the dialer's WhatsApp panel (src/dialer/whatsapp.js),
+      // beside whatever the scenario on this hook does with it. Never blocks or fails the hook.
+      const WA = require('./dialer/whatsapp');
+      if (hm[1] === WA.inboundHook() && req.method === 'POST') WA.inbound(parseBody(raw, req.headers['content-type'], u.searchParams)).then((r) => r && r.sent && log({ ev: 'dialer_wa_in', conversationId: r.conversationId })).catch((e) => log({ ev: 'dialer_wa_in_err', err: String(e.message || e).slice(0, 300) }));
       if (!sc || mode === 'off') {
         // Not handled here: pass the request through unchanged to the original Make webhook.
-        const raw = await readBody(req);
         const h = {}; for (const k of ['content-type', 'accept', 'user-agent']) if (req.headers[k]) h[k] = req.headers[k];
         const r = await fetch(`https://hook.eu2.make.com/${hm[1]}${u.search}`, { method: req.method, headers: h, body: /GET|HEAD/.test(req.method) ? undefined : raw });
         const txt = Buffer.from(await r.arrayBuffer());
         log({ ev: 'hook_passthrough', udid: hm[1], status: r.status });
         res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') || 'text/plain' }); return res.end(txt);
       }
-      const body = parseBody(await readBody(req), req.headers['content-type'], u.searchParams);
+      const body = parseBody(raw, req.headers['content-type'], u.searchParams);
       const responds = JSON.stringify(sc.blueprint.flow).includes('gateway:WebhookRespond');
       const p = enqueue(sc, { type: 'webhook', body, headers: req.headers }, { dry: mode === 'dry' });
       if (!responds) return send(res, 200, 'Accepted');
@@ -145,7 +149,7 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/noanswer/log') return send(res, 200, store.load('jobs/noanswer-log', []).slice(0, Number(u.searchParams.get('n')) || 200));
     if (u.pathname === '/admin/dedupe/runs') return send(res, 200, store.load('jobs/dedupe', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/dialer/shikuf') return send(res, 200, await require('./dialer/shikuf').lookup({ phones: u.searchParams.get('phones'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only call lookup for the שיקופים bot (TASK_KEY)
-    if (u.pathname === '/admin/dialer') return send(res, 200, { target: require('./dialer/bridge').target(), ...require('./dialer/events').status() });
+    if (u.pathname === '/admin/dialer') return send(res, 200, { target: require('./dialer/bridge').target(), ...require('./dialer/events').status(), whatsapp: require('./dialer/whatsapp').status() });
     if ((m = /^\/admin\/dialer\/customer\/([^/]+)$/.exec(u.pathname))) return send(res, 200, await require('./leads/tochat-client').customerStatus(decodeURIComponent(m[1])).catch((e) => ({ error: String(e.message) })));
     if (u.pathname === '/admin/dialer/campaign' && u.searchParams.get('ref')) return send(res, 200, await require('./dialer/bridge').resolveCampaign(u.searchParams.get('ref')).catch((e) => ({ error: String(e.message) })));
     // POST {"from":ISO,"to":ISO} → dry by default (?dry=0 writes): past call summaries → "לוג שיקופים"

@@ -289,6 +289,7 @@ async function handle(payload, deliveryId) {
     case 'CALL_ENDED': { const calls = st('calls', {}); calls[d.callId] = { ...d, at: new Date().toISOString() }; save('calls', calls); break; }
     case 'CALL_SUMMARY': out = await callSummary(d); break;
     case 'QUICK_ACTION': out = await quickAction(d); break;
+    case 'WHATSAPP_OUT': out = await require('./whatsapp').outbound(d); break; // a rep answered in the dialer's WhatsApp panel
     case 'LEAD_CREATED': { const leads = st('leads', {}); if (d.leadId && !leads[d.leadId]) { leads[d.leadId] = { name: d.name || '', phones: [normPhone(d.phone)].filter(Boolean), campaignId: d.campaignId, at: new Date().toISOString() }; save('leads', leads); } break; }
     default: out = { ignored: true };
   }
@@ -308,4 +309,4 @@ function start() {
   setTimeout(snap, 30000); setInterval(snap, 24 * 3600000);
 }
 
-module.exports = { authorized, handle, asToChat, indexStatus, dealClosed, quickAction, followUpStatus, expireTags, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), quickActions: quickMode(), followUpStatus: fuStatusMode(), followUpTagDays: TAG_DAYS(), followUpTags: Object.keys(st('flow-tags', {})).length, quickFlows: Object.keys(QUICK_FLOWS()), indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };
+module.exports = { mc, findSubscriber, authorized, handle, asToChat, indexStatus, dealClosed, quickAction, followUpStatus, expireTags, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), quickActions: quickMode(), followUpStatus: fuStatusMode(), followUpTagDays: TAG_DAYS(), followUpTags: Object.keys(st('flow-tags', {})).length, quickFlows: Object.keys(QUICK_FLOWS()), indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };
