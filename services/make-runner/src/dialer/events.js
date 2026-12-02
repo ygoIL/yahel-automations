@@ -95,6 +95,23 @@ async function findSubscriber(p972) {
   try { const d = await mc('GET', '/fb/subscriber/findBySystemField', null, { phone: '+' + p972 }); if (d && d.id) return d.id; } catch {}
   return null;
 }
+// "קיבל פולואפ" comes off after DIALER_FOLLOWUP_TAG_DAYS (30; 0 = never), so the customer can get "פולואפ"
+// again. Tags from before we kept dates (ToChat) count from the cutover, 30/11/2026.
+const TAG_DAYS = () => Number(E.DIALER_FOLLOWUP_TAG_DAYS ?? 30);
+const TAG_SEED_AT = '2026-11-30T00:00:00.000Z';
+async function expireTags() {
+  const days = TAG_DAYS(); if (!days) return { off: true };
+  const tags = st('flow-tags', {}); let removed = 0, failed = 0;
+  for (const [k, v] of Object.entries(tags)) {
+    if (Date.now() - Date.parse(v.at) < days * DAY) continue;
+    const [id, tagId] = k.split('|');
+    try { await mc('POST', '/fb/subscriber/removeTag', { subscriber_id: Number(id), tag_id: Number(tagId) }); delete tags[k]; removed++; }
+    catch (e) { if (e.mc && /not found|wrong/i.test(JSON.stringify(e.mc))) { delete tags[k]; } else failed++; }
+  }
+  save('flow-tags', tags);
+  if (removed || failed) log({ ev: 'dialer_tags_expired', removed, failed, left: Object.keys(tags).length });
+  return { removed, failed, left: Object.keys(tags).length };
+}
 // Find or create the customer in ManyChat, set "שם נציג" (rep first name), add a tag, send a flow.
 async function sendFlowTo(d, flowNs, tagId) {
   const phone = (Array.isArray(d.phones) ? d.phones : [d.phone]).map(to972).find(Boolean);
@@ -109,10 +126,24 @@ async function sendFlowTo(d, flowNs, tagId) {
     } catch (e) { id = await findSubscriber(phone); if (!id) throw e; }
   }
   if (!id) throw new Error('ManyChat: no subscriber for ' + phone);
+  if (tagId) { // a tagged flow ("פולואפ"): the flow itself stops while the customer still has the tag
+    const info = await mc('GET', '/fb/subscriber/getInfo', null, { subscriber_id: id });
+    if (((info && info.tags) || []).some((t) => Number(t.id) === Number(tagId))) {
+      const tags = st('flow-tags', {}); const k = `${id}|${tagId}`;
+      if (!tags[k]) { tags[k] = { at: TAG_SEED_AT, phone, seeded: true }; save('flow-tags', tags); } // tagged before we kept dates (ToChat)
+      const days = TAG_DAYS();
+      if (!days || Date.now() - Date.parse(tags[k].at) < days * DAY) return { skipped: 'tagged', since: tags[k].at, subscriber: id };
+      await mc('POST', '/fb/subscriber/removeTag', { subscriber_id: Number(id), tag_id: Number(tagId) });
+      delete tags[k]; save('flow-tags', tags);
+    }
+  }
   if (repFirst) await mc('POST', '/fb/subscriber/setCustomField', { subscriber_id: Number(id), field_id: MC_REP_FIELD(), field_value: repFirst });
   // The flow first, then the tag: the "פולואפ" flow stops for a customer who already has "קיבל פולואפ" (02/12/2026).
   await mc('POST', '/fb/sending/sendFlow', { subscriber_id: Number(id), flow_ns: flowNs });
-  if (tagId) await mc('POST', '/fb/subscriber/addTag', { subscriber_id: Number(id), tag_id: Number(tagId) });
+  if (tagId) {
+    await mc('POST', '/fb/subscriber/addTag', { subscriber_id: Number(id), tag_id: Number(tagId) });
+    const tags = st('flow-tags', {}); tags[`${id}|${tagId}`] = { at: new Date().toISOString(), phone }; save('flow-tags', tags);
+  }
   return { sent: true, subscriber: id, rep: repFirst, phone };
 }
 async function dealClosed(d) {
@@ -177,6 +208,7 @@ async function followUpStatus(d) {
   if (mode === 'off') return { skipped: 'off' };
   if (mode === 'dry') { log({ ev: 'dialer_followup_dry', leadId, rep: d.agentName }); return { dry: true }; }
   const r = await sendFlowTo(d, QUICK_FLOWS().FOLLOWUP, FOLLOWUP_TAG());
+  if (r.skipped === 'tagged') { remember('followups', leadId, 20000); log({ ev: 'dialer_followup_tagged', leadId, since: r.since }); }
   if (r.sent) {
     remember('followups', leadId, 20000);
     recent[rk] = new Date().toISOString(); save('quick', recent);
@@ -270,9 +302,10 @@ function start() {
   if (timer) return;
   timer = setInterval(() => { retryPending().catch((e) => log({ ev: 'dialer_pending_err', err: String(e.message || e) })); }, 60000);
   setInterval(prune, 6 * 3600000);
+  setInterval(() => { expireTags().catch((e) => log({ ev: 'dialer_tags_err', err: String(e.message || e) })); }, 3600000);
   // Keep a copy of ToChat's deny list while ToChat still answers (it is being closed); refreshed daily.
   const snap = () => require('../leads/tochat-client').denyList().then((d) => log({ ev: 'tochat_deny_snapshot', count: d.size })).catch(() => {});
   setTimeout(snap, 30000); setInterval(snap, 24 * 3600000);
 }
 
-module.exports = { authorized, handle, asToChat, indexStatus, dealClosed, quickAction, followUpStatus, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), quickActions: quickMode(), followUpStatus: fuStatusMode(), quickFlows: Object.keys(QUICK_FLOWS()), indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };
+module.exports = { authorized, handle, asToChat, indexStatus, dealClosed, quickAction, followUpStatus, expireTags, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), quickActions: quickMode(), followUpStatus: fuStatusMode(), followUpTagDays: TAG_DAYS(), followUpTags: Object.keys(st('flow-tags', {})).length, quickFlows: Object.keys(QUICK_FLOWS()), indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };
