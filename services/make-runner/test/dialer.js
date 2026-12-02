@@ -33,6 +33,7 @@ const D = require('../src/dialer/client');
 
   // 2. follow-up → index; another status on the same lead clears it; a sale is the closer
   const base = { leadId: 'L1', campaignId: 'C1', campaignName: 'פולואפים כל הזמנים', customerName: 'דני כהן', phones: ['0501234567'], agentName: 'עמית הראל' };
+  process.env.DIALER_FOLLOWUP_STATUS = 'off'; // the index only (the flow is tested in 3c)
   await DE.handle({ event: 'STATUS_SAVED', data: { ...base, category: 'FOLLOW_UP', statusLabel: 'פולואפ', followUpAt: '2026-12-01T10:00:00Z' } }, 'd1');
   let tc = DE.asToChat('972501234567');
   assert.strictEqual(tc.activeLeads[0].followByName, 'עמית הראל');
@@ -42,6 +43,7 @@ const D = require('../src/dialer/client');
   assert.strictEqual(DE.asToChat('0501234567').activeLeads.length, 1);
   await DE.handle({ event: 'STATUS_SAVED', data: { ...base, category: 'NOT_INTERESTED', statusLabel: 'לא מעוניין' } }, 'd2');
   assert.strictEqual(DE.asToChat('0501234567').activeLeads.length, 0);
+  delete process.env.DIALER_FOLLOWUP_STATUS;
 
   // 3. deal closed → ManyChat: find by WA ID, set "שם נציג" (first name), send flow; once per lead
   reset();
@@ -106,6 +108,27 @@ const D = require('../src/dialer/client');
   assert.strictEqual(r.skipped, 'blocked-rep'); assert.strictEqual(calls.length, 0);
   r = await DE.handle({ event: 'QUICK_ACTION', data: { ...qa, leadId: 'Q4', action: 'PRICE', actionLabel: 'הצעת מחיר' } }, 'q5');
   assert.strictEqual(r.ignored, 'unknown-action'); assert.strictEqual(calls.length, 0);
+
+  // 3c. the rep saves "Follow Up" (category FOLLOW_UP) → the same flow, once per lead
+  reset();
+  route(/findByCustomField/, () => [200, { status: 'success', data: [{ id: 77 }] }]);
+  route(/setCustomField|sendFlow|addTag/, () => [200, { status: 'success', data: {} }]);
+  const fu = { ...base, leadId: 'F1', category: 'FOLLOW_UP', statusCode: 'FOLLOW_UP', statusLabel: 'Follow Up', agentName: 'נועה סאלם', customerName: 'דני', phones: ['0507770000'], followUpAt: '2026-12-03T10:00:00.000Z' };
+  r = await DE.handle({ event: 'STATUS_SAVED', data: fu }, 'f1');
+  assert.strictEqual(r.sent, true);
+  assert.strictEqual(calls.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content20251215152901_246779');
+  assert.deepStrictEqual(calls.find((c) => /addTag/.test(c.url)).body, { subscriber_id: 77, tag_id: 83595949 });
+  assert.strictEqual(DE.asToChat('0507770000').activeLeads[0].status, 'FOLLOWUP');
+  // FOLLOW_UP_SET for the same save, a later re-save, and the card button → not sent again
+  calls = [];
+  r = await DE.handle({ event: 'FOLLOW_UP_SET', data: fu }, 'f2'); assert.strictEqual(r.skipped, 'already-sent');
+  r = await DE.handle({ event: 'STATUS_SAVED', data: { ...fu, followUpAt: '2026-12-05T10:00:00.000Z' } }, 'f3'); assert.strictEqual(r.skipped, 'already-sent');
+  r = await DE.handle({ event: 'QUICK_ACTION', data: { ...qa, leadId: 'F1' } }, 'f4'); assert.strictEqual(r.skipped, 'already-sent');
+  assert.ok(!calls.some((c) => /sendFlow/.test(c.url)));
+  // blocked rep, other statuses → nothing
+  r = await DE.handle({ event: 'STATUS_SAVED', data: { ...fu, leadId: 'F2', agentName: 'אלמוג אשטון' } }, 'f5'); assert.strictEqual(r.skipped, 'blocked-rep');
+  r = await DE.handle({ event: 'STATUS_SAVED', data: { ...fu, leadId: 'F3', category: 'NOT_INTERESTED', statusLabel: 'סירוב' } }, 'f6'); assert.deepStrictEqual(r, {});
+  assert.strictEqual(calls.length, 0);
 
   // 4. call summary → "לוג שיקופים" row (summary may come before CALL_ENDED; short calls skipped)
   reset();

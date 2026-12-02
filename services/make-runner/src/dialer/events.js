@@ -148,6 +148,7 @@ async function quickAction(d) {
   if (d.agentName && blocked.match(await blocked.names(), [d.agentName])) { log({ ev: 'dialer_quick_blocked_rep', leadId: d.leadId, action: key, rep: d.agentName }); return { skipped: 'blocked-rep', rep: d.agentName }; }
   const recent = st('quick', {}); const rk = `${d.leadId}|${key}`;
   if (recent[rk] && Date.now() - Date.parse(recent[rk]) < 10 * 60000) return { skipped: 'already-sent', action: key };
+  if (key === 'FOLLOWUP' && seen('followups', d.leadId)) return { skipped: 'already-sent', action: key };
   const mode = quickMode();
   if (mode === 'off') return { skipped: 'off' };
   if (mode === 'dry') { log({ ev: 'dialer_quick_dry', leadId: d.leadId, action: key, rep: d.agentName }); return { dry: true, action: key }; }
@@ -159,6 +160,28 @@ async function quickAction(d) {
     log({ ev: 'dialer_quick_sent', leadId: d.leadId, action: key, subscriber: r.subscriber, rep: r.rep });
   }
   return { ...r, action: key };
+}
+
+// ---- the rep saves the status "Follow Up" (category FOLLOW_UP) → ManyChat flow "פולואפ" ----
+// What ToChat did when a rep marked FOLLOWUP. Once per lead: a follow-up saved again on the same lead
+// (another unanswered try, a new time) does not message the customer again. DIALER_FOLLOWUP_STATUS=live|dry|off.
+const fuStatusMode = () => (E.DIALER_FOLLOWUP_STATUS || 'live').toLowerCase();
+async function followUpStatus(d) {
+  const leadId = d.leadId; if (!leadId || seen('followups', leadId)) return { skipped: 'already-sent' };
+  const recent = st('quick', {}); const rk = `${leadId}|FOLLOWUP`;
+  if (recent[rk] && Date.now() - Date.parse(recent[rk]) < 10 * 60000) { remember('followups', leadId, 20000); return { skipped: 'already-sent' }; }
+  if (!(Array.isArray(d.phones) ? d.phones : [d.phone]).map(to972).find(Boolean)) return { skipped: 'no-phone' };
+  if (d.agentName && blocked.match(await blocked.names(), [d.agentName])) { remember('followups', leadId, 20000); log({ ev: 'dialer_followup_blocked_rep', leadId, rep: d.agentName }); return { skipped: 'blocked-rep', rep: d.agentName }; }
+  const mode = fuStatusMode();
+  if (mode === 'off') return { skipped: 'off' };
+  if (mode === 'dry') { log({ ev: 'dialer_followup_dry', leadId, rep: d.agentName }); return { dry: true }; }
+  const r = await sendFlowTo(d, QUICK_FLOWS().FOLLOWUP, FOLLOWUP_TAG());
+  if (r.sent) {
+    remember('followups', leadId, 20000);
+    recent[rk] = new Date().toISOString(); save('quick', recent);
+    log({ ev: 'dialer_followup_flow_sent', leadId, subscriber: r.subscriber, rep: r.rep });
+  }
+  return r;
 }
 
 // ---- call summary → "לוג שיקופים" ----
@@ -228,7 +251,7 @@ async function handle(payload, deliveryId) {
   if (deliveryId && seen('deliveries', deliveryId)) return { duplicate: true };
   let out = {};
   switch (ev) {
-    case 'STATUS_SAVED': case 'FOLLOW_UP_SET': indexStatus(d); if (d.category === 'SALE') out = await dealClosed(d); break;
+    case 'STATUS_SAVED': case 'FOLLOW_UP_SET': indexStatus(d); if (d.category === 'SALE') out = await dealClosed(d); else if (d.category === 'FOLLOW_UP') out = await followUpStatus(d); break;
     case 'DEAL_CLOSED': indexStatus(d); out = await dealClosed(d); break;
     case 'CALL_ENDED': { const calls = st('calls', {}); calls[d.callId] = { ...d, at: new Date().toISOString() }; save('calls', calls); break; }
     case 'CALL_SUMMARY': out = await callSummary(d); break;
@@ -251,4 +274,4 @@ function start() {
   setTimeout(snap, 30000); setInterval(snap, 24 * 3600000);
 }
 
-module.exports = { authorized, handle, asToChat, indexStatus, dealClosed, quickAction, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), quickActions: quickMode(), quickFlows: Object.keys(QUICK_FLOWS()), indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };
+module.exports = { authorized, handle, asToChat, indexStatus, dealClosed, quickAction, followUpStatus, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), quickActions: quickMode(), followUpStatus: fuStatusMode(), quickFlows: Object.keys(QUICK_FLOWS()), indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };
