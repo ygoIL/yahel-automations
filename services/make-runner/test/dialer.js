@@ -88,6 +88,7 @@ const D = require('../src/dialer/client');
   // 3b. quick action "FOLLOWUP" on the lead card → ManyChat flow "פולואפ" + tag "קיבל פולואפ" + "שם נציג"
   reset();
   route(/findByCustomField/, () => [200, { status: 'success', data: [{ id: 55 }] }]);
+  route(/getInfo/, () => [200, { status: 'success', data: { tags: [] } }]);
   route(/setCustomField|sendFlow|addTag/, () => [200, { status: 'success', data: {} }]);
   const qa = { action: 'FOLLOWUP', actionLabel: 'FOLLOWUP', agentName: 'נועה סאלם', leadId: 'Q1', campaignId: 'C1', campaignName: 'כסף על הרצפה', customerName: 'רון', phones: ['0506793509'] };
   r = await DE.handle({ event: 'QUICK_ACTION', data: qa }, 'q1');
@@ -112,6 +113,7 @@ const D = require('../src/dialer/client');
   // 3c. the rep saves "Follow Up" (category FOLLOW_UP) → the same flow, once per lead
   reset();
   route(/findByCustomField/, () => [200, { status: 'success', data: [{ id: 77 }] }]);
+  route(/getInfo/, () => [200, { status: 'success', data: { tags: [] } }]);
   route(/setCustomField|sendFlow|addTag/, () => [200, { status: 'success', data: {} }]);
   const fu = { ...base, leadId: 'F1', category: 'FOLLOW_UP', statusCode: 'FOLLOW_UP', statusLabel: 'Follow Up', agentName: 'נועה סאלם', customerName: 'דני', phones: ['0507770000'], followUpAt: '2026-12-03T10:00:00.000Z' };
   r = await DE.handle({ event: 'STATUS_SAVED', data: fu }, 'f1');
@@ -130,6 +132,38 @@ const D = require('../src/dialer/client');
   r = await DE.handle({ event: 'STATUS_SAVED', data: { ...fu, leadId: 'F2', agentName: 'אלמוג אשטון' } }, 'f5'); assert.strictEqual(r.skipped, 'blocked-rep');
   r = await DE.handle({ event: 'STATUS_SAVED', data: { ...fu, leadId: 'F3', category: 'NOT_INTERESTED', statusLabel: 'סירוב' } }, 'f6'); assert.deepStrictEqual(r, {});
   assert.strictEqual(calls.length, 0);
+
+  // 3d. "קיבל פולואפ" comes off after 30 days
+  const store = require('../src/store');
+  const tagsNow = () => store.load('dialer/flow-tags', {});
+  assert.ok(Date.now() - Date.parse(tagsNow()['77|83595949'].at) < 60000); // F1 above: dated when sent
+  // tagged before we kept dates (ToChat): skipped, counted from 30/11/2026
+  reset();
+  let tagged = true;
+  route(/findByCustomField/, () => [200, { status: 'success', data: [{ id: 88 }] }]);
+  route(/getInfo/, () => [200, { status: 'success', data: { tags: tagged ? [{ id: 83595949, name: 'קיבל פולואפ' }] : [] } }]);
+  route(/setCustomField|sendFlow|addTag|removeTag/, (u) => { if (/removeTag/.test(u)) tagged = false; return [200, { status: 'success', data: {} }]; });
+  const OLD = Date.now; Date.now = () => Date.parse('2026-12-10T10:00:00Z');
+  r = await DE.handle({ event: 'STATUS_SAVED', data: { ...fu, leadId: 'T1', phones: ['0508880000'] } }, 't1');
+  assert.strictEqual(r.skipped, 'tagged'); assert.strictEqual(r.since, '2026-11-30T00:00:00.000Z');
+  assert.ok(!calls.some((c) => /sendFlow|removeTag/.test(c.url)));
+  // 31 days after: a new follow-up removes the tag and sends
+  Date.now = () => Date.parse('2026-12-31T10:00:00Z');
+  calls = [];
+  r = await DE.handle({ event: 'STATUS_SAVED', data: { ...fu, leadId: 'T2', phones: ['0508880000'] } }, 't2');
+  assert.strictEqual(r.sent, true);
+  const order = calls.map((c) => (c.url.match(/removeTag|sendFlow|addTag/) || [''])[0]).filter(Boolean);
+  assert.deepStrictEqual(order, ['removeTag', 'sendFlow', 'addTag']);
+  // the hourly job on 15/01/2027: the tags sent today (F1, and Q1 in 3b) are 30+ days old → removed; T2 (31/12) stays
+  Date.now = () => Date.parse('2027-01-15T10:00:00Z');
+  calls = [];
+  let x = await DE.expireTags();
+  assert.deepStrictEqual([x.removed, x.left], [2, 1]);
+  assert.deepStrictEqual(calls.filter((c) => /removeTag/.test(c.url)).map((c) => c.body.subscriber_id).sort(), [55, 77]);
+  Date.now = () => Date.parse('2027-02-01T10:00:00Z');
+  x = await DE.expireTags(); assert.deepStrictEqual([x.removed, x.left], [1, 0]);
+  process.env.DIALER_FOLLOWUP_TAG_DAYS = '0'; assert.deepStrictEqual(await DE.expireTags(), { off: true }); delete process.env.DIALER_FOLLOWUP_TAG_DAYS;
+  Date.now = OLD;
 
   // 4. call summary → "לוג שיקופים" row (summary may come before CALL_ENDED; short calls skipped)
   reset();

@@ -142,7 +142,7 @@ async function sendFlowTo(d, flowNs, tagId) {
   await mc('POST', '/fb/sending/sendFlow', { subscriber_id: Number(id), flow_ns: flowNs });
   if (tagId) {
     await mc('POST', '/fb/subscriber/addTag', { subscriber_id: Number(id), tag_id: Number(tagId) });
-    const tags = st('flow-tags', {}); tags[`${id}|${tagId}`] = { at: new Date().toISOString(), phone }; save('flow-tags', tags);
+    const tags = st('flow-tags', {}); tags[`${id}|${tagId}`] = { at: new Date(Date.now()).toISOString(), phone }; save('flow-tags', tags);
   }
   return { sent: true, subscriber: id, rep: repFirst, phone };
 }
