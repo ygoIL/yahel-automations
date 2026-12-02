@@ -110,8 +110,9 @@ async function sendFlowTo(d, flowNs, tagId) {
   }
   if (!id) throw new Error('ManyChat: no subscriber for ' + phone);
   if (repFirst) await mc('POST', '/fb/subscriber/setCustomField', { subscriber_id: Number(id), field_id: MC_REP_FIELD(), field_value: repFirst });
-  if (tagId) await mc('POST', '/fb/subscriber/addTag', { subscriber_id: Number(id), tag_id: Number(tagId) });
+  // The flow first, then the tag: the "פולואפ" flow stops for a customer who already has "קיבל פולואפ" (02/12/2026).
   await mc('POST', '/fb/sending/sendFlow', { subscriber_id: Number(id), flow_ns: flowNs });
+  if (tagId) await mc('POST', '/fb/subscriber/addTag', { subscriber_id: Number(id), tag_id: Number(tagId) });
   return { sent: true, subscriber: id, rep: repFirst, phone };
 }
 async function dealClosed(d) {

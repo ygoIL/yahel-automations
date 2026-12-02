@@ -118,6 +118,7 @@ const D = require('../src/dialer/client');
   assert.strictEqual(r.sent, true);
   assert.strictEqual(calls.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content20251215152901_246779');
   assert.deepStrictEqual(calls.find((c) => /addTag/.test(c.url)).body, { subscriber_id: 77, tag_id: 83595949 });
+  assert.ok(calls.findIndex((c) => /sendFlow/.test(c.url)) < calls.findIndex((c) => /addTag/.test(c.url)), 'flow before tag');
   assert.strictEqual(DE.asToChat('0507770000').activeLeads[0].status, 'FOLLOWUP');
   // FOLLOW_UP_SET for the same save, a later re-save, and the card button → not sent again
   calls = [];
