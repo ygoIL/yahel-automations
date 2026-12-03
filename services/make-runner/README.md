@@ -72,3 +72,6 @@ The dialer has a "וואטסאפ" panel where a rep sees the customer's messages
 * **out** – the rep's answer arrives as the dialer event `WHATSAPP_OUT` on `/dialer/events/<DIALER_HOOK_TOKEN>` (add that event in the dialer's "הודעות למערכות אחרות", same address as the other events). It is sent like every free text here: the text into custom field `MANYCHAT_TEXT_FIELD` (14739095), then flow `MANYCHAT_TEXT_FLOW_NS` (`content20260930150123_063231`). The dialer is told `SENT` or `FAILED` with ManyChat's reason (`POST /public/whatsapp/statuses`). A blocked rep's answer is not sent.
 
 `DIALER_WHATSAPP` = `live` (default) / `dry` / `off`; `DIALER_WA_CHANNEL_ID` (default: the channel "מניצ'ט", be6442d4-…). Uses the existing `DIALER_API_KEY` and `MANYCHAT_API_KEY`. Status and the last 30 messages (no text, no numbers): `GET /admin/dialer` → `whatsapp`. Text only, and only inside WhatsApp's 24 hours.
+
+### Customer replies that moved to the dialer (02/12/2026)
+Scenario 10140179 ("תשובה לפולואפ ← הודעה לנציג") is `off`: the customer's reply no longer goes to the rep's private WhatsApp or to the group "טו צ׳אט". The rep sees it in the dialer's "וואטסאפ" panel instead (above). 9924268 no longer calls its hook, so nothing is passed on to Make.
