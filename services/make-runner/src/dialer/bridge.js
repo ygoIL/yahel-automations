@@ -13,7 +13,8 @@ const E = process.env;
 const target = () => (E.TOCHAT_TARGET || 'dialer').toLowerCase();
 const useDialer = () => target() === 'dialer';
 const isUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s || ''));
-const normName = (s) => String(s || '').replace(/[֑-ׇ]/g, '').replace(/["'`׳״!.,()\-–_]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+// ToChat marked some campaigns with a trailing "לא**" / "לא***" (e.g. "הזדמנות שניה לא**"); the dialer names have no marker.
+const normName = (s) => String(s || '').replace(/\s*לא\s*\*+\s*$/, '').replace(/\*+/g, ' ').replace(/[֑-ׇ]/g, '').replace(/["'`׳״!.,()\-–_]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
 // An endpoint the dialer does not have yet (older server): fall back instead of failing.
 const missingRoute = (e) => e && (e.status === 404 || e.status === 405) && !(e.body && e.body.found === false);
 
