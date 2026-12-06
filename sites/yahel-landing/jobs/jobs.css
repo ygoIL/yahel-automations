@@ -1,0 +1,83 @@
+/* /jobs – עמוד גיוס נציגים. נטען אחרי /site.css */
+.pg-jobs .nav{padding:6px 8px;flex-wrap:nowrap}
+html.js .pg-jobs .nav .navend{display:flex;flex-wrap:nowrap}
+.pg-jobs .sec{padding:84px 0}
+.social-mini{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:999px;border:1px solid #3A2E6B;color:#C9C2E3;transition:color .2s,border-color .2s}
+.social-mini:hover{color:#fff;border-color:#A78BFA}
+
+.jhero{padding:28px 0 56px}
+.jhero h1 span{display:inline-block}
+.jhero-in{display:grid;grid-template-columns:1.1fr .9fr;gap:48px;align-items:center}
+.jhero h1{font-size:clamp(34px,6vw,60px);line-height:1.1;margin:14px 0 16px;font-weight:900}
+.jhero .lead{font-size:19px;color:#C9C2E3;margin:0 0 28px;max-width:560px}
+.jhero-video{justify-self:center;width:min(340px,100%);aspect-ratio:9/16;border-radius:28px;overflow:hidden;border:1px solid #2A2050;box-shadow:0 30px 80px rgba(124,77,255,.28);background:#140D2C}
+.jhero-video video{width:100%;height:100%;object-fit:cover;display:block}
+
+.money{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.mcard{background:#140D2C;border:1px solid #2A2050;border-radius:22px;padding:26px 24px;display:flex;flex-direction:column;gap:6px}
+.mcard small{color:#A78BFA;font-weight:700;font-size:14px}
+.mcard strong{font-size:clamp(30px,4vw,40px);font-weight:900;color:#fff;line-height:1.15}
+.mcard span{color:#A9A1C6}
+
+.gallery{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:28px}
+.gallery img{width:100%;height:280px;object-fit:cover;border-radius:16px;display:block;background:#140D2C}
+
+.reels{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:28px}
+.reel{position:relative;aspect-ratio:9/14;border-radius:20px;border:1px solid #2A2050;background:linear-gradient(160deg,#2B1460,#140D2C 60%,#0D0818);color:#fff;font:inherit;text-align:start;padding:20px;display:flex;flex-direction:column;justify-content:flex-end;gap:4px;cursor:pointer;overflow:hidden}
+.reel b{font-size:18px}
+.reel small{color:#A9A1C6;font-size:13px}
+.reel .play{position:absolute;inset:0;margin:auto;width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3)}
+.reel .play::after{content:"";position:absolute;top:50%;left:50%;transform:translate(-35%,-50%);border-style:solid;border-width:11px 0 11px 18px;border-color:transparent transparent transparent #fff}
+.reel:hover .play{background:rgba(167,139,250,.35)}
+.reel iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
+.reel.on{padding:0;cursor:default}
+
+.socials{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.sbtn{display:flex;align-items:center;gap:14px;min-height:72px;padding:0 22px;border-radius:20px;text-decoration:none;color:#fff;font-size:18px;transition:transform .2s}
+.sbtn:hover{transform:translateY(-2px)}
+.sbtn span{display:flex;flex-direction:column;line-height:1.25}
+.sbtn small{font-size:14px;opacity:.85}
+.sbtn .ic{width:30px;height:30px}
+.sbtn-ig{background:linear-gradient(120deg,#F58529,#DD2A7B 45%,#8134AF 75%,#515BD4)}
+.sbtn-tt{background:#000;border:1px solid #333;box-shadow:inset 3px 0 0 #25F4EE,inset -3px 0 0 #FE2C55}
+
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.step{background:#140D2C;border:1px solid #2A2050;border-radius:22px;padding:24px}
+.step b{display:inline-flex;width:36px;height:36px;border-radius:50%;align-items:center;justify-content:center;background:#B9A2FF;color:#150B33;font-weight:900;margin-bottom:12px}
+.step p{color:#A9A1C6;margin:8px 0 0}
+
+.facts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;color:#C9C2E3}
+.facts li::before{content:"✓";color:#3DDC97;font-weight:900;margin-inline-end:10px}
+
+.jform .avail{border:0;padding:0;margin:0}
+.jform legend{padding:0;margin-bottom:6px}
+.chips{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.chips label{position:relative}
+.chips input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+.chips span{display:flex;align-items:center;justify-content:center;min-height:50px;border-radius:12px;border:1px solid #3A2E6B;background:#0D0818;color:#C9C2E3;font-weight:500;text-align:center;padding:0 6px}
+.chips input:checked+span{background:#B9A2FF;border-color:#B9A2FF;color:#150B33;font-weight:700}
+.chips input:focus-visible+span{outline:2px solid #A78BFA;outline-offset:2px}
+.avail[aria-invalid="true"] .chips span{border-color:#FF9B9B}
+.hp{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}
+.jform .note a{color:#C9C2E3}
+.jdone{text-align:center;padding:12px 0}
+.jdone h3{font-size:26px;margin-bottom:10px}
+.jdone p{color:#C9C2E3;margin:0 0 8px}
+
+@media (max-width:860px){
+  .jhero{padding:12px 0 40px}
+  .jhero-in{grid-template-columns:1fr;gap:28px}
+  .jhero-video{width:min(240px,62vw)}
+  .pg-jobs .sec{padding:60px 0}
+  .pg-jobs .nav .btn-sm{padding:0 14px}
+  .jhero .ctas .btn{width:100%}
+  .jhero-text{text-align:center}
+  .jhero .lead{margin-inline:auto}
+  .jhero .ctas{justify-content:center}
+  .money,.steps{grid-template-columns:1fr}
+  .gallery{grid-template-columns:repeat(2,1fr)}
+  .gallery img{height:230px}
+  .reels{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:72%;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
+  .reel{scroll-snap-align:start}
+  .socials{grid-template-columns:1fr}
+}

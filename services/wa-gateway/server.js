@@ -8,6 +8,7 @@ const { E, log, post, makeDsAdd, ilParts, ilStamp } = require('./lib');
 const wa = require('./whatsapp');
 const reminders = require('./reminders');
 const recruit = require('./recruit');
+const jobs = require('./jobs'); // rep recruitment from yahelglobal.co.il/jobs (separate from recruit.js)
 const BOT = E.REPS_BOT_URL || 'https://reps-bot-production.up.railway.app';
 const BOT_KEY = E.REPS_BOT_KEY;
 const GW_KEY = E.GATEWAY_KEY;
@@ -139,6 +140,7 @@ http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'); let m;
   const ok = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
   if (u.pathname.startsWith('/recruit/')) return recruit.http(req, res, u, readBody); // public, CORS for yahelglobal.co.il
+  if (u.pathname.startsWith('/jobs/')) return jobs.http(req, res, u, readBody); // public, CORS for yahelglobal.co.il/jobs
   if (u.pathname === '/health') return ok(200, { ok: true, wa: (({ active, last_state, last_check }) => ({ active, last_state, last_check }))(wa.state()) });
   if (!GW_KEY || u.searchParams.get('key') !== GW_KEY) return ok(401, { error: 'unauthorized' });
   let body = {}; try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return ok(400, { error: 'bad json' }); }
@@ -170,6 +172,7 @@ http.createServer(async (req, res) => {
 let lastSunday = '';
 setInterval(() => wa.healthCheck().catch((e) => log({ ev: 'health_err', err: String(e) })), 5 * 60 * 1000);
 setInterval(() => recruit.tick().catch((e) => log({ ev: 'recruit_tick_err', err: String(e) })), 60 * 1000);
+setInterval(() => jobs.tick().catch((e) => log({ ev: 'jobs_tick_err', err: String(e) })), 60 * 1000);
 setInterval(() => reminders.sendDue().catch((e) => log({ ev: 'rem_err', err: String(e) })), 60 * 1000);
 setInterval(() => {
   const p = ilParts(); const tag = `${p.y}-${p.mo}-${p.d}`;

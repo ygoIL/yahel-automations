@@ -1,0 +1,89 @@
+// Rep recruitment (גיוס נציגים): applications from yahelglobal.co.il/jobs.
+// Stage 2: intake only. POST /jobs/apply stores the candidate on the volume and adds a row to the recruitment sheet
+// (JOBS_SHEET_ID, tab "מועמדים", columns A..R). The WhatsApp screening bot (stage 3) builds on the same store.
+// Separate from recruit.js (contractors / partners.html): different sheet, store and paths. Do not merge the two.
+const { E, log, load, save, sheets } = require('./lib');
+
+const SHEET = E.JOBS_SHEET_ID || '';
+const TAB = 'מועמדים';
+const ORIGINS = ['https://www.yahelglobal.co.il', 'https://yahelglobal.co.il'];
+const SOURCES = ['ig', 'tt', 'fb', 'ads', 'friend', 'jobsite', 'qr'];
+const AVAIL = { morning: 'בוקר', evening: 'ערב', full: 'מלא' };
+const REPEAT_DAYS = 30; // the same phone within this window updates the stored candidate, no new sheet row
+
+const dg = (s) => String(s == null ? '' : s).replace(/\D/g, '');
+const p9 = (s) => dg(s).slice(-9);
+const clean = (s, n = 80) => String(s == null ? '' : s).replace(/[\u0000-\u001f‎‏‪-‮]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+// Sheet cells are written with USER_ENTERED (so dates are real dates): text that starts like a formula is kept as text.
+const cell = (s) => (/^[=+\-@]/.test(s) ? "'" + s : s);
+function validPhone(ph) { const d = dg(ph); const n = d.startsWith('972') ? '0' + d.slice(3) : d; return /^05\d{8}$/.test(n); }
+const local = (ph) => '0' + p9(ph);
+
+function ilStamp(ms) {
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms));
+  const g = (t) => (p.find((x) => x.type === t) || {}).value;
+  return `${g('day')}/${g('month')}/${g('year')} ${g('hour')}:${g('minute')}`;
+}
+
+const db = () => load('jobs', { cands: [] });
+const put = (d) => save('jobs', d);
+
+function normSource(src) { const s = clean(src, 20).toLowerCase(); return SOURCES.includes(s) ? s : 'ישיר'; }
+
+async function sheetAppend(c) {
+  if (!SHEET) { log({ ev: 'jobs_sheet_skip', why: 'JOBS_SHEET_ID not set' }); return; }
+  const row = [ilStamp(c.ts), cell(c.name), local(c.phone), cell(c.city), c.src, cell(c.ref), c.availHe, '', '', '', '', c.status, '', '', '', '', '', ''];
+  const r = await sheets('POST', `spreadsheets/${SHEET}/values/'${TAB}'!A:R:append`, { values: [row] }, { valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS' });
+  if (r.status >= 300) throw new Error('sheet append ' + r.status);
+}
+
+// ---- public HTTP (no key; CORS for the site) ----
+const hits = new Map();
+function limited(ip) { const now = Date.now(); const a = (hits.get(ip) || []).filter((t) => now - t < 3600e3); a.push(now); hits.set(ip, a); return a.length > 10; }
+
+async function http(req, res, u, readBody) {
+  const origin = req.headers.origin || '';
+  const allow = ORIGINS.includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  const cors = allow ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {};
+  const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', ...cors }); res.end(JSON.stringify(obj)); };
+  if (req.method === 'OPTIONS') { res.writeHead(204, allow ? { ...cors, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' } : {}); return res.end(); }
+  try {
+    if (req.method !== 'POST' || u.pathname !== '/jobs/apply') return send(404, { error: 'not found' });
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    if (limited(ip)) return send(429, { error: 'too many' });
+    let b = {}; const raw = await readBody(req);
+    try { b = JSON.parse(raw || '{}'); } catch { b = Object.fromEntries(new URLSearchParams(raw)); }
+    if (b.website) return send(200, { ok: true }); // honeypot
+    const name = clean(b.name, 60), phone = dg(b.phone), city = clean(b.city, 40), avail = String(b.avail || '');
+    if (name.length < 2) return send(400, { error: 'name' });
+    if (!validPhone(phone)) return send(400, { error: 'phone' });
+    if (!city) return send(400, { error: 'city' });
+    if (!AVAIL[avail]) return send(400, { error: 'avail' });
+    const src = normSource(b.src), ref = src === 'friend' ? clean(b.ref, 40) : '';
+
+    const d = db();
+    const prev = d.cands.find((c) => p9(c.phone) === p9(phone) && Date.now() - c.ts < REPEAT_DAYS * 864e5);
+    if (prev) {
+      Object.assign(prev, { name, city, avail, availHe: AVAIL[avail], again: (prev.again || 0) + 1, lastTs: Date.now() });
+      put(d); log({ ev: 'jobs_apply', repeat: true, src });
+      return send(200, { ok: true });
+    }
+    const c = { id: 'J' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), name, phone: '972' + p9(phone), city, avail, availHe: AVAIL[avail], src, ref, utm: clean(b.utm, 120), status: 'חדש', sent: {} };
+    d.cands.push(c); put(d);
+    try { await sheetAppend(c); c.inSheet = true; } catch (e) { log({ ev: 'jobs_sheet_err', err: String(e) }); c.inSheet = false; }
+    const d2 = db(); const cc = d2.cands.find((x) => x.id === c.id); if (cc) { cc.inSheet = c.inSheet; put(d2); }
+    log({ ev: 'jobs_apply', repeat: false, src, sheet: c.inSheet });
+    return send(200, { ok: true });
+  } catch (e) { log({ ev: 'jobs_http_err', path: u.pathname, err: String((e && e.stack) || e) }); return send(500, { error: 'internal' }); }
+}
+
+// Retry sheet rows that failed (Google hiccup). Called every minute from server.js.
+async function tick() {
+  const d = db(); const miss = d.cands.filter((c) => c.inSheet === false && Date.now() - c.ts < 7 * 864e5);
+  for (const c of miss) {
+    try { await sheetAppend(c); c.inSheet = true; log({ ev: 'jobs_sheet_retry_ok' }); } catch (e) { log({ ev: 'jobs_sheet_err', retry: true, err: String(e) }); break; }
+  }
+  if (miss.length) { const d2 = db(); for (const c of miss) { const x = d2.cands.find((y) => y.id === c.id); if (x) x.inSheet = c.inSheet; } put(d2); }
+}
+
+module.exports = { http, tick, _t: { normSource, validPhone, cell, ilStamp } };
