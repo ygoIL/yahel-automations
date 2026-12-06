@@ -148,7 +148,8 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/noanswer/runs') return send(res, 200, store.load('jobs/noanswer-runs', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/noanswer/log') return send(res, 200, store.load('jobs/noanswer-log', []).slice(0, Number(u.searchParams.get('n')) || 200));
     if (u.pathname === '/admin/dedupe/runs') return send(res, 200, store.load('jobs/dedupe', []).slice(0, Number(u.searchParams.get('n')) || 10));
-    if (u.pathname === '/admin/dialer/shikuf') return send(res, 200, await require('./dialer/shikuf').lookup({ phones: u.searchParams.get('phones'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only call lookup for the שיקופים bot (TASK_KEY)
+    if (u.pathname === '/admin/dialer/shikuf') return send(res, 200, await require('./dialer/shikuf').lookup({ phones: u.searchParams.get('phones'), names: u.searchParams.get('names'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only call lookup for the שיקופים bot (TASK_KEY)
+    if (u.pathname === '/admin/dialer/shikuf/status') return send(res, 200, require('./dialer/shikuf').status());
     if (u.pathname === '/admin/dialer') return send(res, 200, { target: require('./dialer/bridge').target(), ...require('./dialer/events').status(), whatsapp: require('./dialer/whatsapp').status() });
     if ((m = /^\/admin\/dialer\/customer\/([^/]+)$/.exec(u.pathname))) return send(res, 200, await require('./leads/tochat-client').customerStatus(decodeURIComponent(m[1])).catch((e) => ({ error: String(e.message) })));
     if (u.pathname === '/admin/dialer/campaign' && u.searchParams.get('ref')) return send(res, 200, await require('./dialer/bridge').resolveCampaign(u.searchParams.get('ref')).catch((e) => ({ error: String(e.message) })));
@@ -194,6 +195,7 @@ setInterval(() => {
 }, 30000);
 
 require('./dialer/events').start();
+require('./dialer/shikuf').start(); // local index of answered dialer calls for the שיקופים bot
 // ---- scheduler tick ----
 setInterval(() => {
   const now = new Date();
