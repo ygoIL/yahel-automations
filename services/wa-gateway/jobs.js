@@ -30,11 +30,24 @@ const put = (d) => save('jobs', d);
 
 function normSource(src) { const s = clean(src, 20).toLowerCase(); return SOURCES.includes(s) ? s : 'ישיר'; }
 
-async function sheetAppend(c) {
+// Rows are written to an explicit row number (first empty phone cell in C). values:append is not used: the checkbox
+// columns make Sheets treat the whole grid as one table, so append lands at the bottom and shifted.
+let chain = Promise.resolve();
+function sheetAppend(c) { const p = chain.then(() => writeRow(c)); chain = p.catch(() => {}); return p; }
+async function writeRow(c) {
   if (!SHEET) { log({ ev: 'jobs_sheet_skip', why: 'JOBS_SHEET_ID not set' }); return; }
-  const row = [ilStamp(c.ts), cell(c.name), local(c.phone), cell(c.city), c.src, cell(c.ref), c.availHe, '', '', '', '', c.status, '', '', '', '', '', ''];
-  const r = await sheets('POST', `spreadsheets/${SHEET}/values/'${TAB}'!A:R:append`, { values: [row] }, { valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS' });
-  if (r.status >= 300) throw new Error('sheet append ' + r.status);
+  const col = await sheets('GET', `spreadsheets/${SHEET}/values/'${TAB}'!C2:C`);
+  if (col.status >= 300) throw new Error('sheet read ' + col.status);
+  const row = 2 + ((col.body && col.body.values) || []).length;
+  const meta = await sheets('GET', `spreadsheets/${SHEET}`, null, { fields: 'sheets.properties' });
+  const sh = ((meta.body && meta.body.sheets) || []).find((x) => x.properties.title === TAB);
+  if (sh && row > sh.properties.gridProperties.rowCount) {
+    await sheets('POST', `spreadsheets/${SHEET}:batchUpdate`, { requests: [{ appendDimension: { sheetId: sh.properties.sheetId, dimension: 'ROWS', length: 500 } }] });
+  }
+  const vals = [ilStamp(c.ts), cell(c.name), local(c.phone), cell(c.city), c.src, cell(c.ref), c.availHe, '', '', '', '', c.status];
+  const r = await sheets('PUT', `spreadsheets/${SHEET}/values/'${TAB}'!A${row}:L${row}`, { values: [vals] }, { valueInputOption: 'USER_ENTERED' });
+  if (r.status >= 300) throw new Error('sheet write ' + r.status);
+  c.row = row;
 }
 
 // ---- public HTTP (no key; CORS for the site) ----
@@ -48,6 +61,12 @@ async function http(req, res, u, readBody) {
   const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', ...cors }); res.end(JSON.stringify(obj)); };
   if (req.method === 'OPTIONS') { res.writeHead(204, allow ? { ...cors, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' } : {}); return res.end(); }
   try {
+    if (u.pathname === '/jobs/admin/forget' && req.method === 'POST') { // test helper: drop a phone from the store (sheet untouched)
+      if (!E.GATEWAY_KEY || u.searchParams.get('key') !== E.GATEWAY_KEY) return send(401, { error: 'unauthorized' });
+      const ph = p9(u.searchParams.get('phone')); if (ph.length !== 9) return send(400, { error: 'phone' });
+      const d = db(); const n = d.cands.length; d.cands = d.cands.filter((c) => p9(c.phone) !== ph); put(d);
+      return send(200, { ok: true, removed: n - d.cands.length });
+    }
     if (req.method !== 'POST' || u.pathname !== '/jobs/apply') return send(404, { error: 'not found' });
     const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
     if (limited(ip)) return send(429, { error: 'too many' });
@@ -71,7 +90,7 @@ async function http(req, res, u, readBody) {
     const c = { id: 'J' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), name, phone: '972' + p9(phone), city, avail, availHe: AVAIL[avail], src, ref, utm: clean(b.utm, 120), status: 'חדש', sent: {} };
     d.cands.push(c); put(d);
     try { await sheetAppend(c); c.inSheet = true; } catch (e) { log({ ev: 'jobs_sheet_err', err: String(e) }); c.inSheet = false; }
-    const d2 = db(); const cc = d2.cands.find((x) => x.id === c.id); if (cc) { cc.inSheet = c.inSheet; put(d2); }
+    const d2 = db(); const cc = d2.cands.find((x) => x.id === c.id); if (cc) { cc.inSheet = c.inSheet; cc.row = c.row; put(d2); }
     log({ ev: 'jobs_apply', repeat: false, src, sheet: c.inSheet });
     return send(200, { ok: true });
   } catch (e) { log({ ev: 'jobs_http_err', path: u.pathname, err: String((e && e.stack) || e) }); return send(500, { error: 'internal' }); }
@@ -83,7 +102,7 @@ async function tick() {
   for (const c of miss) {
     try { await sheetAppend(c); c.inSheet = true; log({ ev: 'jobs_sheet_retry_ok' }); } catch (e) { log({ ev: 'jobs_sheet_err', retry: true, err: String(e) }); break; }
   }
-  if (miss.length) { const d2 = db(); for (const c of miss) { const x = d2.cands.find((y) => y.id === c.id); if (x) x.inSheet = c.inSheet; } put(d2); }
+  if (miss.length) { const d2 = db(); for (const c of miss) { const x = d2.cands.find((y) => y.id === c.id); if (x) { x.inSheet = c.inSheet; x.row = c.row; } } put(d2); }
 }
 
 module.exports = { http, tick, _t: { normSource, validPhone, cell, ilStamp } };
