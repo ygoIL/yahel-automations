@@ -50,6 +50,11 @@ Iron rules (ToChat status, checked before upload): open FOLLOW in any campaign; 
 
 ## Global dedupe – one customer, one rep (`src/dedupe/`)
 Runs every hour in working hours – Sun–Fri 09:00–17:00 (`DEDUPE_INTERVAL_SEC`), mode `DEDUPE_MODE` = live (default) / dry / off.
+Production (18/11/2026): `DEDUPE_MODE=live` is set explicitly on the make-runner service (yahel-reps-bot project). The empty
+`make-runner` Railway project created by mistake on 18/11 is kept on purpose – do not delete it.
+Because of ToChat's hourly openLeads row cap, the hourly pass reads only the FOCUS campaigns – פולואפים כל הזמנים, רותחים,
+הזדמנות שניה, בוסט – and finds each customer's other copies via the customer record. A scan of all campaigns: `DEDUPE_FULL=1`.
+At most `DEDUPE_MAX_CLOSE` (default 5000) closes per run; the rest are picked up by the next run.
 Finds every phone that is open in 2+ campaigns, reads the live customer record, then:
 1. open follow-up anywhere = sacred → every other copy is closed (IRRELEVANT, with a note);
    two follow-ups by different reps (edge case) → a rep listed in יעדים beats one who is not; otherwise the earlier one (lastCall/createDate) keeps the customer; no time → not closed, reported (minutes apart: still the earlier one);
