@@ -83,3 +83,6 @@ Replaces the Mac scheduled task that read ToChat. Sun–Thu at `REPSTATUS_TIMES`
 
 Env: `REPSTATUS_MODE` = `live` (default) / `dry` / `off`, `REPSTATUS_TO` (default Steve, Yarden), `REPSTATUS_GROUP`, `REPSTATUS_TIMES`, `REPSTATUS_ALIASES` (JSON `{"name in יעדים":"name in the dialer"}`).
 `GET /admin/repstatus` – status and last runs; `POST /admin/repstatus?slot=12:28` – preview (dry, returns the text); `&dry=0` sends, `&force=1` again the same day.
+
+### Customer replies that moved to the dialer (02/12/2026)
+Scenario 10140179 ("תשובה לפולואפ ← הודעה לנציג") is `off`: the customer's reply no longer goes to the rep's private WhatsApp or to the group "טו צ׳אט". The rep sees it in the dialer's "וואטסאפ" panel instead (above). 9924268 no longer calls its hook, so nothing is passed on to Make.
