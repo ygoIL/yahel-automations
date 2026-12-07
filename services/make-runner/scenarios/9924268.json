@@ -429,64 +429,6 @@
         "parameters": {}
        },
        {
-        "id": 11,
-        "filter": {
-         "name": "ענה כמה קווים (עם או בלי חברה)",
-         "conditions": [
-          [
-           {
-            "a": "{{10.result.match}}",
-            "b": "true",
-            "o": "boolean:equal"
-           }
-          ]
-         ]
-        },
-        "mapper": {
-         "customers": [
-          {
-           "notes": "{{10.result.notes}}",
-           "phone": "{{10.result.phone}}",
-           "audience": "🔥 {{10.result.summary}}",
-           "firstName": "{{ifempty(2.name; 2.first_name)}}",
-           "customLeadFields": {}
-          }
-         ],
-         "campaignId": "A1zQSggck7wzPeGWCuDm",
-         "dataSource": {
-          "name": "וואטסאפ פולואפ",
-          "priority": 20,
-          "newCustomersOnly": false,
-          "shouldCheckWithDontCallMe": false,
-          "shouldOverrideCustomerData": false
-         }
-        },
-        "module": "app#tochat-cannon-7utvne:AddLeadsToCampaign2",
-        "onerror": [
-         {
-          "id": 13,
-          "module": "builtin:Ignore",
-          "version": 1,
-          "metadata": {
-           "designer": {
-            "x": 1500,
-            "y": 400
-           }
-          }
-         }
-        ],
-        "version": 1,
-        "metadata": {
-         "designer": {
-          "x": 1500,
-          "y": 200
-         }
-        },
-        "parameters": {
-         "__IMTCONN__": 12553633
-        }
-       },
-       {
         "id": 12,
         "mapper": {
          "from": "drive",
@@ -533,6 +475,18 @@
         },
         "parameters": {
          "__IMTCONN__": 13008399
+        },
+        "filter": {
+         "name": "ענה כמה קווים (עם או בלי חברה)",
+         "conditions": [
+          [
+           {
+            "a": "{{10.result.match}}",
+            "b": "true",
+            "o": "boolean:equal"
+           }
+          ]
+         ]
         }
        }
       ]
