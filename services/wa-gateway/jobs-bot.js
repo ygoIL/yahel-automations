@@ -222,20 +222,40 @@ async function cancelBooking(c) {
 }
 
 const num = (t) => { const m = String(t).match(/\d+/); return m ? +m[0] : null; };
-function choice(text, n) {
-  const t = String(text).trim();
-  if (n === 2 && /^(כן|יש)(?![א-ת])/.test(t)) return 1;
-  if (n === 2 && /^(לא|אין)(?![א-ת])/.test(t)) return 2;
-  const v = num(t); return v >= 1 && v <= n && String(t).replace(/[^\d]/g, '').length <= 2 ? v : null;
+const W = (words) => new RegExp('(^|[^א-ת])(' + words + ')(?![א-ת])');
+const HEB_NUM = { אחד: 1, אחת: 1, שניים: 2, שתיים: 2, יומיים: 2, שלושה: 3, שלוש: 3, ארבעה: 4, ארבע: 4, חמישה: 5, חמש: 5, שישה: 6, שש: 6 };
+// A bare option number ("1", "2.", "1️⃣").
+function opt(t, n) { const v = num(t); return v != null && v >= 1 && v <= n && t.replace(/[^\d]/g, '').length === 1 && t.replace(/[\d\s.)️⃣\u20e3-]/g, '').length <= 2 ? v : null; }
+// Each question also understands natural answers, not only the option number.
+const PARSE = {
+  age: (t) => { const v = num(t); if (v != null && v >= 12 && v <= 80 && t.replace(/\D/g, '').length <= 2) return v; for (const [w, n] of Object.entries({ 'שמונה עשרה': 18, 'תשע עשרה': 19, 'עשרים': 20 })) if (t.includes(w)) return n; return null; },
+  exp: (t) => opt(t, 2) || (W('לא|אין|בלי|אפס').test(t) ? 2 : W('כן|יש|בטח|ודאי|הרבה|קצת|עבדתי').test(t) || /ניסיון/.test(t) ? 1 : null),
+  days: (t) => {
+    const hasDay = /יום|ימים|יומיים|שבוע|מלא/.test(t);
+    let n = hasDay || num(t) >= 4 ? num(t) : null;
+    if (n == null) for (const [w, v] of Object.entries(HEB_NUM)) if (W(w).test(t)) { n = v; break; }
+    if (/כל השבוע|כל הימים|משרה מלאה|^מלא/.test(t)) n = 5;
+    if (n != null && (hasDay || n >= 4 || !opt(t, 3))) return n >= 5 ? 1 : n === 4 ? 2 : n >= 1 ? 3 : null;
+    return opt(t, 3);
+  },
+  arr: (t) => opt(t, 3) || (/לא\s*(יודע|יודעת|בטוח|בטוחה)|עוד לא|תלוי/.test(t) ? 3 : /תחבורה|ציבורית|אוטובוס|רכבת|מונית|ברגל|אופניים|הליכה|קרוב/.test(t) ? 2 : /רכב|אוטו|מכונית|נוהג|נוהגת|אופנוע|קטנוע|טרמפ|מסיע|מסיעה|הסעה/.test(t) ? 1 : null),
+  booked: (t) => opt(t, 2) || (/לשנות|לדחות|לבטל|לא\s*(יכול|יכולה|אוכל|אגיע|מגיע|מגיעה|מסתדר)|מועד אחר|יום אחר/.test(t) ? 2 : /מגיע|מגיעה|אגיע|נגיע|כן|בטח|סגור|מאשר|מאשרת|אהיה|אוקי|בסדר|👍/.test(t) ? 1 : null),
+};
+function slotPick(t, list) {
+  const v = opt(t, list.length + 1); if (v) return v;
+  if (/אף אחד|לא מתאים|אין לי|לא יכול|לא יכולה|מועד אחר|יום אחר/.test(t)) return list.length + 1;
+  const tm = t.match(/(\d{1,2})(?::(\d{2}))?/);
+  const hits = list.map((s, i) => ({ f: fmt(s), i })).filter(({ f }) => (!tm || (+f.time.slice(0, 2) === +tm[1] && (!tm[2] || f.time.slice(3) === tm[2]))) && (!/(ראשון|שני|שלישי|רביעי|חמישי)/.test(t) || t.includes(f.day) || /^(ה)?(ראשון|שני|שלישי)$/.test(t.trim())) && (tm || /(ראשון|שני|שלישי|רביעי|חמישי)/.test(t)));
+  if (hits.length === 1) return hits[0].i + 1;
+  const ord = { 'הראשון': 1, 'השני': 2, 'השלישי': 3 }[t.trim()]; if (ord && ord <= list.length) return ord;
+  return null;
 }
 
 async function answer(c, text) {
   mod(c.id, (x) => { x.lastIn = Date.now(); });
   const step = c.step;
   if (['age', 'exp', 'days', 'arr'].includes(step)) {
-    let v = null;
-    if (step === 'age') { const n = num(text); if (n != null && n >= 12 && n <= 80 && String(text).replace(/\D/g, '').length <= 2) v = n; }
-    else v = choice(text, step === 'exp' ? 2 : 3);
+    const v = PARSE[step](String(text).trim());
     if (v == null) return hint(c, step, text);
     mod(c.id, (x) => { x.ans = x.ans || {}; x.ans[step] = v; }); c.ans = { ...(c.ans || {}), [step]: v };
     if (step === 'age' && v < 18) {
@@ -250,7 +270,7 @@ async function answer(c, text) {
   }
   if (step === 'slot') {
     const list = c.offer || [];
-    const v = choice(text, list.length + 1);
+    const v = slotPick(String(text).trim(), list);
     if (v == null) return hint(c, step, text);
     if (v === list.length + 1) {
       mod(c.id, (x) => { x.step = 'manual'; });
@@ -265,7 +285,7 @@ async function answer(c, text) {
     return;
   }
   if (step === 'booked' && c.booking) {
-    const v = choice(text, 2);
+    const v = PARSE.booked(String(text).trim());
     if (v == null) return hint(c, step, text);
     const f = fmt(c.booking.start);
     if (v === 1) {
@@ -283,11 +303,12 @@ async function answer(c, text) {
   if (String(text).trim().length >= 4) await alertStaff(`💬 ${c.name} (${local(c.phone)}) כתב/ה לבוט הגיוס:\n${String(text).slice(0, 500)}`);
 }
 
+// Not understood: first the short hint, then the question again in other words; after that only staff hear about it.
 async function hint(c, step, text) {
-  const key = 'hint_' + step + (step === 'slot' ? '_' + c.round : '');
-  const sentHint = (c.sent || {})[key];
-  if (!sentHint) await out(c, key, HINT[step]);
-  if (String(text).replace(/[\d\s.]/g, '').length >= 4) await alertStaff(`💬 ${c.name} (${local(c.phone)}) כתב/ה לבוט הגיוס (בשלב ${step}):\n${String(text).slice(0, 500)}`);
+  const k1 = 'hint_' + step + (step === 'slot' ? '_' + c.round : ''), k2 = k1 + '_2';
+  if (!(c.sent || {})[k1]) await out(c, k1, HINT[step]);
+  else if (!(c.sent || {})[k2]) await out(c, k2, 'לא הצלחתי להבין 🙈 ' + (step === 'slot' ? 'אפשר לכתוב רק את המספר של המועד מהרשימה.' : step === 'booked' ? 'מגיע/ה - לכתוב 1. צריך/ה לשנות - לכתוב 2.' : 'אפשר לכתוב רק את המספר של התשובה:\n' + Q[step].split('\n').slice(1).join('\n')));
+  else await alertStaff(`💬 ${c.name} (${local(c.phone)}) כתב/ה לבוט הגיוס ולא הבנתי (שלב ${step}):\n${String(text).slice(0, 500)}`);
 }
 
 // ---- incoming WhatsApp (from server.js handleIncoming, private chats only). Returns true when handled. ----
@@ -309,7 +330,7 @@ async function incoming({ chatId, sender, senderName, text }) {
   if (!c || !c.step || ['closed', 'done'].includes(c.step)) return false;
   if (c.step === 'booked' && c.booking && Date.now() > c.booking.start + 6 * 3600e3) return false;
   if (c.step === 'manual' && isStaff) return false;
-  if (isStaff && !(String(text).trim().length <= 12 && /\d|^(כן|לא)/.test(String(text).trim()))) return false;
+  if (isStaff && String(text).trim().length > 25) return false;
   log({ ev: 'jobs_bot_in', step: c.step });
   await answer(c, text);
   return true;
@@ -343,4 +364,4 @@ async function tick() {
   }
 }
 
-module.exports = { start, incoming, tick, _t: { pick3, fmt, ilToMs, choice, shabbat, freeSlots, busy, graph } };
+module.exports = { start, incoming, tick, _t: { pick3, fmt, ilToMs, PARSE, slotPick, shabbat, freeSlots, busy, graph } };
