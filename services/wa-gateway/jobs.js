@@ -1,8 +1,9 @@
 // Rep recruitment (גיוס נציגים): applications from yahelglobal.co.il/jobs.
-// Stage 2: intake only. POST /jobs/apply stores the candidate on the volume and adds a row to the recruitment sheet
-// (JOBS_SHEET_ID, tab "מועמדים", columns A..R). The WhatsApp screening bot (stage 3) builds on the same store.
+// POST /jobs/apply stores the candidate on the volume and adds a row to the recruitment sheet
+// (JOBS_SHEET_ID, tab "מועמדים", columns A..R), then starts the WhatsApp screening bot (jobs-bot.js, same store).
 // Separate from recruit.js (contractors / partners.html): different sheet, store and paths. Do not merge the two.
 const { E, log, load, save, sheets } = require('./lib');
+const bot = require('./jobs-bot');
 
 const SHEET = E.JOBS_SHEET_ID || '';
 const TAB = 'מועמדים';
@@ -85,6 +86,7 @@ async function http(req, res, u, readBody) {
     if (prev) {
       Object.assign(prev, { name, city, avail, availHe: AVAIL[avail], again: (prev.again || 0) + 1, lastTs: Date.now() });
       put(d); log({ ev: 'jobs_apply', repeat: true, src });
+      if (!prev.step) bot.start(prev.id).catch((e) => log({ ev: 'jobs_bot_err', err: String((e && e.stack) || e) }));
       return send(200, { ok: true });
     }
     const c = { id: 'J' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), name, phone: '972' + p9(phone), city, avail, availHe: AVAIL[avail], src, ref, utm: clean(b.utm, 120), status: 'חדש', sent: {} };
@@ -92,8 +94,17 @@ async function http(req, res, u, readBody) {
     try { await sheetAppend(c); c.inSheet = true; } catch (e) { log({ ev: 'jobs_sheet_err', err: String(e) }); c.inSheet = false; }
     const d2 = db(); const cc = d2.cands.find((x) => x.id === c.id); if (cc) { cc.inSheet = c.inSheet; cc.row = c.row; put(d2); }
     log({ ev: 'jobs_apply', repeat: false, src, sheet: c.inSheet });
-    return send(200, { ok: true });
+    send(200, { ok: true });
+    bot.start(c.id).catch((e) => log({ ev: 'jobs_bot_err', err: String((e && e.stack) || e) }));
+    return;
   } catch (e) { log({ ev: 'jobs_http_err', path: u.pathname, err: String((e && e.stack) || e) }); return send(500, { error: 'internal' }); }
+}
+
+// Row for a candidate the bot created from a WhatsApp message (no form).
+async function sheetAddId(id) {
+  const c = db().cands.find((x) => x.id === id); if (!c) return;
+  try { await sheetAppend(c); c.inSheet = true; } catch (e) { c.inSheet = false; log({ ev: 'jobs_sheet_err', err: String(e) }); }
+  const d = db(); const x = d.cands.find((y) => y.id === id); if (x) { x.inSheet = c.inSheet; x.row = c.row; put(d); }
 }
 
 // Retry sheet rows that failed (Google hiccup). Called every minute from server.js.
@@ -105,4 +116,4 @@ async function tick() {
   if (miss.length) { const d2 = db(); for (const c of miss) { const x = d2.cands.find((y) => y.id === c.id); if (x) { x.inSheet = c.inSheet; x.row = c.row; } } put(d2); }
 }
 
-module.exports = { http, tick, _t: { normSource, validPhone, cell, ilStamp } };
+module.exports = { http, tick, sheetAdd: sheetAddId, _t: { normSource, validPhone, cell, ilStamp } };

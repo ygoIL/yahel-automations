@@ -9,6 +9,7 @@ const wa = require('./whatsapp');
 const reminders = require('./reminders');
 const recruit = require('./recruit');
 const jobs = require('./jobs'); // rep recruitment from yahelglobal.co.il/jobs (separate from recruit.js)
+const jobsBot = require('./jobs-bot'); // WhatsApp screening + interview booking for /jobs candidates
 const BOT = E.REPS_BOT_URL || 'https://reps-bot-production.up.railway.app';
 const BOT_KEY = E.REPS_BOT_KEY;
 const GW_KEY = E.GATEWAY_KEY;
@@ -58,6 +59,11 @@ async function handleIncoming(p, depth = 0) {
   const md = p.messageData || {}, sd = p.senderData || {}, qm = md.quotedMessage || {};
   if (p.typeWebhook === 'incomingMessageReceived' && String(sd.chatId || '').endsWith('@g.us') && YES_GROUP.test(String(sd.chatName || ''))) return handleYesGroup(p);
   if (depth === 0 && (await socialClaim(p))) { log({ ev: 'social', chat: sd.chatId }); return; }
+  // RULE (Yarden 07/12/2026): /jobs candidates answer the screening bot on this number; jobs-bot takes only their answers. Do not remove.
+  if (depth === 0 && p.typeWebhook === 'incomingMessageReceived' && String(sd.chatId || '').endsWith('@c.us')) {
+    const txt = String((md.textMessageData && md.textMessageData.textMessage) || (md.extendedTextMessageData && md.extendedTextMessageData.text) || '').trim();
+    try { if (await jobsBot.incoming({ chatId: sd.chatId, sender: sd.sender, senderName: sd.senderName, text: txt })) return; } catch (e) { log({ ev: 'jobs_bot_err', err: String((e && e.stack) || e) }); }
+  }
   // RULE (Yarden 01/12/2026): recruitment commands from staff (לא ענה / זום ... / לא הגיע) go to recruit.js first. Do not remove.
   if (depth === 0 && p.typeWebhook === 'incomingMessageReceived' && String(sd.chatId || '').endsWith('@c.us')) {
     const txt = String((md.textMessageData && md.textMessageData.textMessage) || (md.extendedTextMessageData && md.extendedTextMessageData.text) || '').trim();
@@ -173,6 +179,7 @@ let lastSunday = '';
 setInterval(() => wa.healthCheck().catch((e) => log({ ev: 'health_err', err: String(e) })), 5 * 60 * 1000);
 setInterval(() => recruit.tick().catch((e) => log({ ev: 'recruit_tick_err', err: String(e) })), 60 * 1000);
 setInterval(() => jobs.tick().catch((e) => log({ ev: 'jobs_tick_err', err: String(e) })), 60 * 1000);
+setInterval(() => jobsBot.tick().catch((e) => log({ ev: 'jobs_bot_tick_err', err: String((e && e.stack) || e) })), 60 * 1000);
 setInterval(() => reminders.sendDue().catch((e) => log({ ev: 'rem_err', err: String(e) })), 60 * 1000);
 setInterval(() => {
   const p = ilParts(); const tag = `${p.y}-${p.mo}-${p.d}`;
