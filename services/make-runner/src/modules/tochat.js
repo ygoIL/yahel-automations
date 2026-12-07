@@ -96,7 +96,12 @@ const registerApp = (reg) => {
   reg('tochat:AddDenyListItem', { ...W, run: async (mp) => B().useDialer() ? B().deny(mp.items, mp.dataSource && mp.dataSource.name) : (await call({ url: `/tenants/${T()}/deny-list`, method: 'POST', body: { items: (mp.items || []).map((i) => ({ phone: String(i.phone || ''), name: i.name === '' ? null : i.name ?? null, note: i.note === '' ? null : i.note ?? null })), dataSource: clean(mp.dataSource) } })).body });
   reg('tochat:MarkLeadAsDone', { ...W, run: async (mp) => { if (B().useDialer()) throw new Error('MarkLeadAsDone: not available after the move to the dialer'); return (await call({ url: `/tenants/${T()}/campaigns/${enc(mp.campaignId)}/done`, method: 'POST', body: clean({ phone: mp.phone, reason: mp.reason, note: mp.note ?? '', subReasonId: mp.subReasonId, repEmail: mp.repEmail }) })).body; } });
   reg('tochat:UpdateLead2', { ...W, run: async (mp) => {
-    if (B().useDialer()) throw new Error('UpdateLead2: not available after the move to the dialer');
+    if (B().useDialer()) {
+      // A priority-only update (the הזדמנות שניה warm→cold sort) has nothing to do in the dialer, which orders its own queue: skip it.
+      const extra = ['externalId', 'notes', 'audience', 'followDate', 'followByEmail', 'subStatus'].filter((k) => mp[k] !== undefined && mp[k] !== null && mp[k] !== '');
+      if (!extra.length) return { skipped: 'priority is not set in the dialer', phone: mp.phone };
+      throw new Error('UpdateLead2: not available after the move to the dialer');
+    }
     const b = clean({ phone: mp.phone, priority: mp.priority, externalId: mp.externalId, notes: mp.notes, audience: mp.audience, followDate: mp.followDate, followByEmail: mp.followByEmail, subStatus: mp.subStatus });
     if (b.priority !== undefined) b.priority = Number(b.priority);
     return (await call({ url: `/tenants/${T()}/campaigns/${enc(mp.campaignId)}/customers`, method: 'PATCH', body: b })).body;

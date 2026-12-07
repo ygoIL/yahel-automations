@@ -92,4 +92,17 @@ async function outbound(d) {
   return { sent: true, subscriber: id };
 }
 
-module.exports = { inbound, outbound, inboundHook, status: () => ({ mode: mode(), channelId: CHANNEL(), inboundHook: inboundHook(), log: store.load('dialer/wa-log', []).slice(0, 30) }), _reset: () => recent.clear() };
+// ---- the automatic flows (עסקה נסגרה, פולואפ...) → the conversation in the dialer ----
+// A flow sent to the customer is recorded in the dialer's conversation, so the rep sees what the
+// customer answers to. The dialer holds each key's wording (its WhatsApp settings). Never awaited
+// by the sender and never thrown: the flow itself was sent, this is only the record of it.
+function recordAuto({ phone, subscriber, key, leadId }) {
+  if (mode() !== 'live' || !phone || !key) return Promise.resolve({ skipped: true });
+  const body = { channelId: CHANNEL(), to: String(phone), key: String(key).replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 60), messageId: `auto-${key}-${leadId || subscriber || phone}-${Date.now()}` };
+  if (subscriber) body.contactRef = String(subscriber);
+  return require('./client').ok('/public/whatsapp/auto', { method: 'POST', body, retries: 2 })
+    .then((r) => { waLog({ dir: 'auto', key: body.key, conversationId: r && r.conversationId }); return r; })
+    .catch((e) => { log({ ev: 'dialer_wa_auto_err', key: body.key, err: String(e.message || e).slice(0, 200) }); return { failed: true }; });
+}
+
+module.exports = { recordAuto, inbound, outbound, inboundHook, status: () => ({ mode: mode(), channelId: CHANNEL(), inboundHook: inboundHook(), log: store.load('dialer/wa-log', []).slice(0, 30) }), _reset: () => recent.clear() };

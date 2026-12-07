@@ -207,6 +207,12 @@ const D = require('../src/dialer/client');
   process.env.DIALER_CAMPAIGN_MAP = JSON.stringify({ 'תקשורת כל החברות חדש': 'תקשורת כל החברות' });
   assert.strictEqual((await B.resolveCampaign('TCcomm')).id, '22222222-2222-2222-2222-222222222222');
   delete process.env.DIALER_CAMPAIGN_MAP;
+  // ToChat's "לא**" marker: "הזדמנות שניה לא**" (fNyf…, saved snapshot) → dialer "הזדמנות שניה"
+  D._resetCache(); routes.unshift([/public\/campaigns$/, () => [200, [{ id: '55555555-5555-5555-5555-555555555555', name: 'הזדמנות שניה', status: 'ACTIVE' }, { id: '66666666-6666-6666-6666-666666666666', name: 'השאירו פרטים נמרוד', status: 'ACTIVE' }]]]);
+  assert.strictEqual((await B.resolveCampaign('fNyfNXbSmvvuSJAjm9Fj')).id, '55555555-5555-5555-5555-555555555555');
+  assert.strictEqual((await B.resolveCampaign('השאירו פרטים נמרוד לא***')).id, '66666666-6666-6666-6666-666666666666');
+  assert.strictEqual(B.normName('לא מעוניינים'), 'לא מעוניינים'); // a real word "לא" is kept
+  routes.shift(); D._resetCache();
 
   // 7. upload through the Make module → dialer bulk, answer in ToChat's shape
   route(/leads\/bulk$/, (u, b) => [200, { added: b.leads.filter((l) => l.phone !== '0521111111').map((l) => ({ phone: l.phone, leadId: 'n' + l.phone, existingCustomer: false })), skipped: [{ phone: '0521111111', reason: 'OPEN_ELSEWHERE', detail: 'פולואפ אצל רון' }] }]);
@@ -231,6 +237,9 @@ const D = require('../src/dialer/client');
   assert.deepStrictEqual(calls.filter((x) => /suppressions/.test(x.url)).pop().body, { items: [{ phone: '0541234567', note: 'לקוח מוטרד' }], reason: 'make' });
   // closing a lead in ToChat is refused loudly, never silently
   await assert.rejects(reg['tochat:MarkLeadAsDone'].run({ campaignId: 'x', phone: '1' }), /dialer/);
+  // priority-only UpdateLead2 (הזדמנות שניה sort) is skipped, anything else still refused
+  assert.ok((await reg['tochat:UpdateLead2'].run({ campaignId: 'x', phone: '0501111111', priority: '80' })).skipped);
+  await assert.rejects(reg['tochat:UpdateLead2'].run({ campaignId: 'x', phone: '0501111111', followDate: 'z' }), /dialer/);
   // TOCHAT_TARGET=tochat → old behaviour
   process.env.TOCHAT_TARGET = 'tochat'; assert.strictEqual(B.useDialer(), false); delete process.env.TOCHAT_TARGET;
 

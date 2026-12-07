@@ -155,7 +155,7 @@ async function dealClosed(d) {
   if (mode === 'off') return { skipped: 'off' };
   if (mode === 'dry') { log({ ev: 'dialer_deal_dry', leadId, rep: d.agentName }); return { dry: true, rep: String(d.agentName || '').split(/\s+/)[0] }; }
   const r = await sendFlowTo(d, DEAL_FLOW_NS());
-  if (r.sent) { remember('deals', leadId); log({ ev: 'dialer_deal_flow_sent', leadId, subscriber: r.subscriber, rep: r.rep }); }
+  if (r.sent) { remember('deals', leadId); log({ ev: 'dialer_deal_flow_sent', leadId, subscriber: r.subscriber, rep: r.rep }); require('./whatsapp').recordAuto({ ...r, key: 'DEAL_CLOSED', leadId }); }
   return r;
 }
 
@@ -190,6 +190,7 @@ async function quickAction(d) {
     for (const [k, v] of Object.entries(recent)) if (Date.now() - Date.parse(v) > DAY) delete recent[k];
     save('quick', recent);
     log({ ev: 'dialer_quick_sent', leadId: d.leadId, action: key, subscriber: r.subscriber, rep: r.rep });
+    require('./whatsapp').recordAuto({ ...r, key, leadId: d.leadId });
   }
   return { ...r, action: key };
 }
@@ -213,6 +214,7 @@ async function followUpStatus(d) {
     remember('followups', leadId, 20000);
     recent[rk] = new Date().toISOString(); save('quick', recent);
     log({ ev: 'dialer_followup_flow_sent', leadId, subscriber: r.subscriber, rep: r.rep });
+    require('./whatsapp').recordAuto({ ...r, key: 'FOLLOWUP', leadId });
   }
   return r;
 }

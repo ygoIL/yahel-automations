@@ -146,6 +146,34 @@ const all = (re) => calls.filter((c) => re.test(c.url));
   assert.strictEqual(find(/statuses/).body.status, 'FAILED');
   delete process.env.DIALER_WHATSAPP;
 
+  // 2g. an automatic flow sent to the customer is recorded in the dialer's conversation
+  reset();
+  route(/findByCustomField/, () => [200, { status: 'success', data: [{ id: 321 }] }]);
+  route(/setCustomField|sendFlow/, () => [200, { status: 'success', data: {} }]);
+  route(/public\/whatsapp\/auto/, () => [200, { ok: true, conversationId: 'conv-9' }]);
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { leadId: 'L9', category: 'SALE', customerName: 'רות לוי', phones: ['0521111111'], agentName: 'דנה כהן' } }, 'a1');
+  assert.strictEqual(r.sent, true);
+  await new Promise((res) => setTimeout(res, 20)); // recorded without holding the sender
+  const rec = find(/public\/whatsapp\/auto/);
+  assert.ok(rec, 'the automatic message was recorded');
+  assert.ok(/^auto-DEAL_CLOSED-L9-\d+$/.test(rec.body.messageId));
+  delete rec.body.messageId;
+  assert.deepStrictEqual(rec.body, { channelId: CH, to: '972521111111', key: 'DEAL_CLOSED', contactRef: '321' });
+  // the dialer being down never fails the flow
+  reset();
+  route(/findByCustomField/, () => [200, { status: 'success', data: [{ id: 322 }] }]);
+  route(/setCustomField|sendFlow|addTag|getInfo/, () => [200, { status: 'success', data: { tags: [] } }]);
+  route(/public\/whatsapp\/auto/, () => [500, { error: 'down' }]);
+  r = await DE.handle({ event: 'STATUS_SAVED', data: { leadId: 'L10', category: 'FOLLOW_UP', phones: ['0522222222'], agentName: 'דנה כהן' } }, 'a2');
+  assert.strictEqual(r.sent, true);
+  await new Promise((res) => setTimeout(res, 20));
+  assert.strictEqual(find(/public\/whatsapp\/auto/).body.key, 'FOLLOWUP');
+  // dry and off record nothing
+  reset(); process.env.DIALER_WHATSAPP = 'dry';
+  assert.deepStrictEqual(await W.recordAuto({ phone: '972521111111', key: 'X' }), { skipped: true });
+  assert.strictEqual(calls.length, 0);
+  delete process.env.DIALER_WHATSAPP;
+
   // 3. the status page shows the mode, the channel and the last messages (no text, no phone)
   const s = W.status();
   assert.strictEqual(s.mode, 'live'); assert.strictEqual(s.channelId, CH);
