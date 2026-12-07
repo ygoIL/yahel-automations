@@ -320,7 +320,7 @@ async function incoming({ chatId, sender, senderName, text }) {
   if (!c && WA_INTRO.test(text)) { // the WhatsApp button on /jobs: create the candidate here
     const m = text.match(/מקור:\s*([a-z]+)(?:,\s*חבר:\s*([^)]+))?/i);
     const src = m && SRC_OK.includes(m[1].toLowerCase()) ? m[1].toLowerCase() : 'ישיר';
-    c = { id: 'J' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), name: String(senderName || 'מועמד').slice(0, 60), phone: '972' + ph, city: '', avail: '', availHe: '', src, ref: src === 'friend' && m && m[2] ? m[2].trim().slice(0, 40) : '', utm: '', status: 'חדש', sent: {}, via: 'whatsapp' };
+    c = { id: 'J' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), name: String(senderName || 'מועמד').slice(0, 60), phone: '972' + ph, city: '', avail: '', availHe: '', src, ref: src === 'friend' && m && m[2] ? require('./jobs').resolveRef(m[2]) : '', utm: '', status: 'חדש', sent: {}, via: 'whatsapp' };
     const d = db(); d.cands.push(c); put(d);
     try { await require('./jobs').sheetAdd(c.id); } catch (e) { log({ ev: 'jobs_sheet_err', err: String(e) }); }
     log({ ev: 'jobs_wa_intro', src });
@@ -340,6 +340,7 @@ async function incoming({ chatId, sender, senderName, text }) {
 async function tick() {
   const now = Date.now();
   if (shabbat(now)) return;
+  bonusCheck().catch((e) => log({ ev: 'jobs_bonus_err', err: String(e) }));
   for (const c0 of db().cands) {
     if (Date.now() - c0.ts > 45 * 864e5) continue;
     const c = db().cands.find((x) => x.id === c0.id);
@@ -364,4 +365,28 @@ async function tick() {
   }
 }
 
-module.exports = { start, incoming, tick, _t: { pick3, fmt, ilToMs, PARSE, slotPick, shabbat, freeSlots, busy, graph } };
+// ---- referral bonus: once a day at 10:00, friend-referred hires (O = TRUE) whose start date (P) is 30+ days ago ----
+// RULE (Yarden 06/12/2026): 1,000 ₪ to the referring rep for every hire who stays 30 days. Staff confirm in column Q.
+let lastBonusDay = '';
+async function bonusCheck(force) {
+  const q = ilParts(Date.now());
+  if (!SHEET || (!force && (lastBonusDay === q.key || q.m < 10 * 60 || q.wd > 4))) return;
+  lastBonusDay = q.key;
+  const r = await sheets('GET', `spreadsheets/${SHEET}/values/'${TAB}'!A2:Q`, null, { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER' });
+  if (r.status >= 300) return;
+  const st = load('jobs_bonus', { done: {} });
+  const sheetDay = (v) => typeof v === 'number' ? Date.UTC(1899, 11, 30) + Math.floor(v) * 864e5 : (() => { const m = String(v || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? Date.UTC(+m[3], m[2] - 1, +m[1]) : null; })();
+  const today = Date.UTC(q.y, q.mo - 1, q.d);
+  for (const row of r.body.values || []) {
+    const [, name, phone, , src, ref, , , , , , , , , hired, start, still] = row;
+    const sd = sheetDay(start);
+    if (src !== 'friend' || hired !== true || !sd || today - sd < 30 * 864e5) continue;
+    const key = p9(phone) + ':' + sd; if (st.done[key]) continue;
+    st.done[key] = Date.now(); save('jobs_bonus', st);
+    const f = new Date(sd);
+    await alertStaff(`🎁 מגיע בונוס ל-${ref || '(לא נרשם שם החבר)'}?\n${name} (${local(phone)}) התחיל/ה לעבוד ב-${f.getUTCDate()}/${f.getUTCMonth() + 1}, ועברו כבר 30 יום.${still === true ? '\nבטבלה מסומן שעדיין עובד/ת, אז מגיע בונוס 1,000 ₪.' : '\nאם עדיין עובד/ת, מגיע בונוס 1,000 ₪. לסמן ✓ בעמודה Q בטבלה.'}`);
+    log({ ev: 'jobs_bonus_alert' });
+  }
+}
+
+module.exports = { start, incoming, tick, bonusCheck, _t: { pick3, fmt, ilToMs, PARSE, slotPick, shabbat, freeSlots, busy, graph } };

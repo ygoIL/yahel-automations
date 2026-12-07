@@ -51,6 +51,13 @@ async function writeRow(c) {
   c.row = row;
 }
 
+// Referral code (rep phone from /jobs/friend/) -> "name phone"; anything else (an old name link) is kept as written.
+function resolveRef(r) {
+  const v = clean(r, 40); const ph = dg(v);
+  if (ph.length >= 9 && ph.length === v.replace(/[\s-]/g, '').length) { const x = load('jobs_refs', {})[p9(ph)]; return x ? `${x.name} ${local(ph)}` : local(ph); }
+  return v;
+}
+
 // ---- public HTTP (no key; CORS for the site) ----
 const hits = new Map();
 function limited(ip) { const now = Date.now(); const a = (hits.get(ip) || []).filter((t) => now - t < 3600e3); a.push(now); hits.set(ip, a); return a.length > 10; }
@@ -68,18 +75,26 @@ async function http(req, res, u, readBody) {
       const d = db(); const n = d.cands.length; d.cands = d.cands.filter((c) => p9(c.phone) !== ph); put(d);
       return send(200, { ok: true, removed: n - d.cands.length });
     }
-    if (req.method !== 'POST' || u.pathname !== '/jobs/apply') return send(404, { error: 'not found' });
+    if (req.method !== 'POST' || !['/jobs/apply', '/jobs/ref'].includes(u.pathname)) return send(404, { error: 'not found' });
     const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
     if (limited(ip)) return send(429, { error: 'too many' });
     let b = {}; const raw = await readBody(req);
     try { b = JSON.parse(raw || '{}'); } catch { b = Object.fromEntries(new URLSearchParams(raw)); }
     if (b.website) return send(200, { ok: true }); // honeypot
+    if (u.pathname === '/jobs/ref') { // a rep registers for a personal referral link (/jobs/friend/); the code is the rep's phone
+      const rn = clean(b.name, 40), rp = dg(b.phone);
+      if (rn.length < 2) return send(400, { error: 'name' });
+      if (!validPhone(rp)) return send(400, { error: 'phone' });
+      const refs = load('jobs_refs', {}); refs[p9(rp)] = { name: rn, ts: Date.now() }; save('jobs_refs', refs);
+      log({ ev: 'jobs_ref_new' });
+      return send(200, { ok: true, code: local(rp) });
+    }
     const name = clean(b.name, 60), phone = dg(b.phone), city = clean(b.city, 40), avail = String(b.avail || '');
     if (name.length < 2) return send(400, { error: 'name' });
     if (!validPhone(phone)) return send(400, { error: 'phone' });
     if (!city) return send(400, { error: 'city' });
     if (!AVAIL[avail]) return send(400, { error: 'avail' });
-    const src = normSource(b.src), ref = src === 'friend' ? clean(b.ref, 40) : '';
+    const src = normSource(b.src), ref = src === 'friend' ? resolveRef(b.ref) : '';
 
     const d = db();
     const prev = d.cands.find((c) => p9(c.phone) === p9(phone) && Date.now() - c.ts < REPEAT_DAYS * 864e5);
@@ -116,4 +131,4 @@ async function tick() {
   if (miss.length) { const d2 = db(); for (const c of miss) { const x = d2.cands.find((y) => y.id === c.id); if (x) { x.inSheet = c.inSheet; x.row = c.row; } } put(d2); }
 }
 
-module.exports = { http, tick, sheetAdd: sheetAddId, _t: { normSource, validPhone, cell, ilStamp } };
+module.exports = { http, tick, sheetAdd: sheetAddId, resolveRef, _t: { normSource, validPhone, cell, ilStamp } };

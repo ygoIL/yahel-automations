@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>חבר מביא חבר | יהל תקשורת</title>
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/png" href="/favicon.png">
+<meta name="theme-color" content="#0D0818">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;900&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/jobs/jobs.css">
+<style>
+.fr{max-width:560px;margin:0 auto;padding:40px 0 80px}
+.fr h1{font-size:clamp(30px,6vw,44px);font-weight:900;margin:12px 0}
+.fr .lead{color:#C9C2E3;font-size:18px;margin:0 0 24px}
+.frout{display:none;margin-top:8px}
+.frout.on{display:block}
+.frlink{direction:ltr;text-align:left;word-break:break-all;background:#0D0818;border:1px solid #3A2E6B;border-radius:12px;padding:14px;color:#fff;font-size:15px;margin:8px 0 14px}
+.frbtns{display:grid;gap:10px}
+.frbtns .btn{width:100%}
+.frnote{color:#A9A1C6;font-size:14px;margin-top:18px}
+</style>
+</head>
+<body class="pg-jobs" data-api="https://wa-gateway-production-3ddb70bf.up.railway.app">
+<div class="yt" dir="rtl" lang="he">
+<div class="navwrap"><header class="nav"><a href="/jobs/" class="logo" aria-label="יהל תקשורת"><img src="/yahel-logo.png" alt="yahel – מחברים אתכם" width="75" height="48"></a></header></div>
+
+<main class="wrap fr">
+<span class="kicker">לנציגים של יהל</span>
+<h1>חבר מביא חבר: 1,000 ₪ לכל חבר שנשאר</h1>
+<p class="lead">ממלאים שם וטלפון, מקבלים קישור אישי ושולחים לחברים. כל חבר שנרשם דרך הקישור, מתחיל לעבוד ונשאר 30 יום, שווה לכם 1,000 ₪.</p>
+
+<form class="form frform" novalidate>
+<div class="frin">
+<label class="field">השם המלא שלך<input type="text" name="name" required maxlength="40" autocomplete="name"></label>
+<label class="field">הטלפון שלך<input type="tel" name="phone" required inputmode="tel" dir="ltr" placeholder="050-0000000" maxlength="16" autocomplete="tel"></label>
+<p class="formmsg" role="status" aria-live="polite"></p>
+<button type="submit" class="btn">ליצירת הקישור שלי</button>
+</div>
+
+<div class="frout">
+<strong class="frhi"></strong>
+<div class="frlink"></div>
+<div class="frbtns">
+<a class="btn btn-wa frwa" target="_blank" rel="noopener">שליחה לחברים בוואטסאפ</a>
+<button type="button" class="btn btn-line frcopy">העתקת הקישור</button>
+</div>
+<p class="frnote">חבר שנרשם דרך הקישור נרשם אצלנו כהפניה שלך. אחרי 30 יום מהיום שהוא מתחיל לעבוד, ירדן מקבל תזכורת לבונוס.</p>
+</div>
+</form>
+</main>
+</div>
+<script>
+(function () {
+  var API = document.body.getAttribute('data-api');
+  var f = document.querySelector('.frform'), out = f.querySelector('.frout'), msg = f.querySelector('.formmsg');
+  function show(name, code) {
+    var link = 'https://www.yahelglobal.co.il/jobs/?src=friend&ref=' + code;
+    f.querySelector('.frhi').textContent = name.split(' ')[0] + ', זה הקישור האישי שלך:';
+    f.querySelector('.frlink').textContent = link;
+    var text = 'היי! במוקד שלנו בנהריה מגייסים נציגים 📞\n12–15 אלף ₪ בחודש, בונוסים בלי תקרה, ולא צריך ניסיון.\nאני עובד/ת שם וממליץ/ה. הרשמה בדקה:\n' + link;
+    f.querySelector('.frwa').href = 'https://wa.me/?text=' + encodeURIComponent(text);
+    f.querySelector('.frin').style.display = 'none';
+    out.classList.add('on');
+  }
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var name = f.name.value.trim().replace(/\s+/g, ' '), phone = f.phone.value.replace(/\D/g, '');
+    if (phone.indexOf('972') === 0) phone = '0' + phone.slice(3);
+    if (name.length < 2) { msg.textContent = 'נא לכתוב שם מלא.'; msg.className = 'formmsg err'; return; }
+    if (!/^05\d{8}$/.test(phone)) { msg.textContent = 'נא לכתוב מספר נייד תקין.'; msg.className = 'formmsg err'; return; }
+    var btn = f.querySelector('button[type=submit]'); btn.disabled = true; msg.textContent = 'רגע…'; msg.className = 'formmsg ok';
+    fetch(API + '/jobs/ref', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name, phone: phone }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        btn.disabled = false;
+        if (!j.ok) throw new Error('x');
+        msg.textContent = '';
+        try { localStorage.setItem('yj_ref', JSON.stringify({ name: name, code: j.code })); } catch (e) {}
+        show(name, j.code);
+      })
+      .catch(function () { btn.disabled = false; msg.textContent = 'משהו השתבש. נסו שוב בעוד דקה.'; msg.className = 'formmsg err'; });
+  });
+  f.querySelector('.frcopy').addEventListener('click', function () {
+    var t = f.querySelector('.frlink').textContent, b = this;
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { b.textContent = 'הועתק ✓'; }, function () { b.textContent = 'סמנו את הקישור והעתיקו'; });
+  });
+  try { var k = JSON.parse(localStorage.getItem('yj_ref') || 'null'); if (k && k.code) show(k.name, k.code); } catch (e) {}
+})();
+</script>
+</body>
+</html>
