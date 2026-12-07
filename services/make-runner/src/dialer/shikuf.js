@@ -157,4 +157,7 @@ function start() {
 }
 function status() { const ix = idx(); return { since: ix.since, syncedTo: ix.syncedTo, calls: Object.keys(ix.calls).length, syncing: !!syncing, lastErr }; }
 
-module.exports = { lookup, sync, start, status, parseFrom, nameMatch, _reset: () => { cache = { key: '', at: 0, items: null }; store.save(NAME, { since: null, syncedTo: null, calls: {} }); } };
+// every indexed answered call (for the reps' status report); syncs first when the index is older than 3 min
+async function allCalls(opts) { await ensureFresh(opts); return Object.values(idx().calls); }
+
+module.exports = { lookup, sync, start, status, allCalls, parseFrom, nameMatch, _reset: () => { cache = { key: '', at: 0, items: null }; store.save(NAME, { since: null, syncedTo: null, calls: {} }); } };

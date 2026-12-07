@@ -150,6 +150,7 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/dedupe/runs') return send(res, 200, store.load('jobs/dedupe', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/dialer/shikuf') return send(res, 200, await require('./dialer/shikuf').lookup({ phones: u.searchParams.get('phones'), names: u.searchParams.get('names'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only call lookup for the שיקופים bot (TASK_KEY)
     if (u.pathname === '/admin/dialer/attendance') return send(res, 200, await require('./dialer/attendance').days({ date: u.searchParams.get('date'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only first/last call per rep per day for the attendance tasks (TASK_KEY)
+    if (u.pathname === '/admin/repstatus') return send(res, 200, req.method === 'POST' ? await require('./dialer/repstatus').run({ slot: u.searchParams.get('slot') || undefined, dry: u.searchParams.get('dry') !== '0', force: u.searchParams.get('force') === '1' }).catch((e) => ({ status: 'error', error: String(e.message || e) })) : require('./dialer/repstatus').status()); // סטטוס נציגים (POST: dry by default, dry=0 sends)
     if (u.pathname === '/admin/dialer/shikuf/status') return send(res, 200, require('./dialer/shikuf').status());
     if (u.pathname === '/admin/dialer') return send(res, 200, { target: require('./dialer/bridge').target(), ...require('./dialer/events').status(), whatsapp: require('./dialer/whatsapp').status() });
     if ((m = /^\/admin\/dialer\/customer\/([^/]+)$/.exec(u.pathname))) return send(res, 200, await require('./leads/tochat-client').customerStatus(decodeURIComponent(m[1])).catch((e) => ({ error: String(e.message) })));
@@ -197,6 +198,7 @@ setInterval(() => {
 
 require('./dialer/events').start();
 require('./dialer/shikuf').start(); // local index of answered dialer calls for the שיקופים bot
+require('./dialer/repstatus').start(log); // סטטוס נציגים 12:28 / 17:28 from the dialer (was a Claude task on the Mac reading ToChat)
 // ---- scheduler tick ----
 setInterval(() => {
   const now = new Date();
