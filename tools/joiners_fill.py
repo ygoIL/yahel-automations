@@ -1,9 +1,9 @@
-# מילוי קמפיין "מצטרפים" ביהל דיילר מהמאגר. שימוש: python3 joiners_fill.py <H2> [target=3000]
+# מילוי קמפיין "מצטרפים" ביהל דיילר מהמאגר. שימוש: python3 joiners_fill.py <H2|auto> [target=3000] [repo path]
 import json,subprocess,urllib.parse,urllib.request,re,sys,time
 from concurrent.futures import ThreadPoolExecutor
 D="https://dialer.yahelglobal.co.il/api/v1"; CAMP="0d95baa7-bcda-422e-847f-20b56c09ed58"
 SS="1Zr8LinwSfON9R8rmPS5y5WVyHPpQxXdVe7ANwO1n40I"; REPO=sys.argv[3] if len(sys.argv)>3 else "."
-START=int(sys.argv[1]); TARGET=int(sys.argv[2]) if len(sys.argv)>2 else 3000; MAXSCAN=15000; BATCH=200
+START=None if sys.argv[1]=="auto" else int(sys.argv[1]); TARGET=int(sys.argv[2]) if len(sys.argv)>2 else 3000; MAXSCAN=15000; BATCH=200
 def api(path,method="GET",body=None):
     for a in range(8):
         try:
@@ -33,6 +33,8 @@ def count_open():
         d=api(f"/public/campaigns/{CAMP}/leads?state=OPEN&limit=500"+(f"&cursor={cur}" if cur else ""))
         n+=len(d.get("items",[]));cur=d.get("nextCursor")
         if not cur: return n
+if START is None:
+    v=sheet("מצטרפים_מאגר!H2"); START=int(float(v[0][0])) if v and v[0] else 2
 camp=[c for c in (lambda d:d.get("items",d) if isinstance(d,dict) else d)(api("/public/campaigns")) if c.get("id")==CAMP]
 if not camp: raise SystemExit(json.dumps({"error":"campaign מצטרפים not found"},ensure_ascii=False))
 before=count_open(); need=max(0,TARGET-before)
