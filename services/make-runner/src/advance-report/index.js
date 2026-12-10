@@ -20,9 +20,10 @@ const REQUEST_TO = 'hakdamot-digital@commboxmail.com';
 const CHAT = () => process.env.ADVANCE_REPORT_CHAT || '120363430128240440@g.us'; // הנהלה מצומצם
 const GATEWAY = 'https://wa-gateway-production-3ddb70bf.up.railway.app';
 const SCHEDULE = { type: 'daily', time: [process.env.ADVANCE_REPORT_TIME || '20:00'], restrict: [{ days: [0, 1, 2, 3, 4, 6] }] };
-// Sunday morning (request 10/12/2026): advances for TODAY (Sunday) that were not approved — e.g. a Thursday email
-// request for Sunday that the company rejected — so the managers can send them the same work day (via משווקים).
-const MORNING_SCHEDULE = { type: 'daily', time: [process.env.ADVANCE_MORNING_TIME || '08:00'], restrict: [{ days: [0] }] };
+// Every morning Sun–Fri at 08:00 (request 10/12/2026): advances for TODAY that were not approved — e.g. a Thursday
+// request for Friday or Sunday, or Sunday's request for Monday — so the managers can push them the same work day
+// (via משווקים). Always runs, also when everything was approved (control).
+const MORNING_SCHEDULE = { type: 'daily', time: [process.env.ADVANCE_MORNING_TIME || '08:00'], restrict: [{ days: [0, 1, 2, 3, 4, 5] }] };
 const LOOKBACK_DAYS = Number(process.env.ADVANCE_REPORT_DAYS || 5);
 const mode = () => String(process.env.ADVANCE_REPORT_MODE || 'live').toLowerCase();
 

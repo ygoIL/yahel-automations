@@ -2,6 +2,7 @@
 process.env.DATA_DIR = require('path').join(__dirname, '.data-advance'); require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
 const assert = require('assert');
 const A = require('../src/advance-report');
+let sun0;
 const sch = require('../src/scheduler');
 
 // tomorrow in Israel (21:30 UTC Thursday 10/12 = 23:30 IL Thursday -> Friday 11/12)
@@ -48,10 +49,14 @@ const msg = A.message(tm, r.total, list);
 assert.ok(msg.includes('לקוח 5555555 – ישראל ישראלי') && msg.includes('050-1234567') && msg.includes('יס וסיב יס | 📺 5 ממירים'));
 assert.ok(msg.includes('📺 2 ממירים') && msg.includes('⚠️ לא נמצא בדוח מכר') && msg.includes('4 מתוך 6'));
 assert.ok(A.message(tm, 3, []).includes('✅'));
-// Sunday morning run (request 10/12/2026): today's advances, Sunday 08:00 only
+// morning run (request 10/12/2026): today's advances, Sun–Fri 08:00, never Saturday
 assert.strictEqual(A.tomorrow(new Date('2026-12-13T06:00:00Z'), 0).iso, '2026-12-13');
 assert.ok(sch.due(A.MORNING_SCHEDULE, null, new Date('2026-12-13T06:00:30Z'))); // Sun 08:00 IL
-assert.ok(!sch.due(A.MORNING_SCHEDULE, null, new Date('2026-12-14T06:00:30Z'))); // Monday
+assert.ok(sch.due(A.MORNING_SCHEDULE, null, new Date('2026-12-14T06:00:30Z'))); // Monday
+assert.ok(sch.due(A.MORNING_SCHEDULE, null, new Date('2026-12-11T06:00:30Z'))); // Friday
+assert.ok(!sch.due(A.MORNING_SCHEDULE, null, new Date('2026-12-12T06:00:30Z'))); // Saturday
+assert.ok(!sch.due(A.MORNING_SCHEDULE, null, new Date('2026-12-13T05:58:00Z'))); // before 08:00
+assert.ok(A.message(sun0 = A.tomorrow(new Date('2026-12-14T06:00:00Z'), 0), 2, [], true).includes('✅ כל 2 בקשות ההקדמה להיום אושרו')); // control message
 assert.ok(!sch.due(A.MORNING_SCHEDULE, '2026-12-13T06:00:30Z', new Date('2026-12-13T07:00:00Z')));
 // manual short mail: Thursday 10/12 16:29 "ראשון 8-10" -> Sunday 13/12, 8-10
 assert.deepStrictEqual(A.parseRequest('ראשון 8-10\n\nירדן בן שלוש', tm, '2026-12-10T14:29:15Z'), { iso: '2026-12-13', slot: '8-10' });

@@ -216,7 +216,7 @@ setInterval(() => {
   scheduler.markRun('job_advance_report', now.toISOString());
   runAdvanceReport({ dry: m === 'dry' });
 }, 30000);
-// Sunday 08:00: advances for today (Sunday) not approved → same group, to send the same day
+// Sun–Fri 08:00: advances for today not approved → same group, to push them the same day
 setInterval(() => {
   const A = require('./advance-report'); const m = A.mode(); if (m === 'off' || advBusy) return;
   const now = new Date(); if (!scheduler.due(A.MORNING_SCHEDULE, scheduler.lastRun('job_advance_report_morning'), now)) return;
