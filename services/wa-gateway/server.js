@@ -52,10 +52,29 @@ async function socialClaim(p) {
   catch (e) { log({ ev: 'social_claim_err', err: String(e) }); return false; }
 }
 
+const MAKE_RUNNER = E.MAKE_RUNNER_URL || 'https://make-runner-production.up.railway.app';
+async function advHandled(p) {
+  const md = p.messageData || {}, sd = p.senderData || {}, qm = md.quotedMessage || {};
+  if (p.typeWebhook !== 'incomingMessageReceived' || !String(sd.chatId || '').endsWith('@c.us')) return false;
+  const text = String((md.textMessageData && md.textMessageData.textMessage) || (md.extendedTextMessageData && md.extendedTextMessageData.text) || '');
+  if (!/^\s*טופל(?![\u0590-\u05FF])/.test(text)) return false;
+  const quoted = (qm.textMessage || '') + ((qm.extendedTextMessage && qm.extendedTextMessage.text) || '');
+  try {
+    const r = await post(`${MAKE_RUNNER}/adv/handled?key=${GW_KEY}`, { sender: sd.sender || sd.chatId, text, quoted }, 30000);
+    const d = r.data || {};
+    log({ ev: 'adv_handled', chat: sd.chatId, matched: !!d.matched, err: d.error || null });
+    if (!d.matched) return false;
+    if (d.reply) await wa.send(sd.chatId, d.reply);
+    return true;
+  } catch (e) { log({ ev: 'adv_handled_err', err: String(e) }); return false; }
+}
 async function handleIncoming(p, depth = 0) {
   const md = p.messageData || {}, sd = p.senderData || {}, qm = md.quotedMessage || {};
   if (p.typeWebhook === 'incomingMessageReceived' && String(sd.chatId || '').endsWith('@g.us') && YES_GROUP.test(String(sd.chatName || ''))) return handleYesGroup(p);
   if (depth === 0 && (await socialClaim(p))) { log({ ev: 'social', chat: sd.chatId }); return; }
+  // RULE (Steve 10/12/2026): a rep marks an advance hand-off as handled: "טופל <מספר לקוח/טלפון>" (or a reply "טופל" on the alert).
+  // make-runner decides; matched=false -> the message goes on as usual. Do not remove.
+  if (depth === 0 && await advHandled(p)) return;
   const r = classify({
     type: p.typeWebhook, chatId: sd.chatId, sender: sd.sender, senderName: sd.senderName, chatName: sd.chatName,
     t1: md.textMessageData && md.textMessageData.textMessage, t2: md.extendedTextMessageData && md.extendedTextMessageData.text,

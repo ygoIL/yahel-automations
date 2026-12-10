@@ -64,3 +64,12 @@ have an open follow-up anywhere (always), or that are open in another campaign �
 Pinned campaigns: `GET/POST /admin/dedupe/pinned {"names":[...]}`; the hourly dedupe also keeps the copy in a pinned campaign. Log: `GET /admin/upload-guard`. `UPLOAD_GUARD=off` disables.
 Hourly pass reads focus + prioritized + every campaign whose status is ON (so a campaign opened during the day is covered), rotating big ones under `DEDUPE_MAX_ROWS` (default 90k).
 Prioritized campaigns also come from the sheet tab `קמפיינים מתועדפים` (A2:A, first = most important) in 1-mXfg…; Steve gets a WhatsApp at 08:40 (Sun–Fri) asking which campaigns matter today.
+
+## Advance hand-off follow-up (`src/advfollow/`)
+A customer who answered the advance offer must never be left hanging. When הקדמות 9 / 10 hand the customer to the selling rep
+(log tab `הקדמה מיידית`: column P `הועבר לנציג: …` + time in Q, or R `נשלחה …` = said yes but picked no window), the rep must mark it to the bot:
+`טופל <מספר לקוח / טלפון>` (or reply `טופל` on the alert; wa-gateway forwards it to `POST /adv/handled?key=$GATEWAY_KEY`) → column S.
+A bot advance request for that customer after the hand-off also counts. Not handled after 60 working minutes → reminder to the rep (T);
+120 working minutes after the reminder → message to the group הנהלה מצומצם (U), once. Working time Sun–Thu 08:00–19:00, Fri 08:00–14:00.
+Checked every 10 minutes; only hand-offs after the first scan (or `ADVFOLLOW_SINCE`, Israel time `YYYY-MM-DDTHH:mm`) are tracked.
+`ADVFOLLOW_MODE` live (default) / dry / off. `GET /admin/advfollow/runs`, `POST /admin/advfollow/run?dry=1` (`dry=0` for real).
