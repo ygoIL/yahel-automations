@@ -81,4 +81,13 @@ const rs = A.decide({ tm: sun, dsRecs: {}, mail: { requests: { 3121666: { cn: '3
 assert.deepStrictEqual(rs.open.map((x) => [x.cn, x.status]), [['3121666', 'נדחה']]);
 const ms = A.message(sun, rs.total, A.enrich(rs.open, []), true);
 assert.ok(ms.startsWith('🔔 הקדמות להיום (יום ראשון 13/12) שלא אושרו: 1 מתוך 1') && ms.includes('משווקים'));
+// reps hear about their own customers only; managers / לשלוח?=לא / unknown rep are skipped
+const ros = [{ name: 'שירה אלקובי', phone: '972501111111', send: '' }, { name: 'שירה אבני', phone: '972502222222', send: '' }, { name: 'עדי כהן', phone: '972503333333', send: '' }, { name: 'יובל דיאי', phone: '972504444444', send: 'לא' }, { name: 'הילה חמו', phone: '972505555555', send: '' }];
+assert.strictEqual(A.matchRep('עדי', ros).phone, '972503333333');
+assert.strictEqual(A.matchRep('שירה', ros), null); // two שירה
+assert.strictEqual(A.matchRep('שירה אבני', ros).phone, '972502222222');
+const rm = A.repMessages(sun, [{ cn: '1', name: 'דני', rep: 'עדי', status: 'נדחה' }, { cn: '2', name: 'רות', rep: 'עדי כהן', status: 'ממתין לתשובה מהחברה' }, { cn: '3', rep: 'יובל' }, { cn: '4', rep: 'הילה' }, { cn: '5', rep: '' }], ros, true);
+assert.strictEqual(rm.out.length, 1); assert.deepStrictEqual(rm.out[0].cns, ['1', '2']); assert.deepStrictEqual(rm.skipped, ['3', '4', '5']);
+assert.ok(rm.out[0].message.startsWith('היי עדי, ההקדמה להיום (יום ראשון 13/12) עוד לא אושרה') && !rm.out[0].message.includes('כהן'));
+console.log(rm.out[0].message);
 console.log(msg); console.log(ms); console.log('advance-report: ok');
