@@ -149,7 +149,7 @@ async function sheetRows(tm) {
   const out = [];
   for (const tab of tabs) {
     const r = await google.sheets({ url: `spreadsheets/${SHEET}/values/${encodeURIComponent(`'${tab}'!A1:R`)}` });
-    (r.body.values || []).slice(1).forEach((row, i) => out.push({ tab, row: i + 2, name: norm(row[2]), phone: norm(row[3]), date: norm(row[4]), slot: norm(row[5]), cn: digits(row[6]).replace(/^0+/, ''), product: norm(row[10]), converters: norm(row[17]) }));
+    (r.body.values || []).slice(1).forEach((row, i) => out.push({ tab, row: i + 2, name: norm(row[2]), phone: norm(row[3]), date: norm(row[4]), slot: norm(row[5]), cn: digits(row[6]).replace(/^0+/, ''), rep: norm(row[7]), product: norm(row[10]), converters: norm(row[17]) }));
   }
   return out; // tab order: tomorrow's month first
 }
@@ -190,7 +190,7 @@ function decide({ tm, dsRecs, mail }) {
 function enrich(open, rows) {
   return open.map((it) => {
     const r = rows.find((x) => x.cn === it.cn) || {};
-    return { ...it, name: r.name || it.name || '', phone: r.phone || '', product: r.product || '', converters: r.converters || '', inSheet: !!r.cn };
+    return { ...it, rep: it.rep || r.rep || '', name: r.name || it.name || '', phone: r.phone || '', product: r.product || '', converters: r.converters || '', inSheet: !!r.cn };
   });
 }
 function message(tm, total, open, today = false) {
@@ -210,6 +210,52 @@ function message(tm, total, open, today = false) {
   return `${head}: ${open.length} מתוך ${total}\n\n${lines.join('\n\n')}${tail}`;
 }
 
+// ---------- reps (request 10/12/2026): the selling rep hears that his customer's advance was not approved ----------
+const MANAGERS = ['סטיב', 'ירדן', 'הילה', 'קורל', 'שחר', 'ירדיב'];
+const first = (n) => norm(n).split(' ')[0];
+async function roster() {
+  const r = await google.sheets({ url: `spreadsheets/${SHEET}/values/${encodeURIComponent("'יעדים'!A2:N200")}` });
+  return (r.body.values || []).map((x) => ({ name: norm(x[0]), phone: digits(x[1]).replace(/^0/, '972'), send: norm(x[13]) })).filter((x) => x.name && /^9725\d{8}$/.test(x.phone));
+}
+// rep name from the report -> one roster row (full name, or a first name that matches only one rep)
+function matchRep(rep, list) {
+  const n = norm(rep); if (!n) return null;
+  const full = list.filter((x) => x.name === n); if (full.length === 1) return full[0];
+  const f = list.filter((x) => first(x.name) === first(n) && (n.split(' ').length === 1 || x.name.startsWith(n))); return f.length === 1 ? f[0] : null;
+}
+function repMessages(tm, list, ros, today) {
+  const by = {}; const skipped = [];
+  for (const x of list) {
+    const r = matchRep(x.rep, ros);
+    if (!r || r.send === 'לא' || MANAGERS.includes(first(r.name))) { skipped.push(x.cn); continue; }
+    (by[r.phone] = by[r.phone] || { rep: r, items: [] }).items.push(x);
+  }
+  const w = today ? 'להיום' : 'למחר';
+  return { skipped, out: Object.entries(by).map(([phone, { rep, items }]) => ({ phone, rep: rep.name, cns: items.map((x) => x.cn), message: [
+    `היי ${first(rep.name)}, ההקדמה ${w} (${tm.label}) עוד לא אושרה ללקוחות האלה שלך:`,
+    ...items.map((x) => `• ${x.name || 'לקוח'} (${x.cn}) – ${x.status}`),
+    'בינתיים ההתקנה נשארת בתאריך המקורי. אם משהו ישתנה נעדכן אותך.',
+  ].join('\n') })) };
+}
+async function sendReps(tm, list, today, dry, log) {
+  if (!list.length || String(process.env.ADVANCE_REPORT_REPS || 'on').toLowerCase() === 'off') return { sent: 0 };
+  if (dates.parts(new Date(), dates.DEF_TZ).wd === 6) return { sent: 0, note: 'שבת – לא שולחים לנציגים; יקבלו בבוקר' };
+  let ros; try { ros = await roster(); } catch (e) { log({ ev: 'advance_report_roster_err', err: String(e.message) }); return { error: 'roster' }; }
+  // a rep hears about each customer once per install date (not again in the morning after the 20:00 message)
+  const done = store.load('jobs/advance-report-reps', {}); let sent = 0;
+  const fresh = list.filter((x) => !done[`${tm.iso}|${x.cn}`]);
+  const { out, skipped } = repMessages(tm, fresh, ros, today);
+  for (const m of out) {
+    if (!dry) {
+      const r = await fetch(`${GATEWAY}/send?key=${encodeURIComponent(process.env.GATEWAY_KEY || '')}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chatId: `${m.phone}@c.us`, message: m.message }) });
+      if (r.status >= 300) { log({ ev: 'advance_report_rep_err', rep: m.rep, status: r.status }); continue; }
+      for (const cn of m.cns) done[`${tm.iso}|${cn}`] = new Date().toISOString(); sent++;
+    }
+  }
+  if (!dry) { const keys = Object.keys(done).sort().slice(-500); store.save('jobs/advance-report-reps', Object.fromEntries(keys.map((k) => [k, done[k]]))); }
+  return { sent, reps: out.map((m) => m.rep), skipped };
+}
+
 async function run({ dry = false, log = () => {}, now = new Date(), today = false } = {}) {
   const tm = tomorrow(now, today ? 0 : 1);
   const bridge = require('../modules/makeds');
@@ -227,9 +273,10 @@ async function run({ dry = false, log = () => {}, now = new Date(), today = fals
     const r = await fetch(`${GATEWAY}/send?key=${encodeURIComponent(process.env.GATEWAY_KEY || '')}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chatId: CHAT(), message: msg }) });
     sent = r.status; if (r.status >= 300) throw new Error(`wa-gateway ${r.status}: ${(await r.text()).slice(0, 200)}`);
   }
-  const rec = { at: now.toISOString(), tomorrow: tm.iso, kind: today ? 'morning' : 'night', dry, total, open: list.length, mailError: mail.error || null, sent, message: msg };
+  const reps = await sendReps(tm, list, today, dry, log).catch((e) => ({ error: String(e.message) }));
+  const rec = { at: now.toISOString(), tomorrow: tm.iso, kind: today ? 'morning' : 'night', dry, total, open: list.length, mailError: mail.error || null, sent, reps, message: msg };
   const runs = store.load('jobs/advance-report', []); runs.unshift(rec); runs.length = Math.min(runs.length, 60); store.save('jobs/advance-report', runs);
   return { ...rec, items: list };
 }
 
-module.exports = { run, decide, enrich, message, classify, parseRequest, tomorrow, SCHEDULE, MORNING_SCHEDULE, mode };
+module.exports = { run, repMessages, matchRep, decide, enrich, message, classify, parseRequest, tomorrow, SCHEDULE, MORNING_SCHEDULE, mode };
