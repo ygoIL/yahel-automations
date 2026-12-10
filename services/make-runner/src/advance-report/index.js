@@ -20,6 +20,9 @@ const REQUEST_TO = 'hakdamot-digital@commboxmail.com';
 const CHAT = () => process.env.ADVANCE_REPORT_CHAT || '120363430128240440@g.us'; // הנהלה מצומצם
 const GATEWAY = 'https://wa-gateway-production-3ddb70bf.up.railway.app';
 const SCHEDULE = { type: 'daily', time: [process.env.ADVANCE_REPORT_TIME || '20:00'], restrict: [{ days: [0, 1, 2, 3, 4, 6] }] };
+// Sunday morning (request 10/12/2026): advances for TODAY (Sunday) that were not approved — e.g. a Thursday email
+// request for Sunday that the company rejected — so the managers can send them the same work day (via משווקים).
+const MORNING_SCHEDULE = { type: 'daily', time: [process.env.ADVANCE_MORNING_TIME || '08:00'], restrict: [{ days: [0] }] };
 const LOOKBACK_DAYS = Number(process.env.ADVANCE_REPORT_DAYS || 5);
 const mode = () => String(process.env.ADVANCE_REPORT_MODE || 'live').toLowerCase();
 
@@ -29,18 +32,30 @@ const pad = (n) => String(n).padStart(2, '0');
 const digits = (s) => String(s == null ? '' : s).replace(/\D/g, '');
 const norm = (s) => String(s == null ? '' : s).replace(/[\s‏‎]+/g, ' ').trim();
 
-// Tomorrow in Israel: { y, m (1-12), d, wd, iso, short }
-function tomorrow(now = new Date()) {
+// Day in Israel (offset 0 = today, 1 = tomorrow): { y, m (1-12), d, wd, iso, short }
+function tomorrow(now = new Date(), offset = 1) {
   const p = dates.parts(now, dates.DEF_TZ);
-  const t = new Date(Date.UTC(p.Y, p.M - 1, p.D + 1));
+  const t = new Date(Date.UTC(p.Y, p.M - 1, p.D + offset));
   const y = t.getUTCFullYear(), m = t.getUTCMonth() + 1, d = t.getUTCDate();
   return { y, m, d, wd: t.getUTCDay(), iso: `${y}-${pad(m)}-${pad(d)}`, short: `${d}/${m}`, label: `יום ${DAYS[t.getUTCDay()]} ${d}/${m}` };
 }
 
 // "הלקוח מבקש הקדמה לתאריך 11/12 שעות 10-12" -> { iso, slot }
-function parseRequest(body, ref) {
+// Manual short mails (e.g. Yarden 10/12: body just "ראשון 8-10") -> the next such weekday after the send date.
+function parseWeekday(body, sentAt) {
+  if (!sentAt) return null;
+  const first = norm(String(body || '').split('\n').find((l) => norm(l)) || '');
+  const w = /^(?:יום\s*)?(ראשון|שני|שלישי|רביעי|חמישי|מחר|היום)(?:\s+(?:בין\s*)?(?:שעות\s*)?(\d{1,2}(?::\d{2})?\s*[-–]\s*\d{1,2}(?::\d{2})?))?/.exec(first);
+  if (!w) return null;
+  const p = dates.parts(new Date(sentAt), dates.DEF_TZ);
+  const base = new Date(Date.UTC(p.Y, p.M - 1, p.D));
+  let add = w[1] === 'היום' ? 0 : w[1] === 'מחר' ? 1 : ((DAYS.indexOf(w[1]) - base.getUTCDay() + 7) % 7 || 7);
+  const t = new Date(base.getTime() + add * 864e5);
+  return { iso: `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`, slot: norm(w[2] || '') };
+}
+function parseRequest(body, ref, sentAt) {
   const m = /הקדמה\s*לתאריך\s*(\d{1,2})\s*[./]\s*(\d{1,2})(?:\s*[./]\s*(\d{2,4}))?/.exec(String(body || ''));
-  if (!m) return null;
+  if (!m) return parseWeekday(body, sentAt);
   const d = +m[1], mo = +m[2];
   let y = m[3] ? (+m[3] < 100 ? 2000 + +m[3] : +m[3]) : ref.y;
   if (!m[3] && mo < ref.m - 6) y += 1; // request in December for January
@@ -92,7 +107,7 @@ async function scanMail(tm, log) {
     const to = (m.toRecipients || []).map((x) => String((x.emailAddress || {}).address || '').toLowerCase());
     if (!to.includes(REQUEST_TO)) continue;
     const cn = (String(m.subject || '').match(/\d{6,9}/) || [])[0]; if (!cn) continue;
-    const rq = parseRequest((m.body || {}).content, tm); if (!rq) continue;
+    const rq = parseRequest((m.body || {}).content, tm, m.sentDateTime); if (!rq) continue;
     const at = m.sentDateTime;
     if (!requests[cn] || requests[cn].at < at) requests[cn] = { cn, ...rq, at, conv: m.conversationId };
   }
@@ -160,10 +175,11 @@ function enrich(open, rows) {
     return { ...it, name: r.name || it.name || '', phone: r.phone || '', product: r.product || '', converters: r.converters || '', inSheet: !!r.cn };
   });
 }
-function message(tm, total, open) {
-  const head = `🔔 הקדמות למחר (${tm.label}) שלא אושרו`;
-  if (!total) return `${head}\n\nלא נשלחו בקשות הקדמה למחר.`;
-  if (!open.length) return `${head}\n\n✅ כל ${total} בקשות ההקדמה למחר אושרו.`;
+function message(tm, total, open, today = false) {
+  const w = today ? 'להיום' : 'למחר';
+  const head = `🔔 הקדמות ${w} (${tm.label}) שלא אושרו`;
+  if (!total) return `${head}\n\nלא נשלחו בקשות הקדמה ${w}.`;
+  if (!open.length) return `${head}\n\n✅ כל ${total} בקשות ההקדמה ${w} אושרו.`;
   const conv = (c) => (!c ? '—' : /ממיר/.test(c) ? c : `${c} ממירים`);
   const lines = open.map((x, i) => [
     `${i + 1}. לקוח ${x.cn} – ${x.name || '(שם לא נמצא)'}`,
@@ -172,11 +188,12 @@ function message(tm, total, open) {
     `⏳ ${x.status}${x.slot ? ' | חלון מבוקש: ' + x.slot : ''}${x.rep ? ' | נציג: ' + x.rep : ''}`,
     ...(x.inSheet ? [] : ['⚠️ לא נמצא בדוח מכר']),
   ].join('\n'));
-  return `${head}: ${open.length} מתוך ${total}\n\n${lines.join('\n\n')}`;
+  const tail = today ? '\n\n👉 אפשר לנסות להקדים אותם היום דרך משווקים יס בוואטסאפ.' : '';
+  return `${head}: ${open.length} מתוך ${total}\n\n${lines.join('\n\n')}${tail}`;
 }
 
-async function run({ dry = false, log = () => {}, now = new Date() } = {}) {
-  const tm = tomorrow(now);
+async function run({ dry = false, log = () => {}, now = new Date(), today = false } = {}) {
+  const tm = tomorrow(now, today ? 0 : 1);
   const bridge = require('../modules/makeds');
   const [dsRecs, mail] = await Promise.all([
     bridge.enabled(DS) ? bridge.all(DS) : Promise.resolve(store.ds(DS, false).records || {}),
@@ -185,16 +202,16 @@ async function run({ dry = false, log = () => {}, now = new Date() } = {}) {
   const { total, open } = decide({ tm, dsRecs, mail });
   const rows = open.length ? await sheetRows(tm) : [];
   const list = enrich(open, rows);
-  let msg = message(tm, total, list);
-  if (mail.error) msg += '\n\n⚠️ סריקת המייל נכשלה הערב – הרשימה מבוססת רק על בקשות שנשלחו דרך הבוט.';
+  let msg = message(tm, total, list, today);
+  if (mail.error) msg += '\n\n⚠️ סריקת המייל נכשלה – הרשימה מבוססת רק על בקשות שנשלחו דרך הבוט.';
   let sent = null;
   if (!dry) {
     const r = await fetch(`${GATEWAY}/send?key=${encodeURIComponent(process.env.GATEWAY_KEY || '')}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chatId: CHAT(), message: msg }) });
     sent = r.status; if (r.status >= 300) throw new Error(`wa-gateway ${r.status}: ${(await r.text()).slice(0, 200)}`);
   }
-  const rec = { at: now.toISOString(), tomorrow: tm.iso, dry, total, open: list.length, mailError: mail.error || null, sent, message: msg };
+  const rec = { at: now.toISOString(), tomorrow: tm.iso, kind: today ? 'morning' : 'night', dry, total, open: list.length, mailError: mail.error || null, sent, message: msg };
   const runs = store.load('jobs/advance-report', []); runs.unshift(rec); runs.length = Math.min(runs.length, 60); store.save('jobs/advance-report', runs);
   return { ...rec, items: list };
 }
 
-module.exports = { run, decide, enrich, message, classify, parseRequest, tomorrow, SCHEDULE, mode };
+module.exports = { run, decide, enrich, message, classify, parseRequest, tomorrow, SCHEDULE, MORNING_SCHEDULE, mode };

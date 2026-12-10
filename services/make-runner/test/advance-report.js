@@ -48,4 +48,19 @@ const msg = A.message(tm, r.total, list);
 assert.ok(msg.includes('לקוח 5555555 – ישראל ישראלי') && msg.includes('050-1234567') && msg.includes('יס וסיב יס | 📺 5 ממירים'));
 assert.ok(msg.includes('📺 2 ממירים') && msg.includes('⚠️ לא נמצא בדוח מכר') && msg.includes('4 מתוך 6'));
 assert.ok(A.message(tm, 3, []).includes('✅'));
-console.log(msg); console.log('advance-report: ok');
+// Sunday morning run (request 10/12/2026): today's advances, Sunday 08:00 only
+assert.strictEqual(A.tomorrow(new Date('2026-12-13T06:00:00Z'), 0).iso, '2026-12-13');
+assert.ok(sch.due(A.MORNING_SCHEDULE, null, new Date('2026-12-13T06:00:30Z'))); // Sun 08:00 IL
+assert.ok(!sch.due(A.MORNING_SCHEDULE, null, new Date('2026-12-14T06:00:30Z'))); // Monday
+assert.ok(!sch.due(A.MORNING_SCHEDULE, '2026-12-13T06:00:30Z', new Date('2026-12-13T07:00:00Z')));
+// manual short mail: Thursday 10/12 16:29 "ראשון 8-10" -> Sunday 13/12, 8-10
+assert.deepStrictEqual(A.parseRequest('ראשון 8-10\n\nירדן בן שלוש', tm, '2026-12-10T14:29:15Z'), { iso: '2026-12-13', slot: '8-10' });
+assert.strictEqual(A.parseRequest('מחר', tm, '2026-12-10T14:29:15Z').iso, '2026-12-11');
+assert.strictEqual(A.parseRequest('יום שני 10-12', tm, '2026-12-14T08:00:00Z').iso, '2026-12-21'); // same weekday -> next week
+assert.strictEqual(A.parseRequest('ראשון 8-10', tm), null); // no send date -> unknown
+const sun = A.tomorrow(new Date('2026-12-13T06:00:00Z'), 0);
+const rs = A.decide({ tm: sun, dsRecs: {}, mail: { requests: { 3121666: { cn: '3121666', iso: '2026-12-13', slot: '8-10', at: '2026-12-10T14:29:15Z' } }, replies: { 3121666: { decision: A.classify('RE: 3121666', 'אין אפשרות').decision, at: '2026-12-10T17:16:28Z', snippet: 'אין אפשרות' } } } });
+assert.deepStrictEqual(rs.open.map((x) => [x.cn, x.status]), [['3121666', 'נדחה']]);
+const ms = A.message(sun, rs.total, A.enrich(rs.open, []), true);
+assert.ok(ms.startsWith('🔔 הקדמות להיום (יום ראשון 13/12) שלא אושרו: 1 מתוך 1') && ms.includes('משווקים'));
+console.log(msg); console.log(ms); console.log('advance-report: ok');
