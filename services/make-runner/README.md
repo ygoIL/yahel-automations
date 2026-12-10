@@ -83,3 +83,9 @@ Replaces the Mac scheduled task that read ToChat. Sun–Thu at `REPSTATUS_TIMES`
 
 Env: `REPSTATUS_MODE` = `live` (default) / `dry` / `off`, `REPSTATUS_TO` (default Steve, Yarden), `REPSTATUS_GROUP`, `REPSTATUS_TIMES`, `REPSTATUS_ALIASES` (JSON `{"name in יעדים":"name in the dialer"}`).
 `GET /admin/repstatus` – status and last runs; `POST /admin/repstatus?slot=12:28` – preview (dry, returns the text); `&dry=0` sends, `&force=1` again the same day.
+
+## Nightly advance report (`src/advance-report/`)
+Every evening at 20:00 (`ADVANCE_REPORT_TIME`), Sun–Thu + Sat night (Friday skipped – no installs on Saturday), a WhatsApp goes to `הנהלה מצומצם` (`ADVANCE_REPORT_CHAT`) with every customer whose advance (הקדמה) to **tomorrow** was requested and not approved:
+customer number, name, mobile, product (`מה נמכר?`, col K) and converters (`ממירים`, col R) from the דוח מכר month tabs, plus status / requested window / rep.
+Requests come from the mailbox (Outlook `MS_MAILBOX`: sent mails to hakdamot-digital, body `הקדמה לתאריך D/M`) and from data store 191414; approved = data store `אושר` or the latest company reply after the request classifies as approved (same rules as scenario 9893530).
+`ADVANCE_REPORT_MODE` = live (default) / dry / off. `POST /admin/advance-report/run?dry=1` (dry=0 sends), `GET /admin/advance-report/runs`.

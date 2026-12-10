@@ -147,6 +147,8 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/upload-guard') return send(res, 200, store.load('jobs/upload-guard', []).slice(0, Number(u.searchParams.get('n')) || 20));
     if (u.pathname === '/admin/noanswer/runs') return send(res, 200, store.load('jobs/noanswer-runs', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/noanswer/log') return send(res, 200, store.load('jobs/noanswer-log', []).slice(0, Number(u.searchParams.get('n')) || 200));
+    if (u.pathname === '/admin/advance-report/run' && req.method === 'POST') return send(res, 200, await runAdvanceReport({ dry: u.searchParams.get('dry') !== '0' })); // ?dry=1 (default) / dry=0
+    if (u.pathname === '/admin/advance-report/runs') return send(res, 200, store.load('jobs/advance-report', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/dedupe/runs') return send(res, 200, store.load('jobs/dedupe', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/dialer/shikuf') return send(res, 200, await require('./dialer/shikuf').lookup({ phones: u.searchParams.get('phones'), names: u.searchParams.get('names'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only call lookup for the שיקופים bot (TASK_KEY)
     if (u.pathname === '/admin/dialer/attendance') return send(res, 200, await require('./dialer/attendance').days({ date: u.searchParams.get('date'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only first/last call per rep per day for the attendance tasks (TASK_KEY)
@@ -199,6 +201,22 @@ setInterval(() => {
 require('./dialer/events').start();
 require('./dialer/shikuf').start(); // local index of answered dialer calls for the שיקופים bot
 require('./dialer/repstatus').start(log); // סטטוס נציגים 12:28 / 17:28 from the dialer (was a Claude task on the Mac reading ToChat)
+// ---- nightly advance report (הקדמות למחר שלא אושרו → הנהלה מצומצם, 20:00) ----
+let advBusy = false;
+async function runAdvanceReport({ dry }) {
+  if (advBusy) return { status: 'busy' };
+  advBusy = true;
+  try { const r = await require('./advance-report').run({ dry, log }); log({ ev: 'advance_report', dry, total: r.total, open: r.open, sent: r.sent }); return r; }
+  catch (e) { log({ ev: 'advance_report_err', err: String(e && e.stack || e) }); return { status: 'error', error: String(e.message || e) }; }
+  finally { advBusy = false; }
+}
+setInterval(() => {
+  const A = require('./advance-report'); const m = A.mode(); if (m === 'off' || advBusy) return;
+  const now = new Date(); if (!scheduler.due(A.SCHEDULE, scheduler.lastRun('job_advance_report'), now)) return;
+  scheduler.markRun('job_advance_report', now.toISOString());
+  runAdvanceReport({ dry: m === 'dry' });
+}, 30000);
+
 // ---- scheduler tick ----
 setInterval(() => {
   const now = new Date();

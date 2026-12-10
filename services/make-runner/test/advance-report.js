@@ -1,0 +1,51 @@
+// Offline tests: nightly advance report (הקדמות למחר שלא אושרו).
+process.env.DATA_DIR = require('path').join(__dirname, '.data-advance'); require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
+const assert = require('assert');
+const A = require('../src/advance-report');
+const sch = require('../src/scheduler');
+
+// tomorrow in Israel (21:30 UTC Thursday 10/12 = 23:30 IL Thursday -> Friday 11/12)
+const tm = A.tomorrow(new Date('2026-12-10T21:30:00Z'));
+assert.strictEqual(tm.iso, '2026-12-11'); assert.strictEqual(tm.wd, 5);
+assert.strictEqual(A.tomorrow(new Date('2026-12-31T18:00:00Z')).iso, '2027-01-01');
+
+// schedule: 20:00 Sun–Thu + Sat, never Friday; once a day
+assert.ok(sch.due(A.SCHEDULE, null, new Date('2026-12-10T18:00:30Z'))); // Thu 20:00 IL
+assert.ok(!sch.due(A.SCHEDULE, null, new Date('2026-12-10T17:59:00Z')));
+assert.ok(!sch.due(A.SCHEDULE, '2026-12-10T18:00:30Z', new Date('2026-12-10T19:00:00Z')));
+assert.ok(!sch.due(A.SCHEDULE, null, new Date('2026-12-11T18:01:00Z'))); // Friday
+assert.ok(sch.due(A.SCHEDULE, null, new Date('2026-12-12T18:01:00Z'))); // Saturday night
+
+// request mail body
+assert.deepStrictEqual(A.parseRequest('הלקוח מבקש הקדמה לתאריך 11/12 שעות 10-12\nשם הלקוח: x', tm), { iso: '2026-12-11', slot: '10-12' });
+assert.strictEqual(A.parseRequest('הלקוח מבקש הקדמה לתאריך 3/1 כל היום', tm).iso, '2027-01-03');
+assert.strictEqual(A.parseRequest('שלום', tm), null);
+
+// reply classifier
+assert.strictEqual(A.classify('RE: 3115553', 'בוצע, תודה').decision, 'approved');
+assert.strictEqual(A.classify('RE: 3115553', 'אין זמינות לתאריך המבוקש').decision, 'rejected');
+assert.strictEqual(A.classify('RE: 3115553', 'מה הכתובת?').decision, 'unclear');
+assert.strictEqual(A.classify('RE: 3115553', 'x').key, '3115553');
+
+// decide: data store + mailbox
+const ds = {
+  1111111: { customer_number: '1111111', short_date: '2026-12-11', status: 'אושר' },
+  2222222: { customer_number: '2222222', short_date: '2026-12-11', status: 'ממתין', rep_name: 'דנה', new_slot: '10:00-12:00' },
+  3333333: { customer_number: '3333333', short_date: '2026-12-11', status: 'נדחה' },
+  4444444: { customer_number: '4444444', short_date: '2026-12-12', status: 'ממתין' },
+};
+const mail = {
+  requests: { 5555555: { cn: '5555555', iso: '2026-12-11', slot: '8-10', at: '2026-12-10T08:00:00Z' }, 6666666: { cn: '6666666', iso: '2026-12-11', slot: '', at: '2026-12-10T08:00:00Z' }, 7777777: { cn: '7777777', iso: '2026-12-11', at: '2026-12-10T09:00:00Z' } },
+  replies: { 2222222: { decision: 'approved', at: '2026-12-10T10:00:00Z' }, 6666666: { decision: 'rejected', at: '2026-12-10T10:00:00Z', snippet: 'אין' }, 7777777: { decision: 'approved', at: '2026-12-09T10:00:00Z' } },
+};
+const r = A.decide({ tm, dsRecs: ds, mail });
+assert.strictEqual(r.total, 6);
+assert.deepStrictEqual(r.open.map((x) => x.cn), ['3333333', '5555555', '6666666', '7777777']); // 7777777: approval is older than the request
+assert.strictEqual(r.open.find((x) => x.cn === '6666666').status, 'נדחה');
+
+const list = A.enrich(r.open, [{ cn: '5555555', name: 'ישראל ישראלי', phone: '050-1234567', product: 'יס וסיב יס', converters: '5 ממירים' }, { cn: '3333333', name: 'א', phone: '', product: '', converters: '2' }]);
+const msg = A.message(tm, r.total, list);
+assert.ok(msg.includes('לקוח 5555555 – ישראל ישראלי') && msg.includes('050-1234567') && msg.includes('יס וסיב יס | 📺 5 ממירים'));
+assert.ok(msg.includes('📺 2 ממירים') && msg.includes('⚠️ לא נמצא בדוח מכר') && msg.includes('4 מתוך 6'));
+assert.ok(A.message(tm, 3, []).includes('✅'));
+console.log(msg); console.log('advance-report: ok');
