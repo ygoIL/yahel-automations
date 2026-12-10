@@ -63,6 +63,19 @@ assert.deepStrictEqual(A.parseRequest('ראשון 8-10\n\nירדן בן שלוש
 assert.strictEqual(A.parseRequest('מחר', tm, '2026-12-10T14:29:15Z').iso, '2026-12-11');
 assert.strictEqual(A.parseRequest('יום שני 10-12', tm, '2026-12-14T08:00:00Z').iso, '2026-12-21'); // same weekday -> next week
 assert.strictEqual(A.parseRequest('ראשון 8-10', tm), null); // no send date -> unknown
+// real mails of 10/12/2026 (Thursday) to hakdamot-digital
+const T = '2026-12-10T12:48:42Z';
+assert.deepStrictEqual(A.parseRequest('מחר כל היום\n\nירדן בן שלוש', tm, T), { iso: '2026-12-11', slot: 'כל היום' });
+assert.deepStrictEqual(A.parseRequest('מחר 8-10 מתנה עסקה', tm, T), { iso: '2026-12-11', slot: '8-10' });
+assert.deepStrictEqual(A.parseRequest('13.12 10-12\nירדן', tm, T), { iso: '2026-12-13', slot: '10-12' });
+assert.deepStrictEqual(A.parseRequest('16.12 16-18', tm, T), { iso: '2026-12-16', slot: '16-18' });
+assert.deepStrictEqual(A.parseRequest('3121091 מחר 10-12', tm, '2026-12-09T14:14:39Z'), { iso: '2026-12-10', slot: '10-12' });
+assert.deepStrictEqual(A.parseRequest('3119443 מתנה עסקה מחר 8-10', tm, T), { iso: '2026-12-11', slot: '8-10' });
+assert.deepStrictEqual(A.parseRequest('יום שני 16-18', tm, T), { iso: '2026-12-14', slot: '16-18' });
+assert.strictEqual(A.parseRequest('האם אפשר להזיז מראשון לחמישי 14-16 לודמילה', tm, T), null);
+assert.strictEqual(A.parseRequest('מתואם למחר מבקש לדחות לשישי הבא לא משנה שעה', tm, T), null);
+assert.strictEqual(A.parseRequest('3121092 הכי קרוב שניתן', tm, T), null);
+assert.strictEqual(A.parseRequest('הלקוח מבקש הקדמה לתאריך 13/12 שעות 16-18', tm, T).iso, '2026-12-13');
 const sun = A.tomorrow(new Date('2026-12-13T06:00:00Z'), 0);
 const rs = A.decide({ tm: sun, dsRecs: {}, mail: { requests: { 3121666: { cn: '3121666', iso: '2026-12-13', slot: '8-10', at: '2026-12-10T14:29:15Z' } }, replies: { 3121666: { decision: A.classify('RE: 3121666', 'אין אפשרות').decision, at: '2026-12-10T17:16:28Z', snippet: 'אין אפשרות' } } } });
 assert.deepStrictEqual(rs.open.map((x) => [x.cn, x.status]), [['3121666', 'נדחה']]);

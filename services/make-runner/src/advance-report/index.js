@@ -42,17 +42,31 @@ function tomorrow(now = new Date(), offset = 1) {
 }
 
 // "הלקוח מבקש הקדמה לתאריך 11/12 שעות 10-12" -> { iso, slot }
-// Manual short mails (e.g. Yarden 10/12: body just "ראשון 8-10") -> the next such weekday after the send date.
+// Manual short mails (Yarden, 10/12): "ראשון 8-10", "מחר כל היום", "יום שני 16-18", "13.12 10-12", "3121091 מחר 10-12".
+// Weekday / מחר / היום are resolved against the send date (next such weekday). Postponements (לדחות / להזיז) are skipped.
 function parseWeekday(body, sentAt) {
   if (!sentAt) return null;
-  const first = norm(String(body || '').split('\n').find((l) => norm(l)) || '');
-  const w = /^(?:יום\s*)?(ראשון|שני|שלישי|רביעי|חמישי|מחר|היום)(?:\s+(?:בין\s*)?(?:שעות\s*)?(\d{1,2}(?::\d{2})?\s*[-–]\s*\d{1,2}(?::\d{2})?))?/.exec(first);
-  if (!w) return null;
+  const lines = String(body || '').split('\n').map(norm).filter(Boolean).slice(0, 3);
   const p = dates.parts(new Date(sentAt), dates.DEF_TZ);
   const base = new Date(Date.UTC(p.Y, p.M - 1, p.D));
-  let add = w[1] === 'היום' ? 0 : w[1] === 'מחר' ? 1 : ((DAYS.indexOf(w[1]) - base.getUTCDay() + 7) % 7 || 7);
-  const t = new Date(base.getTime() + add * 864e5);
-  return { iso: `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`, slot: norm(w[2] || '') };
+  const SLOT = '(?:\\s+(?:בין\\s*)?(?:שעות\\s*)?(\\d{1,2}(?::\\d{2})?\\s*[-–]\\s*\\d{1,2}(?::\\d{2})?|כל\\s*היום))?';
+  for (const line of lines) {
+    if (/לדחות|להזיז|דחייה|לדחייה/.test(line)) return null;
+    const l = line.replace(/^\d{6,9}\s*/, '');
+    const d = new RegExp('(?:^|\\s)(\\d{1,2})\\s*[./]\\s*(\\d{1,2})(?!\\d)' + SLOT).exec(l);
+    if (d) {
+      const mo = +d[2], dd = +d[1]; if (mo < 1 || mo > 12 || dd < 1 || dd > 31) continue;
+      let y = p.Y; if (mo < p.M - 6) y += 1;
+      return { iso: `${y}-${pad(mo)}-${pad(dd)}`, slot: norm(d[3] || '') };
+    }
+    const w = new RegExp('(?:^|\\s)(?:יום\\s*)?(ראשון|שני|שלישי|רביעי|חמישי|שישי|מחר|היום)(?=\\s|$)' + SLOT).exec(l);
+    if (w) {
+      const add = w[1] === 'היום' ? 0 : w[1] === 'מחר' ? 1 : ((DAYS.indexOf(w[1]) - base.getUTCDay() + 7) % 7 || 7);
+      const t = new Date(base.getTime() + add * 864e5);
+      return { iso: `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`, slot: norm(w[2] || '') };
+    }
+  }
+  return null;
 }
 function parseRequest(body, ref, sentAt) {
   const m = /הקדמה\s*לתאריך\s*(\d{1,2})\s*[./]\s*(\d{1,2})(?:\s*[./]\s*(\d{2,4}))?/.exec(String(body || ''));
@@ -107,8 +121,11 @@ async function scanMail(tm, log) {
   for (const m of sent) {
     const to = (m.toRecipients || []).map((x) => String((x.emailAddress || {}).address || '').toLowerCase());
     if (!to.includes(REQUEST_TO)) continue;
-    const cn = (String(m.subject || '').match(/\d{6,9}/) || [])[0]; if (!cn) continue;
-    const rq = parseRequest((m.body || {}).content, tm, m.sentDateTime); if (!rq) continue;
+    const subj = String(m.subject || '').replace(/^\s*(?:RE|FW|FWD|Re)\s*:\s*/i, '');
+    const text = String((m.body || {}).content || '');
+    const cn = (subj.match(/\d{6,9}/) || text.match(/\d{6,9}/) || [])[0]; if (!cn) continue;
+    // body first; a mail whose request sits in the subject ("3119443 מתנה עסקה מחר 8-10") is read from the subject
+    const rq = parseRequest(text, tm, m.sentDateTime) || parseRequest(subj, tm, m.sentDateTime); if (!rq) continue;
     const at = m.sentDateTime;
     if (!requests[cn] || requests[cn].at < at) requests[cn] = { cn, ...rq, at, conv: m.conversationId };
   }
