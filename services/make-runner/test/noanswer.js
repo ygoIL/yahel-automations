@@ -1,4 +1,5 @@
 // Offline tests: אין מענה 5 נסיונות mover + its dedupe / guard rules.
+process.env.TOCHAT_TARGET = process.env.TOCHAT_TARGET || 'tochat'; // these tests cover the ToChat paths; test/dialer.js covers the dialer
 process.env.DATA_DIR = require('path').join(__dirname, '.data-noanswer'); require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
 const assert = require('assert');
 const NA = require('../src/noanswer');
