@@ -16,6 +16,8 @@ WhatsApp hub on Green API. Replaces these Make scenarios:
 
 group `מנהלים yes`: messages of the senders in `YES_FWD_SENDERS` (default יורן טוויטו 050-8680888) are forwarded as-is to `הנהלה מצומצם` (`MGMT_GROUP`) and text also goes to the bot's group knowledge. The bot is a member of the group.
 
+group `מנהלים yes`, any sender: an image whose caption has "איפוס" (yes's daily "איפוסים בנוהל") is read with Claude vision (`resets.js`); customers found in the דוח מכר get one list in `סיירת yes - יהל תקשורת` and a private message to their rep (phone from יעדים). Once per image, once per customer a day, through the Fri/Sat gate. Needs `ANTHROPIC_API_KEY` on wa-gateway.
+
 Kinds still handled in Make (forwarded to the old Make hook): shikuf, disc, port, cancel, save, shikdone, advance.
 
 All endpoints except `/health` need `?key=$GATEWAY_KEY`.

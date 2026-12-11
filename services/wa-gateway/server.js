@@ -7,6 +7,7 @@ const classify = require('./classify_mod');
 const { E, log, post, makeDsAdd, ilParts, ilStamp } = require('./lib');
 const wa = require('./whatsapp');
 const reminders = require('./reminders');
+const resets = require('./resets');
 const BOT = E.REPS_BOT_URL || 'https://reps-bot-production.up.railway.app';
 const BOT_KEY = E.REPS_BOT_KEY;
 const GW_KEY = E.GATEWAY_KEY;
@@ -54,7 +55,11 @@ async function socialClaim(p) {
 
 async function handleIncoming(p, depth = 0) {
   const md = p.messageData || {}, sd = p.senderData || {}, qm = md.quotedMessage || {};
-  if (p.typeWebhook === 'incomingMessageReceived' && String(sd.chatId || '').endsWith('@g.us') && YES_GROUP.test(String(sd.chatName || ''))) return handleYesGroup(p);
+  if (p.typeWebhook === 'incomingMessageReceived' && String(sd.chatId || '').endsWith('@g.us') && YES_GROUP.test(String(sd.chatName || ''))) {
+    const rs = resets.isResetImage(p) ? resets.handle(p).catch((e) => log({ ev: 'reset_err', err: String((e && e.stack) || e) })) : null; // any sender, see resets.js
+    await handleYesGroup(p);
+    return rs;
+  }
   if (depth === 0 && (await socialClaim(p))) { log({ ev: 'social', chat: sd.chatId }); return; }
   const r = classify({
     type: p.typeWebhook, chatId: sd.chatId, sender: sd.sender, senderName: sd.senderName, chatName: sd.chatName,
