@@ -88,6 +88,36 @@ assert.strictEqual(A.matchRep('שירה', ros), null); // two שירה
 assert.strictEqual(A.matchRep('שירה אבני', ros).phone, '972502222222');
 const rm = A.repMessages(sun, [{ cn: '1', name: 'דני', rep: 'עדי', status: 'נדחה' }, { cn: '2', name: 'רות', rep: 'עדי כהן', status: 'ממתין לתשובה מהחברה' }, { cn: '3', rep: 'יובל' }, { cn: '4', rep: 'הילה' }, { cn: '5', rep: '' }], ros, true);
 assert.strictEqual(rm.out.length, 1); assert.deepStrictEqual(rm.out[0].cns, ['1', '2']); assert.deepStrictEqual(rm.skipped, ['3', '4', '5']);
-assert.ok(rm.out[0].message.startsWith('היי עדי, ההקדמה להיום (יום ראשון 13/12) עוד לא אושרה') && !rm.out[0].message.includes('כהן'));
+assert.ok(rm.out[0].message.startsWith('בוקר טוב עדי') && rm.out[0].message.includes('ביקשת הקדמה להיום (יום ראשון 13/12)') && !rm.out[0].message.includes('כהן'));
+assert.ok(A.repMessages(sun, [{ cn: '1', rep: 'עדי', status: 'נדחה' }], ros, false).out[0].message.startsWith('היי עדי, ההקדמה למחר'));
+
+// ---- 13/12/2026 fixes (real mails of that day) ----
+// Smeshavkim approval ("הקדמתם למחר / הקלדתי / טופל")
+assert.strictEqual(A.classify('Re:‏ 3122247', 'טופל\n\n\nמאת: מכירות פניות משווקים [Smeshavkim@yes.co.il]\nהקדמתם למחר').decision, 'approved');
+assert.strictEqual(A.classify('Re: 3122247', 'הקדמתם למחר\nהקלדתי').decision, 'approved');
+// "היום שני לא ניתן / שלישי 8-10" = another day offered, not a plain rejection
+assert.strictEqual(A.classify('Re:‏ RE:', 'היום שני לא ניתן \nשלישי 8-10\n\n\nמאת: [yarden@yahel.co]').decision, 'alternative');
+assert.strictEqual(A.classify('RE: 3120948', 'לא ניתן לצערי\n\n\nמאת: [yarden@yahel.co]\nירושלים מחר 14-16').decision, 'rejected');
+assert.strictEqual(A.classify('RE: 3122319', 'אין אפשרות לצערי').decision, 'rejected');
+// own text only: a quoted older customer number is ignored
+assert.strictEqual(A.ownText('אין שני שלישי 8-10\n\nירדן בן שלוש\nמנכ"ל\n3121041 אלי'), 'אין שני שלישי 8-10');
+// 6-digit numbers are not customer numbers
+const tm14 = A.tomorrow(new Date('2026-12-13T18:00:00Z'));
+assert.strictEqual(tm14.iso, '2026-12-14');
+const r14 = A.decide({ tm: tm14, dsRecs: { 505077: { customer_number: '505077', short_date: '2026-12-14', status: 'נדחה' } }, mail: {
+  requests: { 3120948: { cn: '3120948', iso: '2026-12-14', slot: '14-16', at: '2026-12-13T15:28:20Z' }, 3122247: { cn: '3122247', iso: '2026-12-14', slot: '12-14', at: '2026-12-13T10:00:00Z' } },
+  // latest mail says "לא ניתן" but an approval came in another mail after the request -> approved
+  replies: { 3120948: { decision: 'rejected', at: '2026-12-13T15:45:49Z', snippet: 'לא ניתן' }, 3122247: { decision: 'rejected', at: '2026-12-13T16:30:00Z', snippet: 'לא ניתן', approvedAt: '2026-12-13T15:56:46Z' } } } });
+assert.deepStrictEqual(r14.open.map((x) => x.cn), ['3120948']);
+assert.strictEqual(r14.total, 2);
+// sales report already shows the requested date (performa / קורל) -> approved
+assert.strictEqual(A.sheetIso('יום שני 14 דצמבר 2026'), '2026-12-14');
+assert.strictEqual(A.sheetIso('14/12/2026'), '2026-12-14');
+const sh = A.approvedInSheet([{ cn: '3113790' }, { cn: '3117793' }], [{ cn: '3113790', date: 'יום שני 14 דצמבר 2026' }, { cn: '3117793', date: 'יום חמישי 17 דצמבר 2026' }], tm14);
+assert.deepStrictEqual(sh.ok, ['3113790']); assert.deepStrictEqual(sh.rest.map((x) => x.cn), ['3117793']);
+// morning rep message: push it now via משווקים בוואטסאפ
+const rmAm = A.repMessages(sun, [{ cn: '3122137', name: 'צביה', rep: 'עדי', status: 'נדחה' }], ros, true);
+assert.ok(rmAm.out[0].message.includes('ביקשת הקדמה להיום') && rmAm.out[0].message.includes('משווקים יס בוואטסאפ (050-2552817)'));
+console.log(rmAm.out[0].message);
 console.log(rm.out[0].message);
 console.log(msg); console.log(ms); console.log('advance-report: ok');
