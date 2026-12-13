@@ -18,6 +18,22 @@ function findAggregator(list, i, feederId) {
   return -1;
 }
 
+// RULE (Steve 13/12/2026): a module with "retry": {"attempts": N, "waitSec": S} is re-run on a temporary failure
+// (HTTP/Google 5xx, 429, network errors, the gateway's "send failed") before its onerror handler or the run fails.
+// The 09:00 rep message failed 3 of 4 workdays (Google 500, gateway restart 502, one failed send). Do not remove.
+const RETRYABLE = /\b(5\d\d|429)\b|ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|send failed|Application failed to respond/i;
+async function execWithRetry(m, ctx, rt) {
+  const R = m.retry; const max = R ? Math.max(0, Number(R.attempts) || 0) : 0; const wait = R ? (R.waitSec == null ? 20 : Number(R.waitSec)) * 1000 : 0;
+  for (let a = 0; ; a++) {
+    try { return await execModule(m, ctx, rt); }
+    catch (err) {
+      if (err instanceof Stop || a >= max || !RETRYABLE.test(String(err && err.message || err))) throw err;
+      rt.warnings.push({ module: m.id, retry: a + 1, error: String(err && err.message || err).slice(0, 200) });
+      if (!rt.dry) await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+}
+
 async function execModule(m, ctx, rt) {
   const def = modules.get(m.module);
   if (!def) throw new Error(`Module not supported on Railway: ${m.module}`);
@@ -62,7 +78,7 @@ async function runSeq(list, i, ctx, rt, sink) {
 
   let bundles;
   try {
-    bundles = await execModule(m, ctx, rt);
+    bundles = await execWithRetry(m, ctx, rt);
   } catch (err) {
     if (err instanceof Stop) throw err;
     rt.trace.push({ id: m.id, module: m.module, error: String(err && err.message || err) });
