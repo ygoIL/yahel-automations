@@ -1,4 +1,5 @@
 // Offline tests for the lead-upload tool: scoring, iron rules, and a full dry run + confirm against a mocked ToChat/Sheets.
+process.env.TOCHAT_TARGET = process.env.TOCHAT_TARGET || 'tochat'; // these tests cover the ToChat paths; test/dialer.js covers the dialer
 process.env.DATA_DIR = require('path').join(__dirname, '.data-leads'); require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
 process.env.TOCHAT_API_KEY = 'test-key';
 const assert = require('assert');

@@ -44,7 +44,10 @@ async function filter(campaignId, customers) {
     try { st = await tc.customerStatus(p); } catch (e) { keep.push(c); return; } // lookup failure never blocks an upload; the hourly dedupe still covers it
     const other = (st.activeLeads || []).filter((l) => String(l.campaignId) !== String(campaignId));
     const fu = (st.activeLeads || []).filter((l) => FOLLOW.test(String(l.status || '')) && String(l.campaignId) !== String(campaignId));
-    if (fu.length) skipped.push({ phone: p, why: `פולואפ פתוח אצל ${fu[0].followByName || '?'} (${fu[0].campaignName || ''})` });
+    // no ping-pong: a customer moved to אין מענה 5 נסיונות is never uploaded back to the campaign he was moved from
+    const na = (st.activeLeads || []).find((l) => require('../noanswer').isTarget(l) && String(l.audience || '').trim() && String(l.audience).trim() === String(name || '').trim());
+    if (na) skipped.push({ phone: p, why: 'הועבר לאין מענה 5 נסיונות מהקמפיין הזה' });
+    else if (fu.length) skipped.push({ phone: p, why: `פולואפ פתוח אצל ${fu[0].followByName || '?'} (${fu[0].campaignName || ''})` });
     // a higher-priority target "pulls" the customer: allowed when it outranks every other open copy (the hourly dedupe then closes those)
     else if (other.length && !pin && !other.every((l) => rank(name) < rank(l.campaignName))) skipped.push({ phone: p, why: `פתוח בקמפיין ${other[0].campaignName || ''}` });
     else keep.push(c);
