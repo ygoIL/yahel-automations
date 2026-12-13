@@ -48,6 +48,16 @@ async function forward(chatId, chatIdFrom, idMessage) {
   return false;
 }
 
+// RULE (Steve 13/12/2026): the Bezeq sheet re-sends '⏰ תזכורת: עדכון מבזק – <customer>' to the rep every 2 hours (one customer got 50 in two weeks).
+// Only the first reminder per rep + customer per day goes out; the rest are dropped. The first '📡 עדכון מבזק' alert is not affected. Do not remove.
+function bezeqReminderDup(chatId, message) {
+  const t = String(message || '').trim(); if (!/^⏰\s*תזכורת:\s*עדכון מבזק/.test(t)) return false;
+  const p = ilParts(); const day = `${p.y}-${p.mo}-${p.d}`; const key = chatId + '|' + t.split('\n')[0].trim();
+  const m = load('bezeq_reminders', {}); if (m[key] === day) { log({ ev: 'bezeq_reminder_dropped', chatId }); return true; }
+  for (const k of Object.keys(m)) if (m[k] !== day) delete m[k];
+  m[key] = day; save('bezeq_reminders', m); return false;
+}
+
 // Gate (former Make 10125129): reps don't get messages Fri 16:00+ / Sat; they are queued to Sunday 08:30. Managers always get them.
 const MGR = ['544604246', '504445169', '525102820', '525192071', '584896222', '542607144'];
 async function gate({ chatId, phone, message, source }) {
@@ -56,6 +66,7 @@ async function gate({ chatId, phone, message, source }) {
   // RULE (Steve 15/11/2026): every 'עדכון מבזק' alert to a rep ends with the numbered status menu for a quoted reply. Do not remove.
   if (/עדכון מבזק/.test(msg) && !/1 ממתין לתיאום/.test(msg)) msg += '\n\n↩️ לעדכון: לחצו "השב" על ההודעה הזו וכתבו מספר + תיאור:\n1 ממתין לתיאום (הלקוח זמין)\n2 המשך טיפול\n3 אין מענה\n4 בוטל\nלמשל: 1 זמינה מחר אחרי 16:00';
   if (!chatId || !msg.trim()) return { ok: false, error: 'chatId/phone and message required' };
+  if (bezeqReminderDup(chatId, msg)) return { ok: true, dropped: 'bezeq reminder already sent today' };
   const isMgr = chatId.endsWith('@c.us') && MGR.includes(chatId.replace(/\D/g, '').slice(-9));
   const p = ilParts(); const hm = p.h * 60 + p.mi;
   const blocked = !isMgr && (p.wd === 'Sat' || (p.wd === 'Fri' && hm >= 960));
@@ -111,4 +122,4 @@ async function healthCheck() {
   save('wa_state', st);
 }
 
-module.exports = { send, forward, gate, normChat, flushSundayQueue, healthCheck, state };
+module.exports = { send, forward, gate, bezeqReminderDup, normChat, flushSundayQueue, healthCheck, state };
