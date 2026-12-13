@@ -161,6 +161,7 @@ http.createServer(async (req, res) => {
     }
     if (u.pathname === '/send' && req.method === 'POST') { // former Make central sender hook
       if (!(body.chatId || body.phone) || !body.message) return ok(400, { error: 'chatId and message required' });
+      if (wa.bezeqReminderDup(wa.normChat(body.chatId, body.phone), body.message)) return ok(200, { dropped: 'bezeq reminder already sent today' });
       const r = await wa.send(wa.normChat(body.chatId, body.phone), body.message);
       return r ? ok(200, r) : ok(502, { error: 'send failed' });
     }
