@@ -274,5 +274,36 @@ const D = require('../src/dialer/client');
   const dl = await reg['tochat:makeAnApiCall'].run({ url: '/tenants/YahelCommunication/deny-list', method: 'GET' });
   assert.deepStrictEqual(dl.body.items, [{ phone: '0501110000' }]);
 
+  // a track whose customers get no WhatsApp message (owner 13/12/2026): no flow for a deal, a follow-up or the
+  // card button; the index still knows the customer. The dialer's field decides; without it, the track's name.
+  reset();
+  const cell = { ...base, leadId: 'NOTRK1', phones: ['0508880001'], campaignName: 'סלולר', trackName: 'סלולר' };
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, category: 'SALE' } }, 'notrack1');
+  assert.deepStrictEqual(r, { skipped: 'track-off', track: 'סלולר' });
+  r = await DE.handle({ event: 'STATUS_SAVED', data: { ...cell, leadId: 'NOTRK2', category: 'FOLLOW_UP', statusLabel: 'Follow Up' } }, 'notrack2');
+  assert.strictEqual(r.skipped, 'track-off');
+  r = await DE.handle({ event: 'QUICK_ACTION', data: { ...cell, leadId: 'NOTRK3', action: 'FOLLOWUP', actionLabel: 'פולואפ' } }, 'notrack3');
+  assert.deepStrictEqual(r, { skipped: 'track-off', track: 'סלולר', action: 'FOLLOWUP' });
+  r = await DE.handle({ event: 'STATUS_SAVED', data: { ...cell, leadId: 'NOTRK4', trackName: 'יס', customerMessages: false, category: 'SALE' } }, 'notrack4');
+  assert.strictEqual(r.skipped, 'track-off');
+  assert.strictEqual(calls.length, 0, 'nothing went to ManyChat');
+  assert.strictEqual(DE.asToChat('0508880001').activeLeads[0].followByName, base.agentName);
+  // the dialer says the track does send (its setting was switched on): the name no longer matters
+  route(/findByCustomField/, () => [200, { status: 'success', data: [{ id: 91 }] }]);
+  route(/setCustomField|sendFlow/, () => [200, { status: 'success', data: {} }]);
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'NOTRK5', customerMessages: true, category: 'SALE' } }, 'notrack5');
+  assert.strictEqual(r.sent, true);
+  // another track, and a center with one track (no field, no name), send as always
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'NOTRK6', trackName: 'יס', category: 'SALE' } }, 'notrack6');
+  assert.strictEqual(r.sent, true);
+  const { trackName: _t, ...plain } = cell;
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...plain, leadId: 'NOTRK7', category: 'SALE' } }, 'notrack7');
+  assert.strictEqual(r.sent, true);
+  // an empty list switches the name rule off
+  process.env.DIALER_NO_WHATSAPP_TRACKS = '';
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'NOTRK8', category: 'SALE' } }, 'notrack8');
+  assert.strictEqual(r.sent, true);
+  delete process.env.DIALER_NO_WHATSAPP_TRACKS;
+
   console.log('dialer tests: ok');
 })().catch((e) => { console.error(e); process.exit(1); });
