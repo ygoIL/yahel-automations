@@ -1,4 +1,5 @@
 // Offline engine test with a synthetic blueprint: webhook -> code -> iterator -> aggregator -> router -> datastore/http (dry).
+process.env.TOCHAT_TARGET = process.env.TOCHAT_TARGET || 'tochat'; // these tests cover the ToChat paths; test/dialer.js covers the dialer
 process.env.DATA_DIR = require('path').join(__dirname, '.data'); require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
 const assert = require('assert');
 const engine = require('../src/engine');

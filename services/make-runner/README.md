@@ -47,3 +47,45 @@ Source: Google Sheet `LEADS_SHEET_ID` (default 1QXWDWaw…), tab `לוג שיק�
 Tiers: רותח = 4+ signals and a 3+ min call; חם = 2–3; פושר = rest. Signals: 3+ min call, said what they pay, asked what's included, installation, disconnection/penalty, got a price, deferred the decision. Disqualified from the summary: deal closed, already a yes customer, no infrastructure, asked to be removed, sharp refusal, cyber campaigns. If the tier is short, the summary says so – it never fills from a lower tier.
 
 Iron rules (ToChat status, checked before upload): open FOLLOW in any campaign; ever CLOSED; ever marked לקוח פעיל (allowed only for a פלאפון campaign) / מוטרד / להסיר / אל תתקשר / אין תשתית / כבר לקוח; deny list; a real conversation in the last 4 days (unanswered calls don't count); already in the target campaign; already uploaded by this tool. `shouldCheckWithDontCallMe` is hard-wired to `false`. `priority` stays 20 as in Make – dialing-order semantics are not verified against ToChat docs.
+
+## Global dedupe – one customer, one rep (`src/dedupe/`)
+Runs every hour in working hours – Sun–Fri 09:00–17:00 (`DEDUPE_INTERVAL_SEC`), mode `DEDUPE_MODE` = live (default) / dry / off.
+Finds every phone that is open in 2+ campaigns, reads the live customer record, then:
+1. open follow-up anywhere = sacred → every other copy is closed (IRRELEVANT, with a note);
+   two follow-ups by different reps (edge case) → a rep listed in יעדים beats one who is not; otherwise the earlier one (lastCall/createDate) keeps the customer; no time → not closed, reported (minutes apart: still the earlier one);
+2. no follow-up → keep by priority: (pinned) → הזדמנות שניה → בוסט → פולואפים כל הזמנים → רותחים → תקשורת כל החברות חדש → תקשורת כל החברות → מבצע → מצטרפים → (oldest lead). Uploads to a campaign that outranks every other open copy "pull" the customer.
+Nightly full scan of all campaigns at 02:10 (`DEDUPE_FULL_TIME`); if the ToChat hourly budget runs out it waits for the next hour and continues.
+WhatsApp to Steve (`DEDUPE_ALERT_PHONE`) only when a follow-up conflict was resolved, a case needs review, or the run had errors.
+`POST /admin/dedupe/run?dry=1` (dry=0 for real, `notify=1` to send the message), `GET /admin/dedupe/runs`.
+
+## Upload guard (`src/guard/`)
+Every lead upload that goes through make-runner (AddLeadsToCampaign2, makeAnApiCall POST …/customers, the leads tool) skips customers that
+have an open follow-up anywhere (always), or that are open in another campaign – unless the target campaign is prioritized ("pinned").
+Pinned campaigns: `GET/POST /admin/dedupe/pinned {"names":[...]}`; the hourly dedupe also keeps the copy in a pinned campaign. Log: `GET /admin/upload-guard`. `UPLOAD_GUARD=off` disables.
+Hourly pass reads focus + prioritized + every campaign whose status is ON (so a campaign opened during the day is covered), rotating big ones under `DEDUPE_MAX_ROWS` (default 90k).
+Prioritized campaigns also come from the sheet tab `קמפיינים מתועדפים` (A2:A, first = most important) in 1-mXfg…; Steve gets a WhatsApp at 08:40 (Sun–Fri) asking which campaigns matter today.
+
+## WhatsApp inside the Yahel Dialer (`src/dialer/whatsapp.js`)
+The dialer has a "וואטסאפ" panel where a rep sees the customer's messages and answers (dialer docs/66, its "חיבור כללי" channel). make-runner is the bridge to ManyChat:
+
+* **in** – a customer's free text reaches `/hook/qhvvm8…` (ManyChat's Default Reply, scenario 9924268) as before; it is also posted to the dialer (`POST /public/whatsapp/messages`) with the WhatsApp number, the name and ManyChat's subscriber id (`contactRef`). Skipped: no id, no number, Steve's own number (`DIALER_WA_SKIP_PHONES`), the same text again within 10 seconds.
+* **out** – the rep's answer arrives as the dialer event `WHATSAPP_OUT` on `/dialer/events/<DIALER_HOOK_TOKEN>` (add that event in the dialer's "הודעות למערכות אחרות", same address as the other events). It is sent like every free text here: the text into custom field `MANYCHAT_TEXT_FIELD` (14739095), then flow `MANYCHAT_TEXT_FLOW_NS` (`content20260930150123_063231`). The dialer is told `SENT` or `FAILED` with ManyChat's reason (`POST /public/whatsapp/statuses`). A blocked rep's answer is not sent.
+
+`DIALER_WHATSAPP` = `live` (default) / `dry` / `off`; `DIALER_WA_CHANNEL_ID` (default: the channel "מניצ'ט", be6442d4-…). Uses the existing `DIALER_API_KEY` and `MANYCHAT_API_KEY`. Status and the last 30 messages (no text, no numbers): `GET /admin/dialer` → `whatsapp`. Text only, and only inside WhatsApp's 24 hours.
+
+## סטטוס נציגים – talk-time report (`src/dialer/repstatus.js`)
+Replaces the Mac scheduled task that read ToChat. Sun–Thu at `REPSTATUS_TIMES` (default `12:28,17:28`, Israel time) it builds the reps' talk-time status and sends it on WhatsApp (wa-gateway `/send`):
+
+* **data** – answered calls from the Yahel Dialer (the shikuf index, `shikuf.allCalls()`, synced every 5 min); closings = SALE events in `dialer/index`. Reps = tab `יעדים` of `REPSTATUS_SHEET_ID` (A name, B phone, K team, L fired, N send?), without fired reps, `הנהלה` and managers.
+* **report** – team line (worked / average / answered calls / closings), "🔁 חוזרים בתחתית" (days in a row in the bottom 5, previous days' times), leaders / middle / bottom 5, evening: who did not work today, and dialer agents not found in יעדים.
+* **midday only** – a private nudge to the bottom 5 (wa-gateway `/gate`, held over Shabbat; skips `N=לא` and blocked reps) and a message to the reps group `REPSTATUS_GROUP`.
+* Each slot is sent once per day (`jobs/repstatus-sent`); a run up to 90 min late still goes out.
+
+Env: `REPSTATUS_MODE` = `live` (default) / `dry` / `off`, `REPSTATUS_TO` (default Steve, Yarden), `REPSTATUS_GROUP`, `REPSTATUS_TIMES`, `REPSTATUS_ALIASES` (JSON `{"name in יעדים":"name in the dialer"}`).
+`GET /admin/repstatus` – status and last runs; `POST /admin/repstatus?slot=12:28` – preview (dry, returns the text); `&dry=0` sends, `&force=1` again the same day.
+
+## Nightly advance report (`src/advance-report/`)
+Every evening at 20:00 (`ADVANCE_REPORT_TIME`), Sun–Thu + Sat night (Friday skipped – no installs on Saturday), a WhatsApp goes to `הנהלה מצומצם` (`ADVANCE_REPORT_CHAT`) with every customer whose advance (הקדמה) to **tomorrow** was requested and not approved:
+customer number, name, mobile, product (`מה נמכר?`, col K) and converters (`ממירים`, col R) from the דוח מכר month tabs, plus status / requested window / rep.
+Requests come from the mailbox (Outlook `MS_MAILBOX`: sent mails to hakdamot-digital, body `הקדמה לתאריך D/M`) and from data store 191414; approved = data store `אושר` or the latest company reply after the request classifies as approved (same rules as scenario 9893530).
+`ADVANCE_REPORT_MODE` = live (default) / dry / off. `POST /admin/advance-report/run?dry=1` (dry=0 sends), `GET /admin/advance-report/runs`.
