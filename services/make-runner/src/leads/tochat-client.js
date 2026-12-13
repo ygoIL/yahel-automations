@@ -57,7 +57,7 @@ function normPhone(p) {
 }
 
 // Collect every phone field anywhere in the deny-list payload (shape is not documented; handles arrays, {items}, pagination).
-async function denyList() {
+async function denyListToChat() {
   const out = new Set(); let pageToken; let guard = 0;
   do {
     const b = await ok(`/tenants/${enc(tenant())}/deny-list`, { qs: { pageToken } });
@@ -69,7 +69,7 @@ async function denyList() {
 }
 
 // { found, activeLeads, inactiveCampaigns }. 404 = customer unknown to ToChat (no history).
-async function customerStatus(phone) {
+async function customerStatusToChat(phone) {
   const r = await request(`/tenants/${enc(tenant())}/customers/${enc(phone)}`);
   if (r.status === 404) return { found: false, activeLeads: [], inactiveCampaigns: [] };
   if (r.status >= 400) throw new Error(`ToChat ${r.status} customer ${phone}: ${JSON.stringify(r.body).slice(0, 300)}`);
@@ -77,7 +77,7 @@ async function customerStatus(phone) {
   return { found: true, activeLeads: b.activeLeads || [], inactiveCampaigns: b.inactiveCampaigns || [] };
 }
 
-async function listCampaigns() {
+async function listCampaignsToChat() {
   let r = await request(`/tenants/${enc(tenant())}/campaigns`);
   if (r.status === 404) r = await request('/campaigns');
   if (r.status >= 400) throw new Error(`ToChat ${r.status} campaigns: ${JSON.stringify(r.body).slice(0, 300)}`);
@@ -88,6 +88,8 @@ async function listCampaigns() {
 // shouldCheckWithDontCallMe is hard-wired to false: the "don't call me" service is disabled and `true` makes the whole upload fail silently.
 // priority stays 20 exactly as in the Make scenarios; its dialing-order semantics are NOT verified against ToChat docs, so nothing here relies on them.
 async function addLeads(campaignId, customers, sourceName) {
+  const B = require('../dialer/bridge');
+  if (B.useDialer()) return { status: 200, body: await B.addLeads(campaignId, customers.map((c) => ({ phone: c.phone, audience: c.audience, notes: c.notes })), sourceName) };
   const g = await require('../guard').filter(campaignId, customers); customers = g.keep;
   if (!customers.length) return { status: 200, body: { created: [], updated: [], failed: g.skipped.map((x) => ({ phone: x.phone, reason: 'OPEN_ELSEWHERE', detail: x.why })) } };
   const body = {
@@ -98,4 +100,26 @@ async function addLeads(campaignId, customers, sourceName) {
   return r;
 }
 
-module.exports = { request, denyList, customerStatus, listCampaigns, addLeads, normPhone, tenant, requireKey, MissingKeyError };
+// Since 2026-11-30 the call center works in the Yahel Dialer (TOCHAT_TARGET=dialer, default): open leads and
+// campaigns come from the dialer; ToChat keeps only the history (closed leads, its deny list).
+// ToChat's deny list, kept on the volume: once ToChat is closed the last copy is used (the dialer
+// enforces its own blocked list on every upload anyway).
+async function denyList() {
+  const B = require('../dialer/bridge'); const store = require('../store');
+  if (!B.useDialer()) return denyListToChat();
+  try { const s = await denyListToChat(); store.save('dialer/tochat-deny', [...s]); return s; }
+  catch (e) { return new Set(store.load('dialer/tochat-deny', [])); }
+}
+async function customerStatus(phone) {
+  const B = require('../dialer/bridge');
+  if (!B.useDialer()) return customerStatusToChat(phone);
+  const r = await B.customer(phone, () => customerStatusToChat(phone));
+  return { found: r.found, activeLeads: r.activeLeads, inactiveCampaigns: r.inactiveCampaigns, doNotCall: r.doNotCall, sources: r.sources };
+}
+async function listCampaigns() {
+  const B = require('../dialer/bridge');
+  if (!B.useDialer()) return listCampaignsToChat();
+  return (await B.campaignsAsToChat()).map((c) => ({ id: c.id, name: c.name, raw: c }));
+}
+
+module.exports = { request, denyList, denyListToChat, customerStatus, customerStatusToChat, listCampaigns, listCampaignsToChat, addLeads, normPhone, tenant, requireKey, MissingKeyError };
