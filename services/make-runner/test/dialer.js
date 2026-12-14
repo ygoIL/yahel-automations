@@ -52,7 +52,6 @@ const D = require('../src/dialer/client');
   route(/createSubscriber/, () => [200, { status: 'success', data: { id: 777 } }]);
   route(/setCustomField|sendFlow/, () => [200, { status: 'success', data: {} }]);
   let r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...base, leadId: 'L2', category: 'SALE' } }, 'd3');
-  if (r.sent !== true) console.log("DBG", JSON.stringify(r));
   assert.strictEqual(r.sent, true);
   const create = calls.find((c) => /createSubscriber/.test(c.url));
   assert.strictEqual(create.body.whatsapp_phone, '+972501234567');
@@ -84,7 +83,6 @@ const D = require('../src/dialer/client');
   route(/findByCustomField/, () => [200, { status: 'success', data: [{ id: 1 }] }]);
   route(/setCustomField|sendFlow/, () => [200, { status: 'success', data: {} }]);
   r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...base, leadId: 'L5', category: 'SALE' } }, 'd7');
-  if (r.sent !== true) console.log("DBG", JSON.stringify(r));
   assert.strictEqual(r.sent, true);
 
   // 3b. quick action "FOLLOWUP" on the lead card → ManyChat flow "פולואפ" + tag "קיבל פולואפ" + "שם נציג"
@@ -94,7 +92,6 @@ const D = require('../src/dialer/client');
   route(/setCustomField|sendFlow|addTag/, () => [200, { status: 'success', data: {} }]);
   const qa = { action: 'FOLLOWUP', actionLabel: 'FOLLOWUP', agentName: 'נועה סאלם', leadId: 'Q1', campaignId: 'C1', campaignName: 'כסף על הרצפה', customerName: 'רון', phones: ['0506793509'] };
   r = await DE.handle({ event: 'QUICK_ACTION', data: qa }, 'q1');
-  if (r.sent !== true) console.log("DBG", JSON.stringify(r));
   assert.strictEqual(r.sent, true); assert.strictEqual(r.action, 'FOLLOWUP');
   assert.strictEqual(calls.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content20251215152901_246779');
   assert.deepStrictEqual(calls.find((c) => /addTag/.test(c.url)).body, { subscriber_id: 55, tag_id: 83595949 });
@@ -106,7 +103,6 @@ const D = require('../src/dialer/client');
   assert.strictEqual(r.skipped, 'already-sent'); assert.ok(!calls.some((c) => /sendFlow/.test(c.url)));
   // the label is enough ("שלח פולואפ"), a blocked rep sends nothing, an unknown action is ignored
   r = await DE.handle({ event: 'QUICK_ACTION', data: { ...qa, leadId: 'Q2', action: 'send_fu', actionLabel: 'שלח פולואפ' } }, 'q3');
-  if (r.sent !== true) console.log("DBG", JSON.stringify(r));
   assert.strictEqual(r.sent, true);
   calls = [];
   r = await DE.handle({ event: 'QUICK_ACTION', data: { ...qa, leadId: 'Q3', agentName: 'אלמוג אשטון' } }, 'q4');
@@ -121,7 +117,6 @@ const D = require('../src/dialer/client');
   route(/setCustomField|sendFlow|addTag/, () => [200, { status: 'success', data: {} }]);
   const fu = { ...base, leadId: 'F1', category: 'FOLLOW_UP', statusCode: 'FOLLOW_UP', statusLabel: 'Follow Up', agentName: 'נועה סאלם', customerName: 'דני', phones: ['0507770000'], followUpAt: '2026-12-03T10:00:00.000Z' };
   r = await DE.handle({ event: 'STATUS_SAVED', data: fu }, 'f1');
-  if (r.sent !== true) console.log("DBG", JSON.stringify(r));
   assert.strictEqual(r.sent, true);
   assert.strictEqual(calls.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content20251215152901_246779');
   assert.deepStrictEqual(calls.find((c) => /addTag/.test(c.url)).body, { subscriber_id: 77, tag_id: 83595949 });
@@ -156,7 +151,6 @@ const D = require('../src/dialer/client');
   Date.now = () => Date.parse('2026-12-31T10:00:00Z');
   calls = [];
   r = await DE.handle({ event: 'STATUS_SAVED', data: { ...fu, leadId: 'T2', phones: ['0508880000'] } }, 't2');
-  if (r.sent !== true) console.log("DBG", JSON.stringify(r));
   assert.strictEqual(r.sent, true);
   const order = calls.map((c) => (c.url.match(/removeTag|sendFlow|addTag/) || [''])[0]).filter(Boolean);
   assert.deepStrictEqual(order, ['removeTag', 'sendFlow', 'addTag']);
@@ -298,20 +292,16 @@ const D = require('../src/dialer/client');
   route(/findByCustomField/, () => [200, { status: 'success', data: [{ id: 91 }] }]);
   route(/setCustomField|sendFlow/, () => [200, { status: 'success', data: {} }]);
   r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'NOTRK5', customerMessages: true, category: 'SALE' } }, 'notrack5');
-  if (r.sent !== true) console.log("DBG", JSON.stringify(r));
   assert.strictEqual(r.sent, true);
   // another track, and a center with one track (no field, no name), send as always
   r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'NOTRK6', trackName: 'יס', category: 'SALE' } }, 'notrack6');
-  if (r.sent !== true) console.log("DBG", JSON.stringify(r));
   assert.strictEqual(r.sent, true);
   const { trackName: _t, ...plain } = cell;
   r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...plain, leadId: 'NOTRK7', category: 'SALE' } }, 'notrack7');
-  if (r.sent !== true) console.log("DBG", JSON.stringify(r));
   assert.strictEqual(r.sent, true);
   // an empty list switches the name rule off
   process.env.DIALER_NO_WHATSAPP_TRACKS = '';
   r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'NOTRK8', category: 'SALE' } }, 'notrack8');
-  if (r.sent !== true) console.log("DBG", JSON.stringify(r));
   assert.strictEqual(r.sent, true);
   delete process.env.DIALER_NO_WHATSAPP_TRACKS;
 
