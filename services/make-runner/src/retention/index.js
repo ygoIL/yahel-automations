@@ -67,11 +67,13 @@ async function yesReasons(rows) {
     try {
       const r = await google.sheets({ url: `/spreadsheets/${SHEET()}/values/${encodeURIComponent(q(tab) + '!A1:Z1500')}` });
       const v = (r.body && r.body.values) || []; const hd = (v[0] || []).map(norm);
-      const hY = hd.findIndex((x) => x.startsWith('תיעוד yes')); const hN = hd.findIndex((x) => x.startsWith('הערות'));
+      const col = (pre) => hd.findIndex((x) => x.startsWith(pre));
+      const hY = col('תיעוד yes'), hN = col('הערות'), hK = col('מה נמכר'), hL = col('179/199'), hR = col('ממירים'), hW = col('הסבר נציג');
+      const at = (row, h) => (h >= 0 ? norm(row[h]) : '');
       for (const n of nums) {
         const row = v[n - 1] || [];
-        const yes = hY >= 0 ? norm(row[hY]).replace(/🔴\s*/g, '') : ''; const notes = hN >= 0 ? norm(row[hN]) : '';
-        if (yes || notes) out[`${tab}|${n}`] = { yes, notes };
+        const w = at(row, hW);
+        out[`${tab}|${n}`] = { yes: at(row, hY).replace(/🔴\s*/g, ''), notes: at(row, hN), product: at(row, hK), plan: at(row, hL), converters: at(row, hR), repWhy: /^[➡✅⏳]/.test(w) ? '' : w };
       }
     } catch (e) { log({ ev: 'retention_yes_err', tab, err: String(e.message || e).slice(0, 200) }); }
   }
@@ -108,23 +110,48 @@ const callDate = (at) => { if (/^\d{4}-/.test(String(at))) { const p = ilParts(n
 const yesKey = (r) => { const m = norm(r[C.src]).match(/^'?(.+?)'?!([A-Z]+)(\d+)$/); return m ? `${m[1]}|${m[3]}` : ''; };
 function leadNote(r, why2 = {}, sale = null) {
   const yes = why2.yes || ''; const notes = why2.notes || '';
+  const sold = [why2.product && 'מה נמכר: ' + why2.product, why2.plan && 'מסלול: ' + why2.plan, why2.converters && 'ממירים: ' + why2.converters].filter(Boolean).join(', ');
   const saleTxt = sale && sale.summary ? `סיכום שיחת הסגירה (${callDate(sale.at)} ${firstName(sale.agent)}): ${sale.summary.slice(0, 1800)}` : '';
   const why = norm(r[C.why]).replace(/\s*\(חודש.*\)$/, '');
   const month = (norm(r[C.why]).match(/\(חודש ([^)]+)\)/) || [])[1];
   return [
-    'שימור', why && 'מה קרה: ' + why, yes && 'סיבת הביטול (yes): ' + yes.slice(0, 1500), notes && 'הערות מהדוח: ' + notes.slice(0, 600), saleTxt, month && 'חודש מכירה: ' + month, norm(r[C.rep]) && 'נציג מוכר: ' + norm(r[C.rep]),
-    norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust]), norm(r[C.note]) && 'הערות קודמות: ' + norm(r[C.note]),
+    'שימור', why && 'מה קרה: ' + why, why2.repWhy && 'הסבר הנציג: ' + why2.repWhy, yes && 'סיבת הביטול (yes): ' + yes.slice(0, 1500), notes && 'הערות מהדוח: ' + notes.slice(0, 600), sold, saleTxt, month && 'חודש מכירה: ' + month, norm(r[C.rep]) && 'נציג מוכר: ' + norm(r[C.rep]),
+    norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust]), norm(r[C.status]) && 'סטטוס אצל טלי: ' + norm(r[C.status]), norm(r[C.note]) && 'הערות טלי: ' + norm(r[C.note]),
   ].filter(Boolean).join(' | ').slice(0, 4000);
+}
+// Owner 14/12/2026: everyone who fell this month and last month. A deal the rep explained ('… (נציג DD/MM)' in
+// 'הסבר נציג') never reached the tab: add it, so it is called, counted and credited like the rest.
+async function adoptFallen(rows, { dry }) {
+  const have = new Set(rows.slice(1).map((r) => norm((r || [])[C.src])).filter(Boolean));
+  const p = ilParts(new Date()); const tabs = [0, 1].map((k) => { const d = new Date(+p.year, +p.month - 1 - k, 1); return MONTHS[d.getMonth()] + ' ' + d.getFullYear(); });
+  const add = [];
+  for (const tab of tabs) {
+    let v; try { v = ((await google.sheets({ url: `/spreadsheets/${SHEET()}/values/${encodeURIComponent(q(tab) + '!A1:Z1500')}` })).body || {}).values || []; } catch { continue; }
+    const hd = (v[0] || []).map(norm); const hW = hd.findIndex((x) => x.startsWith('הסבר נציג')); if (hW < 0) continue;
+    v.forEach((r, i) => {
+      if (!i || !r) return; const w = norm(r[hW]); if (!/\(נציג \d{1,2}\/\d{1,2}\)/.test(w)) return;
+      const src = `'${tab}'!${colL(hW)}${i + 1}`; if (have.has(src)) return;
+      const nowS = stamp(new Date());
+      add.push([nowS, String(r[6] || '').replace(/\D/g, ''), norm(r[2]), norm(r[3]), norm(r[7]), w.replace(/\s*\(נציג [^)]*\)\s*$/, '') + ' (חודש ' + tab + ')', '', '', nowS, 0, nowS, '', '', src, '|']);
+    });
+  }
+  if (!add.length || dry) return { adopted: add.length, dry: !!dry };
+  const start = rows.length + 1;
+  await writeCells([{ range: q(TAB) + '!A' + start + ':O' + (start + add.length - 1), values: add }]);
+  log({ ev: 'retention_adopted', count: add.length });
+  return { adopted: add.length };
 }
 async function push({ dry = mode() === 'dry' } = {}) {
   if (mode() === 'off') return { status: 'off' };
-  const rows = await readTab();
+  let rows = await readTab();
+  const adopted = await adoptFallen(rows, { dry });
+  if (adopted.adopted && !dry) rows = await readTab();
   const pushed = st('pushed', {});
   const todo = []; const bad = [];
   rows.forEach((r, i) => {
     if (i === 0 || !r) return;
     if (!norm(r[C.name]) && !norm(r[C.phone])) return;
-    const untouched = /^לא שומר/.test(norm(r[C.status])) && !norm(r[C.note]); // owner 14/12/2026: 'לא שומר' with no note = nobody worked it → back in
+    const untouched = /^לא שומר/.test(norm(r[C.status])); // owner 14/12/2026: every 'לא שומר' of this + last month goes back in, also where Tali wrote he refused
     if (FINAL.test(norm(r[C.status])) && !untouched) return;
     const k = rowKey(r);
     if (pushed[k] || norm(r[C.dialer])) return;
@@ -133,7 +160,7 @@ async function push({ dry = mode() === 'dry' } = {}) {
     const name = norm(r[C.name]).replace(/^\.$/, '');
     const [firstName, ...rest] = name.split(' ');
     const age = monthAge(r); if (age < 0 || age > 1) return; // this month and last month only
-    todo.push({ row: i + 1, key: k, age, untouched, at: norm(r[C.date]), r, lead: { phone, firstName: firstName || undefined, lastName: rest.join(' ') || undefined, externalId: 'retention-' + (norm(r[C.cust]) || phone) } });
+    todo.push({ row: i + 1, key: k, age, untouched, oldNote: norm(r[C.note]), at: norm(r[C.date]), r, lead: { phone, firstName: firstName || undefined, lastName: rest.join(' ') || undefined, externalId: 'retention-' + (norm(r[C.cust]) || phone) } });
   });
   // priority by upload order (the dialer takes no priority field): this month first, newest first in each month
   todo.sort((a, b) => a.age - b.age || b.at.localeCompare(a.at));
@@ -141,8 +168,8 @@ async function push({ dry = mode() === 'dry' } = {}) {
   const sales = todo.length ? await saleSummaries(todo.map((t) => t.r)) : {};
   for (const t of todo) { t.lead.note = leadNote(t.r, yes[yesKey(t.r)], sales[t.lead.phone]); delete t.r; }
   const camp = await campaign();
-  if (!camp) { log({ ev: 'retention_no_campaign', campaign: CAMPAIGN(), waiting: todo.length }); return { status: 'no-campaign', campaign: CAMPAIGN(), waiting: todo.length, badPhones: bad }; }
-  if (dry || !todo.length) return { status: dry ? 'dry' : 'ok', campaign: camp.name, toAdd: todo.length, sample: todo.slice(0, 5).map((t) => ({ row: t.row, phone: t.lead.phone, note: t.lead.note })), badPhones: bad };
+  if (!camp) { log({ ev: 'retention_no_campaign', campaign: CAMPAIGN(), waiting: todo.length }); return { status: 'no-campaign', campaign: CAMPAIGN(), waiting: todo.length, badPhones: bad, adopted }; }
+  if (dry || !todo.length) return { status: dry ? 'dry' : 'ok', adopted, campaign: camp.name, toAdd: todo.length, sample: todo.slice(0, 5).map((t) => ({ row: t.row, phone: t.lead.phone, note: t.lead.note })), badPhones: bad };
   const added = []; const skipped = []; const writes = []; const now = new Date();
   const leads = st('leads', {});
   for (let i = 0; i < todo.length; i += 200) {
@@ -154,7 +181,7 @@ async function push({ dry = mode() === 'dry' } = {}) {
       pushed[t.key] = { phone: t.lead.phone, leadId: a.leadId || null, at: now.toISOString() };
       if (a.leadId) leads[a.leadId] = t.key;
       writes.push({ range: q(TAB) + '!' + colL(C.dialer) + t.row, values: [['בקמפיין ' + dm(now)]] });
-      if (t.untouched) { writes.push({ range: q(TAB) + '!' + colL(C.status) + t.row, values: [['בטיפול']] }); writes.push({ range: q(TAB) + '!' + colL(C.note) + t.row, values: [['הוחזר לשימורים ' + dm(now) + ' (סומן לא שומר בלי הערה)']] }); }
+      if (t.untouched) { writes.push({ range: q(TAB) + '!' + colL(C.status) + t.row, values: [['בטיפול']] }); writes.push({ range: q(TAB) + '!' + colL(C.note) + t.row, values: [[['הוחזר לשימורים ' + dm(now) + ' (היה לא שומר)', t.oldNote].filter(Boolean).join(' | ')]] }); }
       added.push(t.lead.phone);
     }
     for (const s of r.skipped || []) {
@@ -167,7 +194,7 @@ async function push({ dry = mode() === 'dry' } = {}) {
   if (!norm((rows[0] || [])[C.dialer])) writes.push({ range: q(TAB) + '!' + colL(C.dialer) + '1', values: [['בחייגן']] });
   await writeCells(writes);
   log({ ev: 'retention_pushed', added: added.length, skipped: skipped.length, bad: bad.length });
-  return { status: 'ok', campaign: camp.name, added: added.length, skipped, badPhones: bad };
+  return { status: 'ok', adopted, campaign: camp.name, added: added.length, skipped, badPhones: bad };
 }
 
 // Rewrite the note of leads already in the campaign (one POST /public/leads each: the dialer returns the
