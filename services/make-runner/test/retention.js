@@ -54,10 +54,11 @@ const sheetsRoutes = () => {
   // campaign exists → open rows of this + last month, this month first, newest first; saved / old rows not sent
   calls = []; routes = []; writes = []; sheetsRoutes(); require('../src/dialer/client')._resetCache(); R._reset();
   route(/public\/campaigns$/, () => [200, [{ id: 'RET', name: 'שימורים' }]]);
-  route(/campaigns\/RET\/leads\/bulk/, (u, b) => [200, { added: b.leads.map((l, i) => ({ phone: l.phone, leadId: 'L' + i })) }]);
+  let nBulk = 0; // the first bulk call is refused as too big → split
+  route(/campaigns\/RET\/leads\/bulk/, (u, b) => (nBulk++ === 0 ? [413, { statusCode: 413, message: 'request entity too large' }] : [200, { added: b.leads.map((l) => ({ phone: l.phone, leadId: 'L' + ['0547711786', '0525309922', '0504700164', '0504700165', '0547260383'].indexOf(l.phone) })) }]));
   r = await R.push({ dry: false });
   assert.strictEqual(r.added, 5);
-  const bulk = calls.find((c) => /leads\/bulk/.test(c.url)).body;
+  const bulk = { leads: calls.filter((c) => /leads\/bulk/.test(c.url)).slice(1).flatMap((c) => c.body.leads) };
   assert.deepStrictEqual(bulk.leads.map((l) => l.phone), ['0547711786', '0525309922', '0504700164', '0504700165', '0547260383']);
   assert.ok(bulk.leads[4].note.includes('נציג מוכר: יובל') && bulk.leads[4].note.includes('מספר לקוח: 3108351') && bulk.leads[4].note.includes('הערות טלי: לא עונה'));
   assert.ok(bulk.leads[0].note.includes('סיבת הביטול (yes): ביטול לבקשת לקוח – מחיר || yes 12/12') && bulk.leads[0].note.includes('הערות מהדוח: לקוח ביקש לבטל, יקר לו'), bulk.leads[0].note);
