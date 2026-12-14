@@ -68,12 +68,26 @@ const sheetsRoutes = () => {
   assert.ok(bulk.leads[0].note.includes('סיכום שיחת הסגירה (01/12 אגם): סגר אינטרנט 2500 + טלוויזיה'), bulk.leads[0].note);
   assert.ok(bulk.leads[4].note.includes('סיכום שיחת הסגירה (19/11 יובל): נסגר 179 עם נטפליקס'), bulk.leads[4].note);
   assert.strictEqual(bulk.leads[0].firstName, undefined); // '.' is no name
+  // this month (December) high, last month (November) normal (owner 14/12/2026)
+  assert.deepStrictEqual(bulk.leads.map((l) => l.priority), [10, 10, 0, 0, 0]);
   assert.ok(writes.some((w) => /!P4$/.test(w.range) && /^בקמפיין/.test(w.values[0][0])));
   assert.ok(writes.some((w) => /!P1$/.test(w.range)));
   assert.ok(writes.some((w) => /!G7$/.test(w.range) && w.values[0][0] === 'בטיפול') && writes.some((w) => /!H7$/.test(w.range) && /הוחזר לשימורים/.test(w.values[0][0])));
   assert.ok(writes.some((w) => /!H8$/.test(w.range) && w.values[0][0] === 'הוחזר לשימורים ' + w.values[0][0].slice(15, 20) + ' (היה לא שומר) | אין תשתית'));
   // second run: nothing again
   calls = []; r = await R.push({ dry: false }); assert.strictEqual(r.toAdd, 0); assert.ok(!calls.some((c) => /leads\/bulk/.test(c.url)));
+  assert.ok(!calls.some((c) => c.method === 'PATCH')); // the priority came with the lead
+  // leads loaded before priorities existed: each gets its month's priority once; a lead that is gone (404) is left
+  const store = require('../src/store'); const pushedNow = store.load('retention/pushed', {});
+  for (const k of Object.keys(pushedNow)) if (pushedNow[k].leadId === 'L1' || pushedNow[k].leadId === 'L2') delete pushedNow[k].prio;
+  store.save('retention/pushed', pushedNow);
+  routes.unshift([/public\/leads\/L1$/, () => [200, { leadId: 'L1', priority: 10 }]]);
+  routes.unshift([/public\/leads\/L2$/, () => [404, { code: 'LEAD_NOT_FOUND' }]]);
+  calls = []; r = await R.push({ dry: false });
+  const patches = calls.filter((c) => c.method === 'PATCH').map((c) => [c.url.replace(/^.*\/leads\//, ''), c.body.priority]).sort();
+  assert.deepStrictEqual(patches, [['L1', 10], ['L2', 0]]);
+  assert.strictEqual(r.reprioritized, 1); assert.strictEqual(r.gone, 1);
+  calls = []; await R.push({ dry: false }); assert.ok(!calls.some((c) => c.method === 'PATCH'));
 
   // Yuval saves L2 (עידן לוי) in the campaign → G/H/M of row 3, no ManyChat flow
   writes = []; calls = [];

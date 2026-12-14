@@ -144,6 +144,23 @@ async function adoptFallen(rows, { dry }) {
   log({ ev: 'retention_adopted', count: add.length });
   return { adopted: add.length };
 }
+// Owner 14/12/2026: this month's customers first (the dialer takes a lead priority since main 94c8e694, PR 821):
+// this month 10 (high), last month 0. A row moves down by itself when the month turns (re-sent with PATCH).
+const PRIO = (age) => (age === 0 ? 10 : 0);
+// Leads already in the campaign get their month's priority, a few each round (the public API allows 120 a minute).
+async function reprioritize(rows, pushed) {
+  const ageOf = new Map(); rows.forEach((r, i) => { if (i && r && (norm(r[C.name]) || norm(r[C.phone]))) ageOf.set(rowKey(r), monthAge(r)); });
+  let done = 0; let gone = 0;
+  for (const [k, p] of Object.entries(pushed)) {
+    if (done >= 60) break;
+    if (!p || !p.leadId || p.closed || !ageOf.has(k)) continue;
+    const want = PRIO(ageOf.get(k)); if (p.prio === want) continue;
+    try { await D.ok('/public/leads/' + encodeURIComponent(p.leadId), { method: 'PATCH', body: { priority: want } }); p.prio = want; done++; }
+    catch (e) { if (e.status === 404) { p.closed = true; gone++; } else { log({ ev: 'retention_prio_failed', leadId: p.leadId, status: e.status }); break; } }
+  }
+  return { reprioritized: done, gone };
+}
+
 async function push({ dry = mode() === 'dry' } = {}) {
   if (mode() === 'off') return { status: 'off' };
   let rows = await readTab();
@@ -163,15 +180,16 @@ async function push({ dry = mode() === 'dry' } = {}) {
     const name = norm(r[C.name]).replace(/^\.$/, '');
     const [firstName, ...rest] = name.split(' ');
     const age = monthAge(r); if (age < 0 || age > 1) return; // this month and last month only
-    todo.push({ row: i + 1, key: k, age, untouched, oldNote: norm(r[C.note]), at: norm(r[C.date]), r, lead: { phone, firstName: firstName || undefined, lastName: rest.join(' ') || undefined, externalId: 'retention-' + (norm(r[C.cust]) || phone) } });
+    todo.push({ row: i + 1, key: k, age, untouched, oldNote: norm(r[C.note]), at: norm(r[C.date]), r, lead: { phone, priority: PRIO(age), firstName: firstName || undefined, lastName: rest.join(' ') || undefined, externalId: 'retention-' + (norm(r[C.cust]) || phone) } });
   });
-  // priority by upload order (the dialer takes no priority field): this month first, newest first in each month
+  // this month first (priority 10, see PRIO), newest first in each month (upload order)
   todo.sort((a, b) => a.age - b.age || b.at.localeCompare(a.at));
   const yes = todo.length ? await yesReasons(todo.map((t) => t.r)) : {};
   const sales = todo.length ? await saleSummaries(todo.map((t) => t.r)) : {};
   for (const t of todo) { t.lead.note = leadNote(t.r, yes[yesKey(t.r)], sales[t.lead.phone]); delete t.r; }
   const camp = await campaign();
   if (!camp) { log({ ev: 'retention_no_campaign', campaign: CAMPAIGN(), waiting: todo.length }); return { status: 'no-campaign', campaign: CAMPAIGN(), waiting: todo.length, badPhones: bad, adopted }; }
+  if (!dry && !todo.length) { const pr = await reprioritize(rows, pushed); if (pr.reprioritized || pr.gone) save('pushed', pushed); return { status: 'ok', adopted, campaign: camp.name, toAdd: 0, ...pr, badPhones: bad }; }
   if (dry || !todo.length) return { status: dry ? 'dry' : 'ok', adopted, campaign: camp.name, toAdd: todo.length, sample: todo.slice(0, 5).map((t) => ({ row: t.row, phone: t.lead.phone, note: t.lead.note })), badPhones: bad };
   const added = []; const skipped = []; const writes = []; const now = new Date();
   const leads = st('leads', {});
@@ -190,7 +208,7 @@ async function push({ dry = mode() === 'dry' } = {}) {
     const byPhone = new Map(batch.map((t) => [t.lead.phone, t]));
     for (const a of r.added || []) {
       const t = byPhone.get(D.normPhone(a.phone)); if (!t) continue;
-      pushed[t.key] = { phone: t.lead.phone, leadId: a.leadId || null, at: now.toISOString() };
+      pushed[t.key] = { phone: t.lead.phone, leadId: a.leadId || null, at: now.toISOString(), prio: t.lead.priority };
       if (a.leadId) leads[a.leadId] = t.key;
       writes.push({ range: q(TAB) + '!' + colL(C.dialer) + t.row, values: [['בקמפיין ' + dm(now)]] });
       if (t.untouched) { writes.push({ range: q(TAB) + '!' + colL(C.status) + t.row, values: [['בטיפול']] }); writes.push({ range: q(TAB) + '!' + colL(C.note) + t.row, values: [[['הוחזר לשימורים ' + dm(now) + ' (היה לא שומר)', t.oldNote].filter(Boolean).join(' | ')]] }); }
@@ -202,11 +220,12 @@ async function push({ dry = mode() === 'dry' } = {}) {
       if (t && /DUPLICATE|ALREADY|OPEN_IN_CAMPAIGN/i.test(String(s.reason))) { pushed[t.key] = { phone: t.lead.phone, leadId: null, at: now.toISOString(), note: s.reason }; writes.push({ range: q(TAB) + '!' + colL(C.dialer) + t.row, values: [['בקמפיין ' + dm(now)]] }); }
     }
   }
+  const pr = await reprioritize(rows, pushed);
   save('pushed', pushed); save('leads', leads);
   if (!norm((rows[0] || [])[C.dialer])) writes.push({ range: q(TAB) + '!' + colL(C.dialer) + '1', values: [['בחייגן']] });
   await writeCells(writes);
   log({ ev: 'retention_pushed', added: added.length, skipped: skipped.length, bad: bad.length });
-  return { status: 'ok', adopted, campaign: camp.name, added: added.length, skipped, badPhones: bad };
+  return { status: 'ok', adopted, campaign: camp.name, added: added.length, skipped, ...pr, badPhones: bad };
 }
 
 // Rewrite the note of leads already in the campaign (one POST /public/leads each: the dialer returns the
