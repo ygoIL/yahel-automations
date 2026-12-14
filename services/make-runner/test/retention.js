@@ -39,6 +39,8 @@ const sheetsRoutes = () => {
   const now = new Date('2026-12-14T10:00:00Z');
   assert.strictEqual(R.monthAge(tab[3], now), 0); assert.strictEqual(R.monthAge(tab[2], now), 1); assert.strictEqual(R.monthAge(tab[8], now), 2);
   // mapping
+  const cn = R.leadNote(['', '1', 'x', '050', 'r', 'בוטל', '', 'שילם בכרטיס 4580-1234-5678-9012 תוקף 12/28, טלפון 0501234567', '', '', '', '', '', '', '']);
+  assert.ok(cn.includes('[כרטיס ****9012]') && !cn.includes('4580') && cn.includes('0501234567'), cn);
   assert.strictEqual(R.mapStatus({ category: 'SALE' }), 'שומר ✅');
   assert.strictEqual(R.mapStatus({ category: 'NOT_INTERESTED', statusLabel: 'לא מעוניין' }), 'לא שומר ❌');
   assert.strictEqual(R.mapStatus({ category: 'FOLLOW_UP' }), 'בטיפול');
