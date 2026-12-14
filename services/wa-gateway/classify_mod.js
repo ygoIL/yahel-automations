@@ -6,7 +6,7 @@ const chatName=g(input.chatName);
 const sender=g(input.sender).replace(/\D/g,'');
 const CUST={'528485906':'הצעת התחברות מבזק (סיבים עד 1000 מגה, 119 ש״ח לשנה)'};
 const s9=sender.slice(-9);
-// RULE (Steve 08/11/2026): from the group, save only messages of managers (סטיב, ירדן, הילה, קורל, שחר אביטוב) or of the bot's own number, and only real work updates (AI filter in module 60). Do not remove when editing this scenario.
+// RULE (Steve 08/11/2026): from the group, save only messages of managers (סטיב, ירדן, קורל, שחר אביטוב) or of the bot's own number, and only real work updates (AI filter in module 60). Do not remove when editing this scenario.
 // RULE (Steve 08/11/2026): private messages starting with תזכיר לי / תזכורת go to the reminders intake (scenario 10125213) via route 32. Do not remove.
 // RULE (Steve 09/11/2026): private messages "ניתוק N - ..." and "ביטול N - ..." are rep answers on disconnects / cancellations -> scenario 10112529 via route 31. Do not remove.
 // RULE (Steve 09/11/2026): private messages starting with שיקוף + a phone number = rep reports the other phone the שיקוף was done on (husband, son...) -> route 33 writes it to column O of the שיקופים bot report. Do not remove.
@@ -16,7 +16,7 @@ const s9=sender.slice(-9);
 // RULE (Steve 10/11/2026): a numbered message whose first word after the number is a question word (מה/איך/למה/כמה/מתי/האם/מי/איפה/למי/אפשר/מותר) is a question, not an answer - it stays private even without '?'. Do not remove.
 // RULE (Steve 10/11/2026): any report with שוקף/שוקפה/שיקפתי + a phone number (e.g. "רחל בניטה שוקפה ממספר 050...") goes to route 33 (written to column O of the שיקופים bot report and checked). "שוקף" without a phone = shikdone. "בוטל 1 ... / 2 ..." = numbered disconnect answers -> route 31. Do not remove.
 // RULE (Steve 10/11/2026): a private message that is only the word שיקוף (or שיקופים) -> route 33 fixed script (list of the rep's deals without שיקוף + format "שיקוף <מספר מהרשימה> <טלפון>"), no AI. Do not remove.
-const MGRS=['544604246','504445169','525192071','584896222','542607144'];
+const MGRS=['544604246','504445169','584896222','542607144'];
 const isOut=/^outgoing/.test(type);
 const mgr=isOut||MGRS.includes(s9)||/שחר/.test(g(input.senderName));
 let kind='ignore';
