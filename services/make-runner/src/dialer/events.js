@@ -79,6 +79,14 @@ function asToChat(phone) {
   };
 }
 
+// ---- a track whose customers get no WhatsApp message (owner 13/12/2026: none for "סלולר" until it has its own number) ----
+// The dialer's own setting per track ("וואטסאפ ללקוחות", sent as customerMessages: false) decides. An event
+// from a dialer that does not send the field yet is judged by the track's name: DIALER_NO_WHATSAPP_TRACKS
+// (names, comma separated; default "סלולר"; empty = none). The index, the sheet rows and the rest go on as usual.
+const noWaTracks = () => String(E.DIALER_NO_WHATSAPP_TRACKS ?? 'סלולר').split(',').map((x) => x.trim()).filter(Boolean);
+const noCustomerMessages = (d) => d.customerMessages === false || (d.customerMessages === undefined && !!d.trackName && noWaTracks().includes(String(d.trackName).trim()));
+const trackOff = (d, what) => { log({ ev: 'dialer_track_no_whatsapp', what, leadId: d.leadId, track: d.trackName || null }); return { skipped: 'track-off', track: d.trackName || null }; };
+
 // ---- ManyChat: "עסקה נסגרה" ----
 async function mc(method, path, body, qs) {
   const u = new URL('https://api.manychat.com' + path); for (const [k, v] of Object.entries(qs || {})) if (v !== undefined && v !== '') u.searchParams.set(k, v);
@@ -148,6 +156,7 @@ async function sendFlowTo(d, flowNs, tagId) {
 }
 async function dealClosed(d) {
   const leadId = d.leadId; if (!leadId || seen('deals', leadId)) return { skipped: 'already-sent' };
+  if (noCustomerMessages(d)) return trackOff(d, 'deal');
   if (!(Array.isArray(d.phones) ? d.phones : [d.phone]).map(to972).find(Boolean)) return { skipped: 'no-phone' };
   const list = await blocked.names();
   if (d.agentName && blocked.match(list, [d.agentName])) { remember('deals', leadId); log({ ev: 'dialer_deal_blocked_rep', leadId, rep: d.agentName }); return { skipped: 'blocked-rep', rep: d.agentName }; }
@@ -177,6 +186,7 @@ function quickKey(a) {
 async function quickAction(d) {
   const key = quickKey(d); const flow = QUICK_FLOWS()[key];
   if (!flow) return { ignored: 'unknown-action', action: d.action };
+  if (noCustomerMessages(d)) return { ...trackOff(d, 'quick'), action: key };
   if (d.agentName && blocked.match(await blocked.names(), [d.agentName])) { log({ ev: 'dialer_quick_blocked_rep', leadId: d.leadId, action: key, rep: d.agentName }); return { skipped: 'blocked-rep', rep: d.agentName }; }
   const recent = st('quick', {}); const rk = `${d.leadId}|${key}`;
   if (recent[rk] && Date.now() - Date.parse(recent[rk]) < 10 * 60000) return { skipped: 'already-sent', action: key };
@@ -201,6 +211,7 @@ async function quickAction(d) {
 const fuStatusMode = () => (E.DIALER_FOLLOWUP_STATUS || 'live').toLowerCase();
 async function followUpStatus(d) {
   const leadId = d.leadId; if (!leadId || seen('followups', leadId)) return { skipped: 'already-sent' };
+  if (noCustomerMessages(d)) return trackOff(d, 'followup');
   const recent = st('quick', {}); const rk = `${leadId}|FOLLOWUP`;
   if (recent[rk] && Date.now() - Date.parse(recent[rk]) < 10 * 60000) { remember('followups', leadId, 20000); return { skipped: 'already-sent' }; }
   if (!(Array.isArray(d.phones) ? d.phones : [d.phone]).map(to972).find(Boolean)) return { skipped: 'no-phone' };
@@ -280,14 +291,26 @@ function prune() {
   const ix = st('index', {}); for (const [k, v] of Object.entries(ix)) if (now - Date.parse(v.updatedAt || 0) > 365 * DAY) delete ix[k]; save('index', ix);
 }
 
+async function retention(d) {
+  try { return await require('../retention').onStatus(d); }
+  catch (e) { log({ ev: 'retention_status_err', leadId: d.leadId, err: String(e.message || e).slice(0, 300) }); return { retention: false, error: String(e.message || e).slice(0, 200) }; }
+}
+
 // ---- dispatch ----
 async function handle(payload, deliveryId) {
   const ev = payload && payload.event; const d = (payload && payload.data) || {};
   if (deliveryId && seen('deliveries', deliveryId)) return { duplicate: true };
   let out = {};
   switch (ev) {
-    case 'STATUS_SAVED': case 'FOLLOW_UP_SET': indexStatus(d); if (d.category === 'SALE') out = await dealClosed(d); else if (d.category === 'FOLLOW_UP') out = await followUpStatus(d); break;
-    case 'DEAL_CLOSED': indexStatus(d); out = await dealClosed(d); break;
+    case 'STATUS_SAVED': case 'FOLLOW_UP_SET': case 'DEAL_CLOSED': {
+      indexStatus(d);
+      // the "שימורים" campaign: the status goes back to the sales report; no customer flow unless RETENTION_CUSTOMER_FLOWS=on
+      const ret = await retention(d);
+      if (ret.retention && !ret.customerFlows) { out = { retention: ret }; break; }
+      if (ev === 'DEAL_CLOSED' || d.category === 'SALE') out = await dealClosed(d); else if (d.category === 'FOLLOW_UP') out = await followUpStatus(d);
+      if (ret.retention) out = { ...out, retention: ret };
+      break;
+    }
     case 'CALL_ENDED': { const calls = st('calls', {}); calls[d.callId] = { ...d, at: new Date().toISOString() }; save('calls', calls); break; }
     case 'CALL_SUMMARY': out = await callSummary(d); break;
     case 'QUICK_ACTION': out = await quickAction(d); break;
