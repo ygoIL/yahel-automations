@@ -100,3 +100,13 @@ Every evening at 20:00 (`ADVANCE_REPORT_TIME`), Sun–Thu + Sat night (Friday sk
 customer number, name, mobile, product (`מה נמכר?`, col K) and converters (`ממירים`, col R) from the דוח מכר month tabs, plus status / requested window / rep.
 Requests come from the mailbox (Outlook `MS_MAILBOX`: sent mails to hakdamot-digital, body `הקדמה לתאריך D/M`) and from data store 191414; approved = data store `אושר` or the latest company reply after the request classifies as approved (same rules as scenario 9893530).
 `ADVANCE_REPORT_MODE` = live (default) / dry / off. `POST /admin/advance-report/run?dry=1` (dry=0 sends), `GET /admin/advance-report/runs`.
+
+## שימורים → Yahel Dialer (`src/retention/`)
+Owner 14/12/2026: the customers in the tab `שימורים לטלי` of the דוח מכר are worked in the dialer campaign **"שימורים"** (Yuval and Tali), not in the tab. The tab only shows the data.
+* **in** – who enters the tab is unchanged (scenario 10132298: 24h without the rep's explanation, or `ישיר לטלי`). Every 10 minutes the open rows (no שומר / לא שומר / לא רלוונטי) of **this month and last month** go into the campaign: this month first, newest first (the dialer takes no priority field, so priority is the upload order; a new customer goes in within 10 minutes). The lead note: what happened, the full reason from `תיעוד yes` (the daily yes report) of the month tab, sale month, the selling rep, customer number, earlier notes. Column P = `בקמפיין DD.MM`.
+* **back** – a status saved on a lead of the campaign (`STATUS_SAVED` / `DEAL_CLOSED`) is written to the row: G (SALE → `שומר ✅`, NOT_INTERESTED → `לא שומר ❌`, wrong number → `לא רלוונטי`, else `בטיפול`), H gets `DD.MM agent: status`, M (credited to) = the agent who saved it. Scenario 10132298 then writes `✅ שומר ע"י X – העסקה של X (כבר לא של הנציג)` in the month tab. A lead moved to this campaign no longer belongs to the selling rep.
+* **summary** – tab `שימורים – סיכום`: totals, retention % (of closed and of all), who saved, by transfer month, by reason, by selling rep. After a change and at least hourly.
+* No ManyChat "עסקה נסגרה" / "פולואפ" to these customers (`RETENTION_CUSTOMER_FLOWS=on` to send them).
+* The campaign itself is made in the dialer (the API cannot create campaigns); until it exists the module waits (`status: no-campaign`).
+
+Env: `RETENTION_DIALER` = `live` (default) / `dry` / `off`, `RETENTION_CAMPAIGN` (default `שימורים`), `RETENTION_CUSTOMER_FLOWS`. Status: `GET /admin/retention`; a run now: `POST /admin/retention` (dry by default, `?dry=0` runs).

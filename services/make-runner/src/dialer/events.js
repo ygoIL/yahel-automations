@@ -291,14 +291,26 @@ function prune() {
   const ix = st('index', {}); for (const [k, v] of Object.entries(ix)) if (now - Date.parse(v.updatedAt || 0) > 365 * DAY) delete ix[k]; save('index', ix);
 }
 
+async function retention(d) {
+  try { return await require('../retention').onStatus(d); }
+  catch (e) { log({ ev: 'retention_status_err', leadId: d.leadId, err: String(e.message || e).slice(0, 300) }); return { retention: false, error: String(e.message || e).slice(0, 200) }; }
+}
+
 // ---- dispatch ----
 async function handle(payload, deliveryId) {
   const ev = payload && payload.event; const d = (payload && payload.data) || {};
   if (deliveryId && seen('deliveries', deliveryId)) return { duplicate: true };
   let out = {};
   switch (ev) {
-    case 'STATUS_SAVED': case 'FOLLOW_UP_SET': indexStatus(d); if (d.category === 'SALE') out = await dealClosed(d); else if (d.category === 'FOLLOW_UP') out = await followUpStatus(d); break;
-    case 'DEAL_CLOSED': indexStatus(d); out = await dealClosed(d); break;
+    case 'STATUS_SAVED': case 'FOLLOW_UP_SET': case 'DEAL_CLOSED': {
+      indexStatus(d);
+      // the "שימורים" campaign: the status goes back to the sales report; no customer flow unless RETENTION_CUSTOMER_FLOWS=on
+      const ret = await retention(d);
+      if (ret.retention && !ret.customerFlows) { out = { retention: ret }; break; }
+      if (ev === 'DEAL_CLOSED' || d.category === 'SALE') out = await dealClosed(d); else if (d.category === 'FOLLOW_UP') out = await followUpStatus(d);
+      if (ret.retention) out = { ...out, retention: ret };
+      break;
+    }
     case 'CALL_ENDED': { const calls = st('calls', {}); calls[d.callId] = { ...d, at: new Date().toISOString() }; save('calls', calls); break; }
     case 'CALL_SUMMARY': out = await callSummary(d); break;
     case 'QUICK_ACTION': out = await quickAction(d); break;
