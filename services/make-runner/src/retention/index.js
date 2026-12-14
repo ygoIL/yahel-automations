@@ -66,19 +66,53 @@ async function yesReasons(rows) {
   for (const [tab, nums] of want) {
     try {
       const r = await google.sheets({ url: `/spreadsheets/${SHEET()}/values/${encodeURIComponent(q(tab) + '!A1:Z1500')}` });
-      const v = (r.body && r.body.values) || []; const hY = (v[0] || []).map(norm).findIndex((x) => x.startsWith('תיעוד yes'));
-      if (hY < 0) continue;
-      for (const n of nums) { const t = norm((v[n - 1] || [])[hY]).replace(/🔴\s*/g, ''); if (t) out[`${tab}|${n}`] = t; }
+      const v = (r.body && r.body.values) || []; const hd = (v[0] || []).map(norm);
+      const hY = hd.findIndex((x) => x.startsWith('תיעוד yes')); const hN = hd.findIndex((x) => x.startsWith('הערות'));
+      for (const n of nums) {
+        const row = v[n - 1] || [];
+        const yes = hY >= 0 ? norm(row[hY]).replace(/🔴\s*/g, '') : ''; const notes = hN >= 0 ? norm(row[hN]) : '';
+        if (yes || notes) out[`${tab}|${n}`] = { yes, notes };
+      }
     } catch (e) { log({ ev: 'retention_yes_err', tab, err: String(e.message || e).slice(0, 200) }); }
   }
   return out;
 }
+// The original closing call's AI summary (owner 14/12/2026): from the dialer calls index (answered calls with a
+// summary, last ~40 days), else the sheet 'לוג שיקופים' (older calls, ToChat). Prefer the selling rep's call, then the longest.
+const LOG_SHEET = () => E.LEADS_SHEET_ID || '1QXWDWawAVRj6W5dxtbKesD7Z3NZtOuEEBaq0O-2QYF0';
+const LOG_TAB = () => E.LEADS_SHEET_TAB || 'לוג שיקופים';
+const secs = (t) => { const m = String(t || '').match(/(\d+):(\d{2})/); return m ? +m[1] * 60 + +m[2] : 0; };
+const firstName = (n) => norm(n).split(' ')[0];
+async function saleSummaries(rows) {
+  const want = new Map(rows.map((r) => [D.normPhone(r[C.phone]), firstName(r[C.rep])]).filter(([p]) => p));
+  const found = new Map(); // phone → [{at, agent, sec, summary}]
+  const add = (p, c) => { if (!want.has(p) || !c.summary) return; if (!found.has(p)) found.set(p, []); found.get(p).push(c); };
+  try {
+    for (const c of await require('../dialer/shikuf').allCalls()) add(D.normPhone(c.phone), { at: c.endedAt || c.startedAt, agent: c.agentName || '', sec: Number(c.talkSeconds) || 0, summary: norm(c.summary) });
+  } catch (e) { log({ ev: 'retention_calls_err', err: String(e.message || e).slice(0, 200) }); }
+  if ([...want.keys()].some((p) => !found.has(p))) {
+    try {
+      const r = await google.sheets({ url: `/spreadsheets/${LOG_SHEET()}/values/${encodeURIComponent(q(LOG_TAB()) + '!A2:G')}` });
+      for (const x of (r.body && r.body.values) || []) { const p = D.normPhone(x[2]); if (found.has(p) && found.get(p).some((c) => c.fromDialer !== false)) continue; add(p, { at: norm(x[0]), agent: norm(x[1]), sec: secs(x[4]), summary: norm(x[6]), fromDialer: false }); }
+    } catch (e) { log({ ev: 'retention_log_err', err: String(e.message || e).slice(0, 200) }); }
+  }
+  const out = {};
+  for (const [p, list] of found) {
+    const rep = want.get(p);
+    list.sort((a, b) => ((rep && firstName(b.agent) === rep) - (rep && firstName(a.agent) === rep)) || b.sec - a.sec);
+    out[p] = list[0];
+  }
+  return out;
+}
+const callDate = (at) => { if (/^\d{4}-/.test(String(at))) { const p = ilParts(new Date(at)); return `${p.day}/${p.month}`; } return String(at || '').slice(0, 5); };
 const yesKey = (r) => { const m = norm(r[C.src]).match(/^'?(.+?)'?!([A-Z]+)(\d+)$/); return m ? `${m[1]}|${m[3]}` : ''; };
-function leadNote(r, yes = '') {
+function leadNote(r, why2 = {}, sale = null) {
+  const yes = why2.yes || ''; const notes = why2.notes || '';
+  const saleTxt = sale && sale.summary ? `סיכום שיחת הסגירה (${callDate(sale.at)} ${firstName(sale.agent)}): ${sale.summary.slice(0, 1800)}` : '';
   const why = norm(r[C.why]).replace(/\s*\(חודש.*\)$/, '');
   const month = (norm(r[C.why]).match(/\(חודש ([^)]+)\)/) || [])[1];
   return [
-    'שימור', why && 'מה קרה: ' + why, yes && 'סיבה מ-yes: ' + yes.slice(0, 1500), month && 'חודש מכירה: ' + month, norm(r[C.rep]) && 'נציג מוכר: ' + norm(r[C.rep]),
+    'שימור', why && 'מה קרה: ' + why, yes && 'סיבת הביטול (yes): ' + yes.slice(0, 1500), notes && 'הערות מהדוח: ' + notes.slice(0, 600), saleTxt, month && 'חודש מכירה: ' + month, norm(r[C.rep]) && 'נציג מוכר: ' + norm(r[C.rep]),
     norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust]), norm(r[C.note]) && 'הערות קודמות: ' + norm(r[C.note]),
   ].filter(Boolean).join(' | ').slice(0, 4000);
 }
@@ -90,7 +124,8 @@ async function push({ dry = mode() === 'dry' } = {}) {
   rows.forEach((r, i) => {
     if (i === 0 || !r) return;
     if (!norm(r[C.name]) && !norm(r[C.phone])) return;
-    if (FINAL.test(norm(r[C.status]))) return;
+    const untouched = /^לא שומר/.test(norm(r[C.status])) && !norm(r[C.note]); // owner 14/12/2026: 'לא שומר' with no note = nobody worked it → back in
+    if (FINAL.test(norm(r[C.status])) && !untouched) return;
     const k = rowKey(r);
     if (pushed[k] || norm(r[C.dialer])) return;
     const phone = D.normPhone(r[C.phone]);
@@ -98,12 +133,13 @@ async function push({ dry = mode() === 'dry' } = {}) {
     const name = norm(r[C.name]).replace(/^\.$/, '');
     const [firstName, ...rest] = name.split(' ');
     const age = monthAge(r); if (age < 0 || age > 1) return; // this month and last month only
-    todo.push({ row: i + 1, key: k, age, at: norm(r[C.date]), r, lead: { phone, firstName: firstName || undefined, lastName: rest.join(' ') || undefined, externalId: 'retention-' + (norm(r[C.cust]) || phone) } });
+    todo.push({ row: i + 1, key: k, age, untouched, at: norm(r[C.date]), r, lead: { phone, firstName: firstName || undefined, lastName: rest.join(' ') || undefined, externalId: 'retention-' + (norm(r[C.cust]) || phone) } });
   });
   // priority by upload order (the dialer takes no priority field): this month first, newest first in each month
   todo.sort((a, b) => a.age - b.age || b.at.localeCompare(a.at));
   const yes = todo.length ? await yesReasons(todo.map((t) => t.r)) : {};
-  for (const t of todo) { t.lead.note = leadNote(t.r, yes[yesKey(t.r)]); delete t.r; }
+  const sales = todo.length ? await saleSummaries(todo.map((t) => t.r)) : {};
+  for (const t of todo) { t.lead.note = leadNote(t.r, yes[yesKey(t.r)], sales[t.lead.phone]); delete t.r; }
   const camp = await campaign();
   if (!camp) { log({ ev: 'retention_no_campaign', campaign: CAMPAIGN(), waiting: todo.length }); return { status: 'no-campaign', campaign: CAMPAIGN(), waiting: todo.length, badPhones: bad }; }
   if (dry || !todo.length) return { status: dry ? 'dry' : 'ok', campaign: camp.name, toAdd: todo.length, sample: todo.slice(0, 5).map((t) => ({ row: t.row, phone: t.lead.phone, note: t.lead.note })), badPhones: bad };
@@ -118,6 +154,7 @@ async function push({ dry = mode() === 'dry' } = {}) {
       pushed[t.key] = { phone: t.lead.phone, leadId: a.leadId || null, at: now.toISOString() };
       if (a.leadId) leads[a.leadId] = t.key;
       writes.push({ range: q(TAB) + '!' + colL(C.dialer) + t.row, values: [['בקמפיין ' + dm(now)]] });
+      if (t.untouched) { writes.push({ range: q(TAB) + '!' + colL(C.status) + t.row, values: [['בטיפול']] }); writes.push({ range: q(TAB) + '!' + colL(C.note) + t.row, values: [['הוחזר לשימורים ' + dm(now) + ' (סומן לא שומר בלי הערה)']] }); }
       added.push(t.lead.phone);
     }
     for (const s of r.skipped || []) {
@@ -131,6 +168,24 @@ async function push({ dry = mode() === 'dry' } = {}) {
   await writeCells(writes);
   log({ ev: 'retention_pushed', added: added.length, skipped: skipped.length, bad: bad.length });
   return { status: 'ok', campaign: camp.name, added: added.length, skipped, badPhones: bad };
+}
+
+// Rewrite the note of leads already in the campaign (one POST /public/leads each: the dialer returns the
+// same open lead, no duplicate). For leads that went in before the note had the reason / closing summary.
+async function refreshNotes({ dry = true } = {}) {
+  const rows = await readTab(); const pushed = st('pushed', {});
+  const list = rows.map((r, i) => ({ r, row: i + 1 })).filter(({ r, row }) => row > 1 && r && pushed[rowKey(r)] && !FINAL.test(norm(r[C.status])) && D.normPhone(r[C.phone]));
+  const yes = await yesReasons(list.map((x) => x.r)); const sales = await saleSummaries(list.map((x) => x.r));
+  const camp = await campaign(); if (!camp) return { status: 'no-campaign' };
+  const done = []; const failed = [];
+  for (const { r, row } of list) {
+    const phone = D.normPhone(r[C.phone]); const name = norm(r[C.name]).replace(/^\.$/, ''); const [f, ...rest] = name.split(' ');
+    const body = { campaignId: camp.id, phone, firstName: f || 'לקוח', lastName: rest.join(' ') || undefined, note: leadNote(r, yes[yesKey(r)], sales[phone]) };
+    if (dry) { done.push({ row, phone, note: body.note }); continue; }
+    try { const x = await D.ok('/public/leads', { method: 'POST', body, retries: 2 }); done.push({ row, phone, leadId: x.leadId }); }
+    catch (e) { failed.push({ row, phone, err: String(e.message || e).slice(0, 200) }); }
+  }
+  return { dry, refreshed: done.length, failed, sample: done.slice(0, 3) };
 }
 
 // ---- 2) a status saved in the campaign → the tab ----
@@ -251,4 +306,4 @@ let timer = null;
 function start() { if (timer) return; setTimeout(tick, 60000); timer = setInterval(tick, 10 * 60000); }
 const status = () => ({ mode: mode(), campaign: CAMPAIGN(), customerFlows: customerFlows(), pushed: Object.keys(st('pushed', {})).length, ...last });
 
-module.exports = { monthAge, push, onStatus, isRetention, mapStatus, summarize, writeSummary, tick, start, status, leadNote, _reset: () => { campId = null; } };
+module.exports = { refreshNotes, saleSummaries, monthAge, push, onStatus, isRetention, mapStatus, summarize, writeSummary, tick, start, status, leadNote, _reset: () => { campId = null; } };
