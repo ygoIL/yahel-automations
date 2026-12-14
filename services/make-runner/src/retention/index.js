@@ -117,8 +117,11 @@ function leadNote(r, why2 = {}, sale = null) {
   return [
     'שימור', why && 'מה קרה: ' + why, why2.repWhy && 'הסבר הנציג: ' + why2.repWhy, yes && 'סיבת הביטול (yes): ' + yes.slice(0, 1500), notes && 'הערות מהדוח: ' + notes.slice(0, 600), sold, saleTxt, month && 'חודש מכירה: ' + month, norm(r[C.rep]) && 'נציג מוכר: ' + norm(r[C.rep]),
     norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust]), norm(r[C.status]) && 'סטטוס אצל טלי: ' + norm(r[C.status]), norm(r[C.note]) && 'הערות טלי: ' + norm(r[C.note]),
-  ].filter(Boolean).join(' | ').slice(0, 4000);
+  ].filter(Boolean).join(' | ').replace(CARD_RE, maskCard).slice(0, 4000);
 }
+// never carry a card number (call summaries / notes sometimes have one; the dialer refuses it: CARD_IN_NOTE)
+const CARD_RE = /(?:\d[ -]?){12,18}\d/g;
+const maskCard = (m) => { const d = m.replace(/\D/g, ''); return d.length >= 13 ? '[כרטיס ****' + d.slice(-4) + ']' : m; };
 // Owner 14/12/2026: everyone who fell this month and last month. A deal the rep explained ('… (נציג DD/MM)' in
 // 'הסבר נציג') never reached the tab: add it, so it is called, counted and credited like the rest.
 async function adoptFallen(rows, { dry }) {
