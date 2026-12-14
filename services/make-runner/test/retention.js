@@ -1,0 +1,84 @@
+// Offline tests: שימורים → dialer campaign "שימורים", statuses back to the tab, summary.
+process.env.DATA_DIR = require('path').join(__dirname, '.data-retention'); require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
+Object.assign(process.env, { DIALER_API_KEY: 'k', MANYCHAT_API_KEY: 'mc', DIALER_HOOK_TOKEN: 'tok_abcdefghijklmnop', GOOGLE_SERVICE_ACCOUNT_JSON: '{}' });
+const assert = require('assert');
+let calls = []; let routes = [];
+const route = (re, fn) => routes.push([re, fn]);
+global.fetch = async (url, opt = {}) => {
+  const u = decodeURIComponent(String(url)); const body = opt.body ? JSON.parse(opt.body) : undefined;
+  calls.push({ url: u, method: opt.method || 'GET', body });
+  for (const [re, fn] of routes) if (re.test(u)) { const [status, data] = await fn(u, body); const txt = JSON.stringify(data); return { status, headers: new Map(), text: async () => txt, json: async () => data }; }
+  throw new Error('unmocked ' + u);
+};
+const google = require('../src/google'); google.sheets = async (o) => fetch('https://sheets.googleapis.com/v4' + o.url, { method: o.method, body: JSON.stringify(o.body) }).then(async (r) => ({ body: await r.json() }));
+const R = require('../src/retention');
+const DE = require('../src/dialer/events');
+
+const HEAD = ['תאריך העברה', 'מספר לקוח', 'שם לקוח', 'נייד', 'נציג', 'מה קרה', 'סטטוס טלי', 'הערת טלי', 'עדכון אחרון', 'שעות', 'נשלח', 'חריגה', 'נזקפת', 'מקור', 'חתימה'];
+const tab = [HEAD,
+  ['2026-11-11 08:37', '3102603', 'אבי בוטבול', '054-9888806', 'עדי', 'בוטל (חודש נובמבר 2026)', 'שומר ✅', '', '', '', '', '', 'טלי', "'נובמבר 2026'!W149", ''],
+  ['2026-11-20 08:37', '3108351', 'עידן לוי', '054-7260383', 'יובל', 'ההתקנה נפלה / סומן באדום (חודש נובמבר 2026)', 'בטיפול', 'לא עונה', '', '', '', '', '', "'נובמבר 2026'!W335", ''],
+  ['2026-12-13 09:27', '3108064', '.', '054-7711786', 'אגם', 'ההתקנה נפלה / סומן באדום (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W286", ''],
+  ['2026-12-10 08:24', '3118789', 'רועי סוסי', '052-5309922', 'יעל', 'ההתקנה נפלה / סומן באדום (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W260", ''],
+  ['2026-12-03 08:17', '3109793', 'איתמר אופיר', '052-42877843', 'אופק', 'ההתקנה נפלה / סומן באדום (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W135", ''],
+  ['2026-10-03 08:17', '3000001', 'ישן מאוד', '050-1111111', 'אופק', 'בוטל (חודש אוקטובר 2026)', '', '', '', '', '', '', '', "'אוקטובר 2026'!W5", ''],
+];
+let writes = [];
+const sheetsRoutes = () => {
+  route(/values\/'שימורים לטלי'!A1:P3000/, () => [200, { values: tab }]);
+  route(/values\/'(דצמבר|נובמבר) 2026'!A1:Z1500/, (u) => { const v = []; v[0] = Array(25).fill(''); v[0][24] = 'תיעוד yes (מהדוח היומי)'; v[285] = Array(25).fill(''); v[285][24] = '🔴 ביטול לבקשת לקוח – מחיר || yes 12/12'; return [200, { values: v }]; });
+  route(/values:batchUpdate/, (u, b) => { writes.push(...b.data); return [200, {}]; });
+};
+(async () => {
+  // month age
+  const now = new Date('2026-12-14T10:00:00Z');
+  assert.strictEqual(R.monthAge(tab[3], now), 0); assert.strictEqual(R.monthAge(tab[2], now), 1); assert.strictEqual(R.monthAge(tab[6], now), 2);
+  // mapping
+  assert.strictEqual(R.mapStatus({ category: 'SALE' }), 'שומר ✅');
+  assert.strictEqual(R.mapStatus({ category: 'NOT_INTERESTED', statusLabel: 'לא מעוניין' }), 'לא שומר ❌');
+  assert.strictEqual(R.mapStatus({ category: 'FOLLOW_UP' }), 'בטיפול');
+  assert.strictEqual(R.mapStatus({ statusLabel: 'מספר לא נכון' }), 'לא רלוונטי');
+
+  // no campaign yet → waits
+  sheetsRoutes(); route(/public\/campaigns$/, () => [200, [{ id: 'X', name: 'לידים חדשים' }]]);
+  let r = await R.push({ dry: false });
+  assert.strictEqual(r.status, 'no-campaign'); assert.strictEqual(r.waiting, 3);
+  assert.strictEqual(r.badPhones.length, 1);
+
+  // campaign exists → open rows of this + last month, this month first, newest first; saved / old rows not sent
+  calls = []; routes = []; writes = []; sheetsRoutes(); require('../src/dialer/client')._resetCache(); R._reset();
+  route(/public\/campaigns$/, () => [200, [{ id: 'RET', name: 'שימורים' }]]);
+  route(/campaigns\/RET\/leads\/bulk/, (u, b) => [200, { added: b.leads.map((l, i) => ({ phone: l.phone, leadId: 'L' + i })) }]);
+  r = await R.push({ dry: false });
+  assert.strictEqual(r.added, 3);
+  const bulk = calls.find((c) => /leads\/bulk/.test(c.url)).body;
+  assert.deepStrictEqual(bulk.leads.map((l) => l.phone), ['0547711786', '0525309922', '0547260383']);
+  assert.ok(bulk.leads[2].note.includes('נציג מוכר: יובל') && bulk.leads[2].note.includes('מספר לקוח: 3108351') && bulk.leads[2].note.includes('הערות קודמות: לא עונה'));
+  assert.ok(bulk.leads[0].note.includes('סיבה מ-yes: ביטול לבקשת לקוח – מחיר || yes 12/12'), bulk.leads[0].note);
+  assert.strictEqual(bulk.leads[0].firstName, undefined); // '.' is no name
+  assert.ok(writes.some((w) => /!P4$/.test(w.range) && /^בקמפיין/.test(w.values[0][0])));
+  assert.ok(writes.some((w) => /!P1$/.test(w.range)));
+  // second run: nothing again
+  calls = []; r = await R.push({ dry: false }); assert.strictEqual(r.toAdd, 0); assert.ok(!calls.some((c) => /leads\/bulk/.test(c.url)));
+
+  // Yuval saves L2 (עידן לוי) in the campaign → G/H/M of row 3, no ManyChat flow
+  writes = []; calls = [];
+  const out = await DE.handle({ event: 'STATUS_SAVED', data: { leadId: 'L2', campaignId: 'RET', campaignName: 'שימורים', category: 'SALE', statusLabel: 'שומר', agentName: 'יובל כהן', phones: ['0547260383'] } }, 'r1');
+  assert.ok(out.retention && out.retention.row === 3);
+  assert.ok(!calls.some((c) => /manychat/.test(c.url)));
+  const w = Object.fromEntries(writes.map((x) => [x.range.replace(/^.*!/, ''), x.values[0][0]]));
+  assert.strictEqual(w.G3, 'שומר ✅'); assert.strictEqual(w.M3, 'יובל'); assert.ok(w.H3.startsWith('לא עונה / ') && w.H3.includes('יובל: שומר'));
+  // another campaign → not retention
+  writes = [];
+  routes.unshift([/manychat/, () => [200, { status: 'success', data: { id: 1, tags: [] } }]]);
+  process.env.DIALER_DEAL_FLOW = 'dry';
+  const o2 = await DE.handle({ event: 'STATUS_SAVED', data: { leadId: 'Z9', campaignId: 'X', campaignName: 'לידים חדשים', category: 'SALE', agentName: 'שרון', phones: ['0501234567'] } }, 'r2');
+  assert.ok(!o2.retention && !writes.length);
+
+  // summary
+  const s = R.summarize([HEAD, ...tab.slice(1).map((x, i) => i === 1 ? Object.assign([...x], { 6: 'שומר ✅', 12: 'יובל' }) : x)]);
+  assert.strictEqual(s.totals.total, 6); assert.strictEqual(s.totals.saved, 2); assert.strictEqual(s.totals.open, 4);
+  const who = s.out.slice(s.out.findIndex((x) => x[0] === 'מי שימר') + 1, s.out.findIndex((x) => x[0] === 'מי שימר') + 3).map((x) => x[0]).sort();
+  assert.deepStrictEqual(who, ['טלי', 'יובל']);
+  console.log('retention ok');
+})().catch((e) => { console.error(e); process.exit(1); });
