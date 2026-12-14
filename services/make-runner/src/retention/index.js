@@ -119,6 +119,14 @@ function leadNote(r, why2 = {}, sale = null) {
     norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust]), norm(r[C.status]) && 'סטטוס אצל טלי: ' + norm(r[C.status]), norm(r[C.note]) && 'הערות טלי: ' + norm(r[C.note]),
   ].filter(Boolean).join(' | ').replace(CARD_RE, maskCard).slice(0, 4000);
 }
+// The dialer refuses a note with payment data in any form (a card number, and also an expiry, a code or a PIN in
+// words: CARD_IN_NOTE). Such a customer is sent again with this short note: only the sheet's structured fields.
+function safeNote(r) {
+  const why = norm(r[C.why]).replace(/\s*\(חודש.*\)$/, '');
+  const month = (norm(r[C.why]).match(/\(חודש ([^)]+)\)/) || [])[1];
+  return ['שימור', why && 'מה קרה: ' + why.replace(/\d/g, '').slice(0, 200), month && 'חודש מכירה: ' + month, norm(r[C.rep]) && 'נציג מוכר: ' + norm(r[C.rep]),
+    norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust]), 'חלק מההערות הוסתרו: נראה בהן פרט אשראי. הפרטים המלאים בדוח המכר.'].filter(Boolean).join(' | ');
+}
 // never carry a card number (call summaries / notes sometimes have one; the dialer refuses it: CARD_IN_NOTE)
 const CARD_RE = /(?:\d[ -]?){12,18}\d/g;
 const maskCard = (m) => { const d = m.replace(/\D/g, ''); return d.length >= 13 ? '[כרטיס ****' + d.slice(-4) + ']' : m; };
@@ -186,7 +194,7 @@ async function push({ dry = mode() === 'dry' } = {}) {
   todo.sort((a, b) => a.age - b.age || b.at.localeCompare(a.at));
   const yes = todo.length ? await yesReasons(todo.map((t) => t.r)) : {};
   const sales = todo.length ? await saleSummaries(todo.map((t) => t.r)) : {};
-  for (const t of todo) { t.lead.note = leadNote(t.r, yes[yesKey(t.r)], sales[t.lead.phone]); delete t.r; }
+  for (const t of todo) { t.lead.note = leadNote(t.r, yes[yesKey(t.r)], sales[t.lead.phone]); t.safe = safeNote(t.r); delete t.r; }
   const camp = await campaign();
   if (!camp) { log({ ev: 'retention_no_campaign', campaign: CAMPAIGN(), waiting: todo.length }); return { status: 'no-campaign', campaign: CAMPAIGN(), waiting: todo.length, badPhones: bad, adopted }; }
   if (!dry && !todo.length) { const pr = await reprioritize(rows, pushed); if (pr.reprioritized || pr.gone) save('pushed', pushed); return { status: 'ok', adopted, campaign: camp.name, toAdd: 0, ...pr, badPhones: bad }; }
@@ -202,8 +210,10 @@ async function push({ dry = mode() === 'dry' } = {}) {
       return { added: [...(a.added || []), ...(b.added || [])], skipped: [...(a.skipped || []), ...(b.skipped || [])] };
     }
   };
-  for (let i = 0; i < todo.length; i += 10) {
-    const batch = todo.slice(i, i + 10);
+  const cardRetry = [];
+  const batches = []; for (let i = 0; i < todo.length; i += 10) batches.push(todo.slice(i, i + 10));
+  for (let bi = 0; bi < batches.length; bi++) {
+    const batch = batches[bi];
     const r = await send(batch);
     const byPhone = new Map(batch.map((t) => [t.lead.phone, t]));
     for (const a of r.added || []) {
@@ -215,10 +225,14 @@ async function push({ dry = mode() === 'dry' } = {}) {
       added.push(t.lead.phone);
     }
     for (const s of r.skipped || []) {
-      const t = byPhone.get(D.normPhone(s.phone)); skipped.push({ phone: s.phone, reason: s.reason, detail: s.detail });
+      const t = byPhone.get(D.normPhone(s.phone));
+      // the note held payment data: once more with the short note (the next batch of this run)
+      if (t && s.reason === 'CARD_IN_NOTE' && t.safe && t.lead.note !== t.safe) { t.lead.note = t.safe; cardRetry.push(t); continue; }
+      skipped.push({ phone: s.phone, reason: s.reason, detail: s.detail });
       // already open in this campaign = it is there; anything else is retried next time
       if (t && /DUPLICATE|ALREADY|OPEN_IN_CAMPAIGN/i.test(String(s.reason))) { pushed[t.key] = { phone: t.lead.phone, leadId: null, at: now.toISOString(), note: s.reason }; writes.push({ range: q(TAB) + '!' + colL(C.dialer) + t.row, values: [['בקמפיין ' + dm(now)]] }); }
     }
+    if (bi === batches.length - 1 && cardRetry.length) { batches.push(cardRetry.splice(0)); log({ ev: 'retention_card_note_retry', count: batches[batches.length - 1].length }); }
   }
   const pr = await reprioritize(rows, pushed);
   save('pushed', pushed); save('leads', leads);
