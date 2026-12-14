@@ -172,9 +172,18 @@ async function push({ dry = mode() === 'dry' } = {}) {
   if (dry || !todo.length) return { status: dry ? 'dry' : 'ok', adopted, campaign: camp.name, toAdd: todo.length, sample: todo.slice(0, 5).map((t) => ({ row: t.row, phone: t.lead.phone, note: t.lead.note })), badPhones: bad };
   const added = []; const skipped = []; const writes = []; const now = new Date();
   const leads = st('leads', {});
-  for (let i = 0; i < todo.length; i += 200) {
-    const batch = todo.slice(i, i + 200);
-    const r = await D.bulkLeads(camp.id, batch.map((t) => t.lead), 'שימורים מדוח המכר');
+  // small batches: the notes carry call summaries and the dialer refuses big bodies (413); a 413 halves the batch
+  const send = async (batch) => {
+    try { return await D.bulkLeads(camp.id, batch.map((t) => t.lead), 'שימורים מדוח המכר'); }
+    catch (e) {
+      if (e.status !== 413 || batch.length === 1) throw e;
+      const h = Math.ceil(batch.length / 2); const a = await send(batch.slice(0, h)); const b = await send(batch.slice(h));
+      return { added: [...(a.added || []), ...(b.added || [])], skipped: [...(a.skipped || []), ...(b.skipped || [])] };
+    }
+  };
+  for (let i = 0; i < todo.length; i += 10) {
+    const batch = todo.slice(i, i + 10);
+    const r = await send(batch);
     const byPhone = new Map(batch.map((t) => [t.lead.phone, t]));
     for (const a of r.added || []) {
       const t = byPhone.get(D.normPhone(a.phone)); if (!t) continue;
