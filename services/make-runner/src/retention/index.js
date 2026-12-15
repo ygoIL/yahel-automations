@@ -134,6 +134,9 @@ const maskCard = (m) => { const d = m.replace(/\D/g, ''); return d.length >= 13 
 // 'הסבר נציג') never reached the tab: add it, so it is called, counted and credited like the rest.
 async function adoptFallen(rows, { dry }) {
   const have = new Set(rows.slice(1).map((r) => norm((r || [])[C.src])).filter(Boolean));
+  // the month tabs' rows move (sorted / pasted), so a cell address is not a customer: also skip a customer already in the tab
+  const custKeys = (num, phone) => { const n = String(num || '').replace(/\D/g, ''); const p = D.normPhone(phone); return [n.length >= 6 && 'n' + n, p && 'p' + p].filter(Boolean); };
+  const haveCust = new Set(rows.slice(1).flatMap((r) => custKeys((r || [])[C.cust], (r || [])[C.phone])));
   const p = ilParts(new Date()); const tabs = [0, 1].map((k) => { const d = new Date(+p.year, +p.month - 1 - k, 1); return MONTHS[d.getMonth()] + ' ' + d.getFullYear(); });
   const add = [];
   for (const tab of tabs) {
@@ -142,6 +145,7 @@ async function adoptFallen(rows, { dry }) {
     v.forEach((r, i) => {
       if (!i || !r) return; const w = norm(r[hW]); if (!/\(נציג \d{1,2}\/\d{1,2}\)/.test(w)) return;
       const src = `'${tab}'!${colL(hW)}${i + 1}`; if (have.has(src)) return;
+      const ks = custKeys(r[6], r[3]); if (ks.some((k) => haveCust.has(k))) return; ks.forEach((k) => haveCust.add(k));
       const nowS = stamp(new Date());
       add.push([nowS, String(r[6] || '').replace(/\D/g, ''), norm(r[2]), norm(r[3]), norm(r[7]), w.replace(/\s*\(נציג [^)]*\)\s*$/, '') + ' (חודש ' + tab + ')', '', '', nowS, 0, nowS, '', '', src, '|']);
     });
