@@ -71,10 +71,12 @@ assert.strictEqual(lines[0], 'צהריים טובים צוות 👋');
 // quartiles of the 12 shares: Q1 ≈ 0.33 → 30, Q3 = 0.4625 → 50
 assert.strictEqual(lines[1], 'עברנו על זמני השיחה עד עכשיו. רוב הצוות בשיחה 30%-50% מהזמן, כל הכבוד 💪 במיוחד לאורי, לבני ולגלית שמובילים היום.');
 assert.strictEqual(lines[2], 'לירון (הרבה הפסקות, מעט שיחות), כרמל (מנתק מהר) ויעל (הרבה הפסקות), אתם מתחת לקצב היום. פחות הפסקות, יותר שיחות. להרים יותר שיחות, כל שיחה היא הזדמנות. לא לנתק מהר, לתת ללקוח לדבר 🙏');
+// below the pace with none of the three reasons → זמן ארוך בין שיחות
+assert.deepStrictEqual(T.reasonsOf({ breakSeconds: 600, calls: 40, medianTalkSeconds: 30 }), ['זמן ארוך בין שיחות']);
 assert.strictEqual(lines[3], 'יאללה, חצי יום עוד לפנינו. בהצלחה!');
 for (const n of ['נעמה', 'סהר', 'עומר', 'כהן', 'מישהו']) assert.ok(!b.message.includes(n), `${n} is not in the group message`);
 const owner = T.ownerMessage(b, '2026-12-14');
-assert.ok(owner.includes('• נעמה שקט') && owner.includes('• סהר חדש (לא נמצא בחייגן)'), owner);
+assert.ok(owner.includes('• נעמה שקט') && owner.includes('• סהר חדש') && !owner.includes('לא נמצא'), owner);
 
 // no outliers → only the compliment
 {
