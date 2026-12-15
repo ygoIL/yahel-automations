@@ -228,4 +228,4 @@ function start(logFn = (o) => console.log(JSON.stringify(o))) {
 }
 const status = () => ({ mode: mode(), times: SLOTS(), to: TO().map((p) => '…' + p.slice(-4)), group: !!GROUP(), sent: store.load('jobs/repstatus-sent', {}), log: store.load('jobs/repstatus-log', []).slice(0, 5).map((x) => ({ at: x.at, slot: x.slot, dry: x.dry, errors: x.errors, nudged: x.nudged })) });
 
-module.exports = { run, start, status, build, parseReps, matchAgents, displayNames, slotNow, aggregate };
+module.exports = { run, start, status, build, parseReps, matchAgents, displayNames, slotNow, aggregate, BUILTIN_ALIASES };

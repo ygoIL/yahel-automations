@@ -153,6 +153,8 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/dialer/shikuf') return send(res, 200, await require('./dialer/shikuf').lookup({ phones: u.searchParams.get('phones'), names: u.searchParams.get('names'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only call lookup for the שיקופים bot (TASK_KEY)
     if (u.pathname === '/admin/dialer/attendance') return send(res, 200, await require('./dialer/attendance').days({ date: u.searchParams.get('date'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only first/last call per rep per day for the attendance tasks (TASK_KEY)
     if (u.pathname === '/admin/repstatus') return send(res, 200, req.method === 'POST' ? await require('./dialer/repstatus').run({ slot: u.searchParams.get('slot') || undefined, dry: u.searchParams.get('dry') !== '0', force: u.searchParams.get('force') === '1' }).catch((e) => ({ status: 'error', error: String(e.message || e) })) : require('./dialer/repstatus').status()); // סטטוס נציגים (POST: dry by default, dry=0 sends)
+    if (u.pathname === '/admin/talkpace') return send(res, 200, req.method === 'POST' ? await require('./dialer/talkpace').run({ dry: u.searchParams.get('dry') !== '0', force: u.searchParams.get('force') === '1' }).catch((e) => ({ status: 'error', error: String(e.message || e) })) : require('./dialer/talkpace').status()); // קצב שיחה 12:30 to the reps group (POST: dry by default, dry=0 sends)
+    if (u.pathname === '/admin/retention/refresh-notes' && req.method === 'POST') return send(res, 200, await require('./retention').refreshNotes({ dry: u.searchParams.get('dry') !== '0' }).catch((e) => ({ error: String(e.message) }))); // rewrite notes of leads already in the campaign (dry by default)
     if (u.pathname === '/admin/retention') { const R = require('./retention'); if (req.method !== 'POST') return send(res, 200, R.status()); const dry = u.searchParams.get('dry') !== '0'; return send(res, 200, { push: await R.push({ dry }).catch((e) => ({ error: String(e.message) })), summary: await R.writeSummary({ dry }).catch((e) => ({ error: String(e.message) })) }); } // POST: dry by default, dry=0 runs
     if (u.pathname === '/admin/dialer/shikuf/status') return send(res, 200, require('./dialer/shikuf').status());
     if (u.pathname === '/admin/dialer') return send(res, 200, { target: require('./dialer/bridge').target(), ...require('./dialer/events').status(), whatsapp: require('./dialer/whatsapp').status() });
@@ -201,6 +203,7 @@ setInterval(() => {
 
 require('./dialer/events').start();
 require('./dialer/shikuf').start(); // local index of answered dialer calls for the שיקופים bot
+require('./dialer/talkpace').start(log); // קצב שיחה: Sun–Thu 12:30 talk-share message to the yes reps group
 require('./retention').start(); // שימורים: open rows of 'שימורים לטלי' → dialer campaign "שימורים", statuses back, summary tab
 require('./dialer/repstatus').start(log); // סטטוס נציגים 12:28 / 17:28 from the dialer (was a Claude task on the Mac reading ToChat)
 // ---- nightly advance report (הקדמות למחר שלא אושרו → הנהלה מצומצם, 20:00) ----

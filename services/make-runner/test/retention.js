@@ -11,6 +11,7 @@ global.fetch = async (url, opt = {}) => {
   throw new Error('unmocked ' + u);
 };
 const google = require('../src/google'); google.sheets = async (o) => fetch('https://sheets.googleapis.com/v4' + o.url, { method: o.method, body: JSON.stringify(o.body) }).then(async (r) => ({ body: await r.json() }));
+require('../src/dialer/shikuf').allCalls = async () => [{ phone: '0547260383', agentName: 'אחר', talkSeconds: 900, summary: 'שיחה ארוכה של נציג אחר', endedAt: '2026-11-18T10:00:00Z' }, { phone: '0547260383', agentName: 'יובל לוי', talkSeconds: 300, summary: 'נסגר 179 עם נטפליקס', endedAt: '2026-11-19T10:00:00Z' }];
 const R = require('../src/retention');
 const DE = require('../src/dialer/events');
 
@@ -21,19 +22,25 @@ const tab = [HEAD,
   ['2026-12-13 09:27', '3108064', '.', '054-7711786', 'אגם', 'ההתקנה נפלה / סומן באדום (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W286", ''],
   ['2026-12-10 08:24', '3118789', 'רועי סוסי', '052-5309922', 'יעל', 'ההתקנה נפלה / סומן באדום (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W260", ''],
   ['2026-12-03 08:17', '3109793', 'איתמר אופיר', '052-42877843', 'אופק', 'ההתקנה נפלה / סומן באדום (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W135", ''],
+  ['2026-11-24 08:11', '3111487', 'אלעד אלוני', '050-4700164', 'מריאן', 'ההתקנה נפלה / סומן באדום (חודש נובמבר 2026)', 'לא שומר ❌', '', '', '', '', '', '', "'נובמבר 2026'!W595", ''],
+  ['2026-11-24 08:11', '3111488', 'עם הערה', '050-4700165', 'מריאן', 'ההתקנה נפלה / סומן באדום (חודש נובמבר 2026)', 'לא שומר ❌', 'אין תשתית', '', '', '', '', '', "'נובמבר 2026'!W596", ''],
   ['2026-10-03 08:17', '3000001', 'ישן מאוד', '050-1111111', 'אופק', 'בוטל (חודש אוקטובר 2026)', '', '', '', '', '', '', '', "'אוקטובר 2026'!W5", ''],
 ];
 let writes = [];
 const sheetsRoutes = () => {
   route(/values\/'שימורים לטלי'!A1:P3000/, () => [200, { values: tab }]);
-  route(/values\/'(דצמבר|נובמבר) 2026'!A1:Z1500/, (u) => { const v = []; v[0] = Array(25).fill(''); v[0][24] = 'תיעוד yes (מהדוח היומי)'; v[285] = Array(25).fill(''); v[285][24] = '🔴 ביטול לבקשת לקוח – מחיר || yes 12/12'; return [200, { values: v }]; });
+  route(/values\/'(דצמבר|נובמבר) 2026'!A1:Z1500/, (u) => { const v = []; v[0] = Array(25).fill(''); v[0][24] = 'תיעוד yes (מהדוח היומי)'; v[285] = Array(25).fill(''); v[285][24] = '🔴 ביטול לבקשת לקוח – מחיר || yes 12/12'; v[0][18] = 'הערות'; v[285][18] = 'לקוח ביקש לבטל, יקר לו'; v[0][10] = 'מה נמכר?'; v[285][10] = 'טריפל 1000'; v[0][22] = 'הסבר נציג (למה ביטל / נפל)';
+    if (/דצמבר/.test(u)) { v[299] = Array(25).fill(''); v[299][2] = 'נציג הסביר'; v[299][3] = '050-9999999'; v[299][6] = '3200001'; v[299][7] = 'שרון'; v[299][22] = 'הלקוח התחרט (נציג 12/12)'; } return [200, { values: v }]; });
+  route(/לוג שיקופים/, () => [200, { values: [['01/12/2026 10:00', 'אגם', '972547711786', 'x', '12:30', 'קמפיין', 'סגר אינטרנט 2500 + טלוויזיה']] }]);
   route(/values:batchUpdate/, (u, b) => { writes.push(...b.data); return [200, {}]; });
 };
 (async () => {
   // month age
   const now = new Date('2026-12-14T10:00:00Z');
-  assert.strictEqual(R.monthAge(tab[3], now), 0); assert.strictEqual(R.monthAge(tab[2], now), 1); assert.strictEqual(R.monthAge(tab[6], now), 2);
+  assert.strictEqual(R.monthAge(tab[3], now), 0); assert.strictEqual(R.monthAge(tab[2], now), 1); assert.strictEqual(R.monthAge(tab[8], now), 2);
   // mapping
+  const cn = R.leadNote(['', '1', 'x', '050', 'r', 'בוטל', '', 'שילם בכרטיס 4580-1234-5678-9012 תוקף 12/28, טלפון 0501234567', '', '', '', '', '', '', '']);
+  assert.ok(cn.includes('[כרטיס ****9012]') && !cn.includes('4580') && cn.includes('0501234567'), cn);
   assert.strictEqual(R.mapStatus({ category: 'SALE' }), 'שומר ✅');
   assert.strictEqual(R.mapStatus({ category: 'NOT_INTERESTED', statusLabel: 'לא מעוניין' }), 'לא שומר ❌');
   assert.strictEqual(R.mapStatus({ category: 'FOLLOW_UP' }), 'בטיפול');
@@ -42,28 +49,55 @@ const sheetsRoutes = () => {
   // no campaign yet → waits
   sheetsRoutes(); route(/public\/campaigns$/, () => [200, [{ id: 'X', name: 'לידים חדשים' }]]);
   let r = await R.push({ dry: false });
-  assert.strictEqual(r.status, 'no-campaign'); assert.strictEqual(r.waiting, 3);
+  assert.strictEqual(r.status, 'no-campaign'); assert.strictEqual(r.waiting, 5); assert.strictEqual(r.adopted.adopted, 1);
+  const adoptW = writes.find((w) => /!A10:O10$/.test(w.range)); assert.ok(adoptW && adoptW.values[0][2] === 'נציג הסביר' && adoptW.values[0][5] === 'הלקוח התחרט (חודש דצמבר 2026)' && adoptW.values[0][13] === "'דצמבר 2026'!W300", JSON.stringify(adoptW));
   assert.strictEqual(r.badPhones.length, 1);
 
   // campaign exists → open rows of this + last month, this month first, newest first; saved / old rows not sent
   calls = []; routes = []; writes = []; sheetsRoutes(); require('../src/dialer/client')._resetCache(); R._reset();
   route(/public\/campaigns$/, () => [200, [{ id: 'RET', name: 'שימורים' }]]);
-  route(/campaigns\/RET\/leads\/bulk/, (u, b) => [200, { added: b.leads.map((l, i) => ({ phone: l.phone, leadId: 'L' + i })) }]);
+  let nBulk = 0; // the first bulk call is refused as too big → split
+  // 0525309922's full note is refused as payment data (CARD_IN_NOTE); the short note is taken
+  const refused = (l) => l.phone === '0525309922' && !/הוסתרו/.test(l.note);
+  route(/campaigns\/RET\/leads\/bulk/, (u, b) => (nBulk++ === 0 ? [413, { statusCode: 413, message: 'request entity too large' }] : [200, { added: b.leads.filter((l) => !refused(l)).map((l) => ({ phone: l.phone, leadId: 'L' + ['0547711786', '0525309922', '0504700164', '0504700165', '0547260383'].indexOf(l.phone) })), skipped: b.leads.filter(refused).map((l) => ({ phone: l.phone, reason: 'CARD_IN_NOTE' })) }]));
   r = await R.push({ dry: false });
-  assert.strictEqual(r.added, 3);
-  const bulk = calls.find((c) => /leads\/bulk/.test(c.url)).body;
-  assert.deepStrictEqual(bulk.leads.map((l) => l.phone), ['0547711786', '0525309922', '0547260383']);
-  assert.ok(bulk.leads[2].note.includes('נציג מוכר: יובל') && bulk.leads[2].note.includes('מספר לקוח: 3108351') && bulk.leads[2].note.includes('הערות קודמות: לא עונה'));
-  assert.ok(bulk.leads[0].note.includes('סיבה מ-yes: ביטול לבקשת לקוח – מחיר || yes 12/12'), bulk.leads[0].note);
+  assert.strictEqual(r.added, 5);
+  const bulk = { leads: calls.filter((c) => /leads\/bulk/.test(c.url)).slice(1).flatMap((c) => c.body.leads) };
+  assert.deepStrictEqual(bulk.leads.slice(0, 5).map((l) => l.phone), ['0547711786', '0525309922', '0504700164', '0504700165', '0547260383']);
+  // the refused one went again, last, with the short note only
+  assert.strictEqual(bulk.leads.length, 6); assert.strictEqual(bulk.leads[5].phone, '0525309922');
+  assert.ok(/הוסתרו/.test(bulk.leads[5].note) && !/סיבת הביטול/.test(bulk.leads[5].note) && /נציג מוכר: יעל/.test(bulk.leads[5].note), bulk.leads[5].note);
+  assert.strictEqual(r.skipped.length, 0);
+  assert.ok(bulk.leads[4].note.includes('נציג מוכר: יובל') && bulk.leads[4].note.includes('מספר לקוח: 3108351') && bulk.leads[4].note.includes('הערות טלי: לא עונה'));
+  assert.ok(bulk.leads[0].note.includes('סיבת הביטול (yes): ביטול לבקשת לקוח – מחיר || yes 12/12') && bulk.leads[0].note.includes('הערות מהדוח: לקוח ביקש לבטל, יקר לו'), bulk.leads[0].note);
+  assert.ok(bulk.leads[0].note.includes('מה נמכר: טריפל 1000'), bulk.leads[0].note);
+  assert.ok(bulk.leads[0].note.includes('סיכום שיחת הסגירה (01/12 אגם): סגר אינטרנט 2500 + טלוויזיה'), bulk.leads[0].note);
+  assert.ok(bulk.leads[4].note.includes('סיכום שיחת הסגירה (19/11 יובל): נסגר 179 עם נטפליקס'), bulk.leads[4].note);
   assert.strictEqual(bulk.leads[0].firstName, undefined); // '.' is no name
+  // this month (December) high, last month (November) normal (owner 14/12/2026)
+  assert.deepStrictEqual(bulk.leads.map((l) => l.priority), [10, 10, 0, 0, 0, 10]);
   assert.ok(writes.some((w) => /!P4$/.test(w.range) && /^בקמפיין/.test(w.values[0][0])));
   assert.ok(writes.some((w) => /!P1$/.test(w.range)));
+  assert.ok(writes.some((w) => /!G7$/.test(w.range) && w.values[0][0] === 'בטיפול') && writes.some((w) => /!H7$/.test(w.range) && /הוחזר לשימורים/.test(w.values[0][0])));
+  assert.ok(writes.some((w) => /!H8$/.test(w.range) && w.values[0][0] === 'הוחזר לשימורים ' + w.values[0][0].slice(15, 20) + ' (היה לא שומר) | אין תשתית'));
   // second run: nothing again
   calls = []; r = await R.push({ dry: false }); assert.strictEqual(r.toAdd, 0); assert.ok(!calls.some((c) => /leads\/bulk/.test(c.url)));
+  assert.ok(!calls.some((c) => c.method === 'PATCH')); // the priority came with the lead
+  // leads loaded before priorities existed: each gets its month's priority once; a lead that is gone (404) is left
+  const store = require('../src/store'); const pushedNow = store.load('retention/pushed', {});
+  for (const k of Object.keys(pushedNow)) if (pushedNow[k].leadId === 'L1' || pushedNow[k].leadId === 'L2') delete pushedNow[k].prio;
+  store.save('retention/pushed', pushedNow);
+  routes.unshift([/public\/leads\/L1$/, () => [200, { leadId: 'L1', priority: 10 }]]);
+  routes.unshift([/public\/leads\/L2$/, () => [404, { code: 'LEAD_NOT_FOUND' }]]);
+  calls = []; r = await R.push({ dry: false });
+  const patches = calls.filter((c) => c.method === 'PATCH').map((c) => [c.url.replace(/^.*\/leads\//, ''), c.body.priority]).sort();
+  assert.deepStrictEqual(patches, [['L1', 10], ['L2', 0]]);
+  assert.strictEqual(r.reprioritized, 1); assert.strictEqual(r.gone, 1);
+  calls = []; await R.push({ dry: false }); assert.ok(!calls.some((c) => c.method === 'PATCH'));
 
   // Yuval saves L2 (עידן לוי) in the campaign → G/H/M of row 3, no ManyChat flow
   writes = []; calls = [];
-  const out = await DE.handle({ event: 'STATUS_SAVED', data: { leadId: 'L2', campaignId: 'RET', campaignName: 'שימורים', category: 'SALE', statusLabel: 'שומר', agentName: 'יובל כהן', phones: ['0547260383'] } }, 'r1');
+  const out = await DE.handle({ event: 'STATUS_SAVED', data: { leadId: 'L4', campaignId: 'RET', campaignName: 'שימורים', category: 'SALE', statusLabel: 'שומר', agentName: 'יובל כהן', phones: ['0547260383'] } }, 'r1');
   assert.ok(out.retention && out.retention.row === 3);
   assert.ok(!calls.some((c) => /manychat/.test(c.url)));
   const w = Object.fromEntries(writes.map((x) => [x.range.replace(/^.*!/, ''), x.values[0][0]]));
@@ -77,7 +111,7 @@ const sheetsRoutes = () => {
 
   // summary
   const s = R.summarize([HEAD, ...tab.slice(1).map((x, i) => i === 1 ? Object.assign([...x], { 6: 'שומר ✅', 12: 'יובל' }) : x)]);
-  assert.strictEqual(s.totals.total, 6); assert.strictEqual(s.totals.saved, 2); assert.strictEqual(s.totals.open, 4);
+  assert.strictEqual(s.totals.total, 8); assert.strictEqual(s.totals.saved, 2); assert.strictEqual(s.totals.open, 4);
   const who = s.out.slice(s.out.findIndex((x) => x[0] === 'מי שימר') + 1, s.out.findIndex((x) => x[0] === 'מי שימר') + 3).map((x) => x[0]).sort();
   assert.deepStrictEqual(who, ['טלי', 'יובל']);
   console.log('retention ok');
