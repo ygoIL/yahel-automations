@@ -5,8 +5,8 @@
  * shared secret; the script saves the original invoice file into the existing folder tree and appends rows to
  * the "Yahel Finance – Master" sheet. It never shares, moves, renames, overwrites or deletes anything.
  *
- * Setup (once): script.google.com → New project → paste this file → Project Settings → Script properties:
- *   HOOK_KEY = a long random string (the same value goes into Railway as INVOICES_HOOK_KEY)
+ * Setup (once): script.google.com → New project → paste this file → run makeKey once (approve the permissions) →
+ *   copy the key from the execution log into Railway as INVOICES_HOOK_KEY.
  * Deploy → New deployment → Web app → Execute as: Me, Who has access: Anyone → copy the /exec URL into Railway
  * as INVOICES_HOOK_URL. ("Anyone" is needed because a server calls it; every request without the key is refused.)
  */
@@ -34,6 +34,13 @@ function doPost(e) {
     } finally { lock.releaseLock(); }
   } catch (err) { out = { ok: false, error: String(err && err.message || err) }; }
   return json(out);
+}
+// Run once from the editor: creates the shared secret and prints it (Execution log) for Railway's INVOICES_HOOK_KEY.
+function makeKey() {
+  var k = props().getProperty('HOOK_KEY');
+  if (!k) { k = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''); props().setProperty('HOOK_KEY', k); }
+  DriveApp.getFolderById(ROOT_ID).getName(); SpreadsheetApp.getActive(); // touch the services so the permissions are asked now
+  Logger.log('INVOICES_HOOK_KEY = ' + k);
 }
 function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function props() { return PropertiesService.getScriptProperties(); }
