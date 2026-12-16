@@ -58,7 +58,7 @@ const sheetsRoutes = () => {
   route(/public\/campaigns$/, () => [200, [{ id: 'RET', name: 'שימורים' }]]);
   let nBulk = 0; // the first bulk call is refused as too big → split
   // 0525309922's full note is refused as payment data (CARD_IN_NOTE); the short note is taken
-  const refused = (l) => l.phone === '0525309922' && !/הוסתרו/.test(l.note);
+  const refused = (l) => l.phone === '0525309922' && (!/הוסתרו/.test(l.note) || /אשראי/.test(l.note));
   route(/campaigns\/RET\/leads\/bulk/, (u, b) => (nBulk++ === 0 ? [413, { statusCode: 413, message: 'request entity too large' }] : [200, { added: b.leads.filter((l) => !refused(l)).map((l) => ({ phone: l.phone, leadId: 'L' + ['0547711786', '0525309922', '0504700164', '0504700165', '0547260383'].indexOf(l.phone) })), skipped: b.leads.filter(refused).map((l) => ({ phone: l.phone, reason: 'CARD_IN_NOTE' })) }]));
   r = await R.push({ dry: false });
   assert.strictEqual(r.added, 5);

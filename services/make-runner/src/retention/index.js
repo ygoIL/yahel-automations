@@ -121,11 +121,12 @@ function leadNote(r, why2 = {}, sale = null) {
 }
 // The dialer refuses a note with payment data in any form (a card number, and also an expiry, a code or a PIN in
 // words: CARD_IN_NOTE). Such a customer is sent again with this short note: only the sheet's structured fields.
+// The note itself must not name payment words (16/12/2026: 'פרט אשראי' in the hidden-notes line got it refused again).
 function safeNote(r) {
   const why = norm(r[C.why]).replace(/\s*\(חודש.*\)$/, '');
   const month = (norm(r[C.why]).match(/\(חודש ([^)]+)\)/) || [])[1];
   return ['שימור', why && 'מה קרה: ' + why.replace(/\d/g, '').slice(0, 200), month && 'חודש מכירה: ' + month, norm(r[C.rep]) && 'נציג מוכר: ' + norm(r[C.rep]),
-    norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust]), 'חלק מההערות הוסתרו: נראה בהן פרט אשראי. הפרטים המלאים בדוח המכר.'].filter(Boolean).join(' | ');
+    norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust]), 'חלק מההערות הוסתרו. הפרטים המלאים בדוח המכר.'].filter(Boolean).join(' | ');
 }
 // never carry a card number (call summaries / notes sometimes have one; the dialer refuses it: CARD_IN_NOTE)
 const CARD_RE = /(?:\d[ -]?){12,18}\d/g;
