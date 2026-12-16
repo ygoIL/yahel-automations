@@ -1,0 +1,385 @@
+// שימורים → Yahel Dialer (owner 14/12/2026): every customer in the tab 'שימורים לטלי' of the sales report
+// (דוח מכר) who is still open goes into the dialer campaign "שימורים", where Yuval and Tali call.
+// The status the rep saves in the dialer comes back to the tab by itself (G status, H note, M credited to),
+// so the tab stops being a work list. The tab 'שימורים – סיכום' shows the numbers: retention %, by who
+// saved, by month, by reason, by the rep who sold.
+// The move into the tab itself (24h without the rep's explanation / "ישיר לטלי") stays in scenario 10132298.
+//
+// Env: RETENTION_DIALER = live (default) | dry | off; RETENTION_CAMPAIGN (default "שימורים");
+//      RETENTION_CUSTOMER_FLOWS = off (default: no ManyChat "עסקה נסגרה" / "פולואפ" to these customers) | on;
+//      SALES_REPORT_SHEET_ID.
+const store = require('../store');
+const google = require('../google');
+const D = require('../dialer/client');
+const E = process.env;
+const log = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), ...o }));
+
+const SHEET = () => E.SALES_REPORT_SHEET_ID || '12NkSDD2emzTYb4n5Zt5P9aLdEcgtrIGelZCKRoU7dZI';
+const TAB = 'שימורים לטלי';
+const SUM_TAB = 'שימורים – סיכום';
+const q = (t) => `'${t.replace(/'/g, "''")}'`;
+const mode = () => (E.RETENTION_DIALER || 'live').toLowerCase();
+const CAMPAIGN = () => String(E.RETENTION_CAMPAIGN || 'שימורים').trim();
+const customerFlows = () => (E.RETENTION_CUSTOMER_FLOWS || 'off').toLowerCase() === 'on';
+const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+const FINAL = /^(שומר|לא שומר|לא רלוונטי)/;
+const norm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+const st = (n, d) => store.load('retention/' + n, d);
+const save = (n, v) => store.save('retention/' + n, v);
+
+// column indexes in 'שימורים לטלי' (A..P)
+const C = { date: 0, cust: 1, name: 2, phone: 3, rep: 4, why: 5, status: 6, note: 7, sent: 10, credit: 12, src: 13, dialer: 15 };
+const colL = (i) => String.fromCharCode(65 + i);
+
+const ilParts = (d = new Date()) => Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d).map((x) => [x.type, x.value]));
+const dm = (d) => { const p = ilParts(d); return `${p.day}.${p.month}`; };
+const stamp = (d) => { const p = ilParts(d); return `${p.year}-${p.month}-${p.day} ${p.hour === '24' ? '00' : p.hour}:${p.minute}`; };
+
+async function readTab() {
+  const r = await google.sheets({ url: `/spreadsheets/${SHEET()}/values/${encodeURIComponent(q(TAB) + '!A1:P3000')}` });
+  return (r.body && r.body.values) || [];
+}
+async function writeCells(data) {
+  if (!data.length) return;
+  await google.sheets({ url: `/spreadsheets/${SHEET()}/values:batchUpdate`, method: 'POST', body: { valueInputOption: 'RAW', data } });
+}
+async function campaign() {
+  const list = await D.campaigns();
+  return list.find((c) => norm(c.name) === CAMPAIGN()) || null;
+}
+// 0 = the sale month is this month, 1 = last month, … (from '(חודש נובמבר 2026)' in F, else the transfer date in A)
+function monthAge(r, now = new Date()) {
+  const p = ilParts(now); const cur = +p.year * 12 + (+p.month - 1);
+  const m = norm(r[C.why]).match(/\(חודש (\S+) (\d{4})\)/);
+  if (m && MONTHS.includes(m[1])) return cur - (+m[2] * 12 + MONTHS.indexOf(m[1]));
+  const d = norm(r[C.date]).match(/^(\d{4})-(\d{2})/);
+  return d ? cur - (+d[1] * 12 + (+d[2] - 1)) : 99;
+}
+const rowKey = (r) => norm(r[C.src]) || ('cust:' + norm(r[C.cust]));
+
+// ---- 1) open rows → the dialer campaign ----
+// The cancellation reason from the daily yes report: column 'תיעוד yes' of the month tab the row came from (N = 'דצמבר 2026'!W286).
+async function yesReasons(rows) {
+  const want = new Map(); // tab → [row numbers]
+  for (const r of rows) { const m = norm(r[C.src]).match(/^'?(.+?)'?!([A-Z]+)(\d+)$/); if (m) { if (!want.has(m[1])) want.set(m[1], []); want.get(m[1]).push(+m[3]); } }
+  const out = {};
+  for (const [tab, nums] of want) {
+    try {
+      const r = await google.sheets({ url: `/spreadsheets/${SHEET()}/values/${encodeURIComponent(q(tab) + '!A1:Z1500')}` });
+      const v = (r.body && r.body.values) || []; const hd = (v[0] || []).map(norm);
+      const col = (pre) => hd.findIndex((x) => x.startsWith(pre));
+      const hY = col('תיעוד yes'), hN = col('הערות'), hK = col('מה נמכר'), hL = col('179/199'), hR = col('ממירים'), hW = col('הסבר נציג');
+      const at = (row, h) => (h >= 0 ? norm(row[h]) : '');
+      for (const n of nums) {
+        const row = v[n - 1] || [];
+        const w = at(row, hW);
+        out[`${tab}|${n}`] = { yes: at(row, hY).replace(/🔴\s*/g, ''), notes: at(row, hN), product: at(row, hK), plan: at(row, hL), converters: at(row, hR), repWhy: /^[➡✅⏳]/.test(w) ? '' : w };
+      }
+    } catch (e) { log({ ev: 'retention_yes_err', tab, err: String(e.message || e).slice(0, 200) }); }
+  }
+  return out;
+}
+// The original closing call's AI summary (owner 14/12/2026): from the dialer calls index (answered calls with a
+// summary, last ~40 days), else the sheet 'לוג שיקופים' (older calls, ToChat). Prefer the selling rep's call, then the longest.
+const LOG_SHEET = () => E.LEADS_SHEET_ID || '1QXWDWawAVRj6W5dxtbKesD7Z3NZtOuEEBaq0O-2QYF0';
+const LOG_TAB = () => E.LEADS_SHEET_TAB || 'לוג שיקופים';
+const secs = (t) => { const m = String(t || '').match(/(\d+):(\d{2})/); return m ? +m[1] * 60 + +m[2] : 0; };
+const firstName = (n) => norm(n).split(' ')[0];
+async function saleSummaries(rows) {
+  const want = new Map(rows.map((r) => [D.normPhone(r[C.phone]), firstName(r[C.rep])]).filter(([p]) => p));
+  const found = new Map(); // phone → [{at, agent, sec, summary}]
+  const add = (p, c) => { if (!want.has(p) || !c.summary) return; if (!found.has(p)) found.set(p, []); found.get(p).push(c); };
+  try {
+    for (const c of await require('../dialer/shikuf').allCalls()) add(D.normPhone(c.phone), { at: c.endedAt || c.startedAt, agent: c.agentName || '', sec: Number(c.talkSeconds) || 0, summary: norm(c.summary) });
+  } catch (e) { log({ ev: 'retention_calls_err', err: String(e.message || e).slice(0, 200) }); }
+  if ([...want.keys()].some((p) => !found.has(p))) {
+    try {
+      const r = await google.sheets({ url: `/spreadsheets/${LOG_SHEET()}/values/${encodeURIComponent(q(LOG_TAB()) + '!A2:G')}` });
+      for (const x of (r.body && r.body.values) || []) { const p = D.normPhone(x[2]); if (found.has(p) && found.get(p).some((c) => c.fromDialer !== false)) continue; add(p, { at: norm(x[0]), agent: norm(x[1]), sec: secs(x[4]), summary: norm(x[6]), fromDialer: false }); }
+    } catch (e) { log({ ev: 'retention_log_err', err: String(e.message || e).slice(0, 200) }); }
+  }
+  const out = {};
+  for (const [p, list] of found) {
+    const rep = want.get(p);
+    list.sort((a, b) => ((rep && firstName(b.agent) === rep) - (rep && firstName(a.agent) === rep)) || b.sec - a.sec);
+    out[p] = list[0];
+  }
+  return out;
+}
+const callDate = (at) => { if (/^\d{4}-/.test(String(at))) { const p = ilParts(new Date(at)); return `${p.day}/${p.month}`; } return String(at || '').slice(0, 5); };
+const yesKey = (r) => { const m = norm(r[C.src]).match(/^'?(.+?)'?!([A-Z]+)(\d+)$/); return m ? `${m[1]}|${m[3]}` : ''; };
+function leadNote(r, why2 = {}, sale = null) {
+  const yes = why2.yes || ''; const notes = why2.notes || '';
+  const sold = [why2.product && 'מה נמכר: ' + why2.product, why2.plan && 'מסלול: ' + why2.plan, why2.converters && 'ממירים: ' + why2.converters].filter(Boolean).join(', ');
+  const saleTxt = sale && sale.summary ? `סיכום שיחת הסגירה (${callDate(sale.at)} ${firstName(sale.agent)}): ${sale.summary.slice(0, 1800)}` : '';
+  const why = norm(r[C.why]).replace(/\s*\(חודש.*\)$/, '');
+  const month = (norm(r[C.why]).match(/\(חודש ([^)]+)\)/) || [])[1];
+  return [
+    'שימור', why && 'מה קרה: ' + why, why2.repWhy && 'הסבר הנציג: ' + why2.repWhy, yes && 'סיבת הביטול (yes): ' + yes.slice(0, 1500), notes && 'הערות מהדוח: ' + notes.slice(0, 600), sold, saleTxt, month && 'חודש מכירה: ' + month, norm(r[C.rep]) && 'נציג מוכר: ' + norm(r[C.rep]),
+    norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust]), norm(r[C.status]) && 'סטטוס אצל טלי: ' + norm(r[C.status]), norm(r[C.note]) && 'הערות טלי: ' + norm(r[C.note]),
+  ].filter(Boolean).join(' | ').replace(CARD_RE, maskCard).slice(0, 4000);
+}
+// The dialer refuses a note with payment data in any form (a card number, and also an expiry, a code or a PIN in
+// words: CARD_IN_NOTE). Such a customer is sent again with this short note: only the sheet's structured fields.
+function safeNote(r) {
+  const why = norm(r[C.why]).replace(/\s*\(חודש.*\)$/, '');
+  const month = (norm(r[C.why]).match(/\(חודש ([^)]+)\)/) || [])[1];
+  return ['שימור', why && 'מה קרה: ' + why.replace(/\d/g, '').slice(0, 200), month && 'חודש מכירה: ' + month, norm(r[C.rep]) && 'נציג מוכר: ' + norm(r[C.rep]),
+    norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust]), 'חלק מההערות הוסתרו: נראה בהן פרט אשראי. הפרטים המלאים בדוח המכר.'].filter(Boolean).join(' | ');
+}
+// never carry a card number (call summaries / notes sometimes have one; the dialer refuses it: CARD_IN_NOTE)
+const CARD_RE = /(?:\d[ -]?){12,18}\d/g;
+const maskCard = (m) => { const d = m.replace(/\D/g, ''); return d.length >= 13 ? '[כרטיס ****' + d.slice(-4) + ']' : m; };
+// Owner 14/12/2026: everyone who fell this month and last month. A deal the rep explained ('… (נציג DD/MM)' in
+// 'הסבר נציג') never reached the tab: add it, so it is called, counted and credited like the rest.
+async function adoptFallen(rows, { dry }) {
+  const have = new Set(rows.slice(1).map((r) => norm((r || [])[C.src])).filter(Boolean));
+  // the month tabs' rows move (sorted / pasted), so a cell address is not a customer: also skip a customer already in the tab
+  const custKeys = (num, phone) => { const n = String(num || '').replace(/\D/g, ''); const p = D.normPhone(phone); return [n.length >= 6 && 'n' + n, p && 'p' + p].filter(Boolean); };
+  const haveCust = new Set(rows.slice(1).flatMap((r) => custKeys((r || [])[C.cust], (r || [])[C.phone])));
+  const p = ilParts(new Date()); const tabs = [0, 1].map((k) => { const d = new Date(+p.year, +p.month - 1 - k, 1); return MONTHS[d.getMonth()] + ' ' + d.getFullYear(); });
+  const add = [];
+  for (const tab of tabs) {
+    let v; try { v = ((await google.sheets({ url: `/spreadsheets/${SHEET()}/values/${encodeURIComponent(q(tab) + '!A1:Z1500')}` })).body || {}).values || []; } catch { continue; }
+    const hd = (v[0] || []).map(norm); const hW = hd.findIndex((x) => x.startsWith('הסבר נציג')); if (hW < 0) continue;
+    v.forEach((r, i) => {
+      if (!i || !r) return; const w = norm(r[hW]); if (!/\(נציג \d{1,2}\/\d{1,2}\)/.test(w)) return;
+      const src = `'${tab}'!${colL(hW)}${i + 1}`; if (have.has(src)) return;
+      const ks = custKeys(r[6], r[3]); if (ks.some((k) => haveCust.has(k))) return; ks.forEach((k) => haveCust.add(k));
+      const nowS = stamp(new Date());
+      add.push([nowS, String(r[6] || '').replace(/\D/g, ''), norm(r[2]), norm(r[3]), norm(r[7]), w.replace(/\s*\(נציג [^)]*\)\s*$/, '') + ' (חודש ' + tab + ')', '', '', nowS, 0, nowS, '', '', src, '|']);
+    });
+  }
+  if (!add.length || dry) return { adopted: add.length, dry: !!dry };
+  const start = rows.length + 1;
+  await writeCells([{ range: q(TAB) + '!A' + start + ':O' + (start + add.length - 1), values: add }]);
+  log({ ev: 'retention_adopted', count: add.length });
+  return { adopted: add.length };
+}
+// Owner 14/12/2026: this month's customers first (the dialer takes a lead priority since main 94c8e694, PR 821):
+// this month 10 (high), last month 0. A row moves down by itself when the month turns (re-sent with PATCH).
+const PRIO = (age) => (age === 0 ? 10 : 0);
+// Leads already in the campaign get their month's priority, a few each round (the public API allows 120 a minute).
+async function reprioritize(rows, pushed) {
+  const ageOf = new Map(); rows.forEach((r, i) => { if (i && r && (norm(r[C.name]) || norm(r[C.phone]))) ageOf.set(rowKey(r), monthAge(r)); });
+  let done = 0; let gone = 0;
+  for (const [k, p] of Object.entries(pushed)) {
+    if (done >= 60) break;
+    if (!p || !p.leadId || p.closed || !ageOf.has(k)) continue;
+    const want = PRIO(ageOf.get(k)); if (p.prio === want) continue;
+    try { await D.ok('/public/leads/' + encodeURIComponent(p.leadId), { method: 'PATCH', body: { priority: want } }); p.prio = want; done++; }
+    catch (e) { if (e.status === 404) { p.closed = true; gone++; } else { log({ ev: 'retention_prio_failed', leadId: p.leadId, status: e.status }); break; } }
+  }
+  return { reprioritized: done, gone };
+}
+
+async function push({ dry = mode() === 'dry' } = {}) {
+  if (mode() === 'off') return { status: 'off' };
+  let rows = await readTab();
+  const adopted = await adoptFallen(rows, { dry });
+  if (adopted.adopted && !dry) rows = await readTab();
+  const pushed = st('pushed', {});
+  const todo = []; const bad = [];
+  rows.forEach((r, i) => {
+    if (i === 0 || !r) return;
+    if (!norm(r[C.name]) && !norm(r[C.phone])) return;
+    const untouched = /^לא שומר/.test(norm(r[C.status])); // owner 14/12/2026: every 'לא שומר' of this + last month goes back in, also where Tali wrote he refused
+    if (FINAL.test(norm(r[C.status])) && !untouched) return;
+    const k = rowKey(r);
+    if (pushed[k] || norm(r[C.dialer])) return;
+    const phone = D.normPhone(r[C.phone]);
+    if (!phone) { bad.push({ row: i + 1, name: norm(r[C.name]), phone: norm(r[C.phone]) }); return; }
+    const name = norm(r[C.name]).replace(/^\.$/, '');
+    const [firstName, ...rest] = name.split(' ');
+    const age = monthAge(r); if (age < 0 || age > 1) return; // this month and last month only
+    todo.push({ row: i + 1, key: k, age, untouched, oldNote: norm(r[C.note]), at: norm(r[C.date]), r, lead: { phone, priority: PRIO(age), firstName: firstName || undefined, lastName: rest.join(' ') || undefined, externalId: 'retention-' + (norm(r[C.cust]) || phone) } });
+  });
+  // this month first (priority 10, see PRIO), newest first in each month (upload order)
+  todo.sort((a, b) => a.age - b.age || b.at.localeCompare(a.at));
+  const yes = todo.length ? await yesReasons(todo.map((t) => t.r)) : {};
+  const sales = todo.length ? await saleSummaries(todo.map((t) => t.r)) : {};
+  for (const t of todo) { t.lead.note = leadNote(t.r, yes[yesKey(t.r)], sales[t.lead.phone]); t.safe = safeNote(t.r); delete t.r; }
+  const camp = await campaign();
+  if (!camp) { log({ ev: 'retention_no_campaign', campaign: CAMPAIGN(), waiting: todo.length }); return { status: 'no-campaign', campaign: CAMPAIGN(), waiting: todo.length, badPhones: bad, adopted }; }
+  if (!dry && !todo.length) { const pr = await reprioritize(rows, pushed); if (pr.reprioritized || pr.gone) save('pushed', pushed); return { status: 'ok', adopted, campaign: camp.name, toAdd: 0, ...pr, badPhones: bad }; }
+  if (dry || !todo.length) return { status: dry ? 'dry' : 'ok', adopted, campaign: camp.name, toAdd: todo.length, sample: todo.slice(0, 5).map((t) => ({ row: t.row, phone: t.lead.phone, note: t.lead.note })), badPhones: bad };
+  const added = []; const skipped = []; const writes = []; const now = new Date();
+  const leads = st('leads', {});
+  // small batches: the notes carry call summaries and the dialer refuses big bodies (413); a 413 halves the batch
+  const send = async (batch) => {
+    try { return await D.bulkLeads(camp.id, batch.map((t) => t.lead), 'שימורים מדוח המכר'); }
+    catch (e) {
+      if (e.status !== 413 || batch.length === 1) throw e;
+      const h = Math.ceil(batch.length / 2); const a = await send(batch.slice(0, h)); const b = await send(batch.slice(h));
+      return { added: [...(a.added || []), ...(b.added || [])], skipped: [...(a.skipped || []), ...(b.skipped || [])] };
+    }
+  };
+  const cardRetry = [];
+  const batches = []; for (let i = 0; i < todo.length; i += 10) batches.push(todo.slice(i, i + 10));
+  for (let bi = 0; bi < batches.length; bi++) {
+    const batch = batches[bi];
+    const r = await send(batch);
+    const byPhone = new Map(batch.map((t) => [t.lead.phone, t]));
+    for (const a of r.added || []) {
+      const t = byPhone.get(D.normPhone(a.phone)); if (!t) continue;
+      pushed[t.key] = { phone: t.lead.phone, leadId: a.leadId || null, at: now.toISOString(), prio: t.lead.priority };
+      if (a.leadId) leads[a.leadId] = t.key;
+      writes.push({ range: q(TAB) + '!' + colL(C.dialer) + t.row, values: [['בקמפיין ' + dm(now)]] });
+      if (t.untouched) { writes.push({ range: q(TAB) + '!' + colL(C.status) + t.row, values: [['בטיפול']] }); writes.push({ range: q(TAB) + '!' + colL(C.note) + t.row, values: [[['הוחזר לשימורים ' + dm(now) + ' (היה לא שומר)', t.oldNote].filter(Boolean).join(' | ')]] }); }
+      added.push(t.lead.phone);
+    }
+    for (const s of r.skipped || []) {
+      const t = byPhone.get(D.normPhone(s.phone));
+      // the note held payment data: once more with the short note (the next batch of this run)
+      if (t && s.reason === 'CARD_IN_NOTE' && t.safe && t.lead.note !== t.safe) { t.lead.note = t.safe; cardRetry.push(t); continue; }
+      skipped.push({ phone: s.phone, reason: s.reason, detail: s.detail });
+      // already open in this campaign = it is there; anything else is retried next time
+      if (t && /DUPLICATE|ALREADY|OPEN_IN_CAMPAIGN/i.test(String(s.reason))) { pushed[t.key] = { phone: t.lead.phone, leadId: null, at: now.toISOString(), note: s.reason }; writes.push({ range: q(TAB) + '!' + colL(C.dialer) + t.row, values: [['בקמפיין ' + dm(now)]] }); }
+    }
+    if (bi === batches.length - 1 && cardRetry.length) { batches.push(cardRetry.splice(0)); log({ ev: 'retention_card_note_retry', count: batches[batches.length - 1].length }); }
+  }
+  const pr = await reprioritize(rows, pushed);
+  save('pushed', pushed); save('leads', leads);
+  if (!norm((rows[0] || [])[C.dialer])) writes.push({ range: q(TAB) + '!' + colL(C.dialer) + '1', values: [['בחייגן']] });
+  await writeCells(writes);
+  log({ ev: 'retention_pushed', added: added.length, skipped: skipped.length, bad: bad.length });
+  return { status: 'ok', adopted, campaign: camp.name, added: added.length, skipped, ...pr, badPhones: bad };
+}
+
+// Rewrite the note of leads already in the campaign (one POST /public/leads each: the dialer returns the
+// same open lead, no duplicate). For leads that went in before the note had the reason / closing summary.
+async function refreshNotes({ dry = true } = {}) {
+  const rows = await readTab(); const pushed = st('pushed', {});
+  const list = rows.map((r, i) => ({ r, row: i + 1 })).filter(({ r, row }) => row > 1 && r && pushed[rowKey(r)] && !FINAL.test(norm(r[C.status])) && D.normPhone(r[C.phone]));
+  const yes = await yesReasons(list.map((x) => x.r)); const sales = await saleSummaries(list.map((x) => x.r));
+  const camp = await campaign(); if (!camp) return { status: 'no-campaign' };
+  const done = []; const failed = [];
+  for (const { r, row } of list) {
+    const phone = D.normPhone(r[C.phone]); const name = norm(r[C.name]).replace(/^\.$/, ''); const [f, ...rest] = name.split(' ');
+    const body = { campaignId: camp.id, phone, firstName: f || 'לקוח', lastName: rest.join(' ') || undefined, note: leadNote(r, yes[yesKey(r)], sales[phone]) };
+    if (dry) { done.push({ row, phone, note: body.note }); continue; }
+    try { const x = await D.ok('/public/leads', { method: 'POST', body, retries: 2 }); done.push({ row, phone, leadId: x.leadId }); }
+    catch (e) { failed.push({ row, phone, err: String(e.message || e).slice(0, 200) }); }
+  }
+  return { dry, refreshed: done.length, failed, sample: done.slice(0, 3) };
+}
+
+// ---- 2) a status saved in the campaign → the tab ----
+let campId = null;
+async function isRetention(d) {
+  if (d.leadId && st('leads', {})[d.leadId]) return true;
+  if (d.campaignName) return norm(d.campaignName) === CAMPAIGN(); // the event names its campaign: no dialer call
+  if (!d.campaignId) return false;
+  if (!campId) { try { const c = await campaign(); campId = c && c.id; } catch { return false; } }
+  return String(d.campaignId) === String(campId);
+}
+function mapStatus(d) {
+  const label = norm(d.statusLabel);
+  if (d.category === 'SALE' || /^שומר|שימר|נשמר/.test(label)) return 'שומר ✅';
+  if (/לא רלוונטי|מספר שגוי|מספר לא נכון/.test(label)) return 'לא רלוונטי';
+  if (d.category === 'FOLLOW_UP' || /אין מענה|לא עונה|לא ענה|חזרה|פולואפ|תא קולי|עסוק/.test(label)) return 'בטיפול';
+  if (d.category === 'NOT_INTERESTED' || /לא מעוניין|לא שומר|ביטל/.test(label)) return 'לא שומר ❌';
+  return 'בטיפול';
+}
+// Returns { retention: true, ... } when the event belongs to the campaign (then events.js sends no customer flow unless RETENTION_CUSTOMER_FLOWS=on).
+async function onStatus(d) {
+  if (!(await isRetention(d))) return { retention: false };
+  const out = { retention: true, customerFlows: customerFlows() };
+  if (mode() === 'off') return { ...out, skipped: 'off' };
+  const status = mapStatus(d);
+  const agent = norm(d.agentName).split(' ')[0];
+  const rows = await readTab();
+  const key = d.leadId && st('leads', {})[d.leadId];
+  const phones = (Array.isArray(d.phones) ? d.phones : [d.phone]).map(D.normPhone).filter(Boolean);
+  // the row the lead came from; else the newest open row with this phone
+  let idx = key ? rows.findIndex((r, i) => i > 0 && r && rowKey(r) === key) : -1;
+  if (idx < 0) for (let i = rows.length - 1; i > 0; i--) { const r = rows[i] || []; if (phones.includes(D.normPhone(r[C.phone])) && (!FINAL.test(norm(r[C.status])) || idx < 0)) { idx = i; if (!FINAL.test(norm(r[C.status]))) break; } }
+  if (idx < 0) { log({ ev: 'retention_status_no_row', leadId: d.leadId }); return { ...out, skipped: 'no-row' }; }
+  const r = rows[idx]; const rn = idx + 1;
+  const line = `${dm(new Date())} ${agent || 'חייגן'}: ${norm(d.statusLabel) || status}`;
+  const prevNote = norm(r[C.note]);
+  const note = (prevNote.includes(line) ? prevNote : [prevNote, line].filter(Boolean).join(' / ')).slice(-1500);
+  const writes = [
+    { range: q(TAB) + '!' + colL(C.status) + rn, values: [[status]] },
+    { range: q(TAB) + '!' + colL(C.note) + rn, values: [[note]] },
+  ];
+  // credit: whoever saved it (scenario 10132298 keeps a name that is already there)
+  if (/^שומר/.test(status)) writes.push({ range: q(TAB) + '!' + colL(C.credit) + rn, values: [[agent || 'טלי']] });
+  if (mode() === 'dry') { log({ ev: 'retention_status_dry', row: rn, status, agent }); return { ...out, dry: true, row: rn, status }; }
+  await writeCells(writes);
+  log({ ev: 'retention_status', row: rn, status, agent, leadId: d.leadId });
+  summaryDue = true;
+  return { ...out, row: rn, status, agent };
+}
+
+// ---- 3) the summary tab ----
+let summaryDue = true;
+const pct = (a, b) => (b ? Math.round((a / b) * 100) + '%' : '-');
+function summarize(rows) {
+  const items = rows.slice(1).filter((r) => r && (norm(r[C.name]) || norm(r[C.phone]))).map((r) => {
+    const s = norm(r[C.status]);
+    const kind = /^שומר/.test(s) ? 'saved' : /^לא שומר/.test(s) ? 'lost' : /^לא רלוונטי/.test(s) ? 'irrelevant' : 'open';
+    const m = norm(r[C.date]).match(/^(\d{4})-(\d{2})/);
+    return { kind, credit: norm(r[C.credit]) || (kind === 'saved' ? 'טלי' : ''), month: m ? MONTHS[+m[2] - 1] + ' ' + m[1] : 'לא ידוע', monthKey: m ? m[1] + m[2] : '0', rep: norm(r[C.rep]) || 'לא ידוע', why: norm(r[C.why]).replace(/\s*\(חודש.*\)$/, '') || 'לא ידוע' };
+  });
+  const count = (l, k) => l.filter((x) => x.kind === k).length;
+  const block = (title, keyOf, sortKey) => {
+    const g = new Map(); for (const x of items) { const k = keyOf(x); if (!g.has(k)) g.set(k, []); g.get(k).push(x); }
+    const out = [[title, 'נכנסו', 'שומרו', 'לא שומרו', 'פתוחים', 'אחוז שימור (מתוך שנסגרו)']];
+    [...g.entries()].sort(sortKey || ((a, b) => b[1].length - a[1].length)).forEach(([k, l]) => { const s = count(l, 'saved'), lo = count(l, 'lost'); out.push([k, l.length, s, lo, count(l, 'open'), pct(s, s + lo)]); });
+    return out;
+  };
+  const s = count(items, 'saved'), lo = count(items, 'lost'), ir = count(items, 'irrelevant'), op = count(items, 'open');
+  const savers = new Map(); items.filter((x) => x.kind === 'saved').forEach((x) => savers.set(x.credit, (savers.get(x.credit) || 0) + 1));
+  const out = [
+    ['שימורים – סיכום', 'עודכן ' + stamp(new Date())],
+    [],
+    ['נכנסו לשימורים', items.length],
+    ['שומרו', s],
+    ['לא שומרו', lo],
+    ['לא רלוונטי', ir],
+    ['עוד פתוחים (בקמפיין בחייגן)', op],
+    ['אחוז שימור מתוך שנסגרו', pct(s, s + lo)],
+    ['אחוז שימור מכל מי שנכנס', pct(s, items.length)],
+    [],
+    ['מי שימר', 'שימורים'],
+    ...[...savers.entries()].sort((a, b) => b[1] - a[1]),
+    [],
+    ...block('לפי חודש העברה', (x) => x.month, (a, b) => b[1][0].monthKey.localeCompare(a[1][0].monthKey)),
+    [],
+    ...block('לפי מה קרה', (x) => x.why),
+    [],
+    ...block('לפי נציג מוכר', (x) => x.rep),
+  ];
+  return { out, totals: { total: items.length, saved: s, lost: lo, irrelevant: ir, open: op, rate: pct(s, s + lo) } };
+}
+async function writeSummary({ dry = mode() === 'dry' } = {}) {
+  const rows = await readTab();
+  const { out, totals } = summarize(rows);
+  if (dry) return { dry: true, totals, rows: out.length };
+  const meta = await google.sheets({ url: `/spreadsheets/${SHEET()}?fields=sheets.properties.title` });
+  const titles = ((meta.body && meta.body.sheets) || []).map((x) => x.properties.title);
+  if (!titles.includes(SUM_TAB)) await google.sheets({ url: `/spreadsheets/${SHEET()}:batchUpdate`, method: 'POST', body: { requests: [{ addSheet: { properties: { title: SUM_TAB, rightToLeft: true } } }] } });
+  await google.sheets({ url: `/spreadsheets/${SHEET()}/values/${encodeURIComponent(q(SUM_TAB) + '!A1:F500')}:clear`, method: 'POST', body: {} });
+  await google.sheets({ url: `/spreadsheets/${SHEET()}/values/${encodeURIComponent(q(SUM_TAB) + '!A1:F' + out.length)}`, method: 'PUT', qs: [{ key: 'valueInputOption', value: 'RAW' }], body: { values: out.map((r) => [...r, '', '', '', '', '', ''].slice(0, 6)) } });
+  summaryDue = false;
+  return { written: true, totals };
+}
+
+// ---- timer: every 10 minutes push new rows; the summary after a change and at least hourly ----
+let last = { push: null, summary: null, error: null }; let busy = false; let lastSum = 0;
+async function tick() {
+  if (busy || mode() === 'off') return; busy = true;
+  try {
+    last.push = { at: new Date().toISOString(), ...(await push()) };
+    if (last.push.added) summaryDue = true;
+    if (summaryDue || Date.now() - lastSum > 3600000) { last.summary = { at: new Date().toISOString(), ...(await writeSummary()) }; lastSum = Date.now(); }
+    last.error = null;
+  } catch (e) { last.error = { at: new Date().toISOString(), err: String(e.message || e).slice(0, 300) }; log({ ev: 'retention_err', err: last.error.err }); }
+  finally { busy = false; }
+}
+let timer = null;
+function start() { if (timer) return; setTimeout(tick, 60000); timer = setInterval(tick, 10 * 60000); }
+const status = () => ({ mode: mode(), campaign: CAMPAIGN(), customerFlows: customerFlows(), pushed: Object.keys(st('pushed', {})).length, ...last });
+
+module.exports = { refreshNotes, saleSummaries, monthAge, push, onStatus, isRetention, mapStatus, summarize, writeSummary, tick, start, status, leadNote, _reset: () => { campId = null; } };
