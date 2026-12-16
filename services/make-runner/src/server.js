@@ -71,7 +71,7 @@ http.createServer(async (req, res) => {
     const isAdmin = !!E.ADMIN_KEY && given === E.ADMIN_KEY;
     // TASK_KEY: limited key for scheduled Claude tasks that cannot read Railway variables.
     // It may run scenarios and read run logs, data stores and saved files; nothing else (no mode switches, no Google passthrough).
-    const isTask = !!E.TASK_KEY && given === E.TASK_KEY && /^\/admin\/(run\/\d+|runs\/\d+|ds\/\d+|files(\/.*)?|scenarios|green\/[A-Za-z]+|dialer\/shikuf)$/.test(u.pathname) && (req.method === 'GET' || /^\/admin\/(run|green)\//.test(u.pathname));
+    const isTask = !!E.TASK_KEY && given === E.TASK_KEY && /^\/admin\/(run\/\d+|runs\/\d+|ds\/\d+|files(\/.*)?|scenarios|green\/[A-Za-z]+|dialer\/shikuf|dialer\/attendance)$/.test(u.pathname) && (req.method === 'GET' || /^\/admin\/(run|green)\//.test(u.pathname));
     if (!isAdmin && !isTask) return send(res, 401, { error: 'unauthorized' });
     const body = req.method === 'POST' ? parseBody(await readBody(req), 'application/json', []) : {};
     let m;
@@ -147,9 +147,22 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/upload-guard') return send(res, 200, store.load('jobs/upload-guard', []).slice(0, Number(u.searchParams.get('n')) || 20));
     if (u.pathname === '/admin/noanswer/runs') return send(res, 200, store.load('jobs/noanswer-runs', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/noanswer/log') return send(res, 200, store.load('jobs/noanswer-log', []).slice(0, Number(u.searchParams.get('n')) || 200));
+    if (u.pathname === '/admin/advance-report/run' && req.method === 'POST') return send(res, 200, await runAdvanceReport({ dry: u.searchParams.get('dry') !== '0', today: u.searchParams.get('today') === '1' })); // ?dry=1 (default) / dry=0; &today=1 = morning (today) report
+    if (u.pathname === '/admin/advance-report/runs') return send(res, 200, store.load('jobs/advance-report', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/dedupe/runs') return send(res, 200, store.load('jobs/dedupe', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/dialer/shikuf') return send(res, 200, await require('./dialer/shikuf').lookup({ phones: u.searchParams.get('phones'), names: u.searchParams.get('names'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only call lookup for the שיקופים bot (TASK_KEY)
+    if (u.pathname === '/admin/dialer/attendance') return send(res, 200, await require('./dialer/attendance').days({ date: u.searchParams.get('date'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only first/last call per rep per day for the attendance tasks (TASK_KEY)
     if (u.pathname === '/admin/repstatus') return send(res, 200, req.method === 'POST' ? await require('./dialer/repstatus').run({ slot: u.searchParams.get('slot') || undefined, dry: u.searchParams.get('dry') !== '0', force: u.searchParams.get('force') === '1' }).catch((e) => ({ status: 'error', error: String(e.message || e) })) : require('./dialer/repstatus').status()); // סטטוס נציגים (POST: dry by default, dry=0 sends)
+    if (u.pathname === '/admin/talkpace') return send(res, 200, req.method === 'POST' ? await require('./dialer/talkpace').run({ dry: u.searchParams.get('dry') !== '0', force: u.searchParams.get('force') === '1' }).catch((e) => ({ status: 'error', error: String(e.message || e) })) : require('./dialer/talkpace').status()); // קצב שיחה 12:30 to the reps group (POST: dry by default, dry=0 sends)
+    if (u.pathname.startsWith('/admin/invoices')) { // invoice collector (Yahel Finance): GET status, POST run (dry by default), POST setup / ping
+      const I = require('./invoices');
+      if (u.pathname === '/admin/invoices' && req.method !== 'POST') return send(res, 200, I.status());
+      if (u.pathname === '/admin/invoices/run' && req.method === 'POST') return send(res, 200, await I.run({ kind: u.searchParams.get('kind') === 'backfill' ? 'backfill' : 'daily', dry: u.searchParams.get('dry') !== '0', limit: Number(u.searchParams.get('limit')) || undefined, log }).catch((e) => ({ error: String(e.message || e) })));
+      if (u.pathname === '/admin/invoices/ping') return send(res, 200, await require('./invoices/hook').ping().catch((e) => ({ error: String(e.message || e) })));
+      if (u.pathname === '/admin/invoices/setup' && req.method === 'POST') return send(res, 200, await require('./invoices/hook').setup(require('./invoices/rules').COLUMNS).catch((e) => ({ error: String(e.message || e) })));
+    }
+    if (u.pathname === '/admin/retention/refresh-notes' && req.method === 'POST') return send(res, 200, await require('./retention').refreshNotes({ dry: u.searchParams.get('dry') !== '0' }).catch((e) => ({ error: String(e.message) }))); // rewrite notes of leads already in the campaign (dry by default)
+    if (u.pathname === '/admin/retention') { const R = require('./retention'); if (req.method !== 'POST') return send(res, 200, R.status()); const dry = u.searchParams.get('dry') !== '0'; return send(res, 200, { push: await R.push({ dry }).catch((e) => ({ error: String(e.message) })), summary: await R.writeSummary({ dry }).catch((e) => ({ error: String(e.message) })) }); } // POST: dry by default, dry=0 runs
     if (u.pathname === '/admin/dialer/shikuf/status') return send(res, 200, require('./dialer/shikuf').status());
     if (u.pathname === '/admin/dialer') return send(res, 200, { target: require('./dialer/bridge').target(), ...require('./dialer/events').status(), whatsapp: require('./dialer/whatsapp').status() });
     if ((m = /^\/admin\/dialer\/customer\/([^/]+)$/.exec(u.pathname))) return send(res, 200, await require('./leads/tochat-client').customerStatus(decodeURIComponent(m[1])).catch((e) => ({ error: String(e.message) })));
@@ -197,7 +210,33 @@ setInterval(() => {
 
 require('./dialer/events').start();
 require('./dialer/shikuf').start(); // local index of answered dialer calls for the שיקופים bot
+require('./dialer/talkpace').start(log); // קצב שיחה: Sun–Thu 12:30 talk-share message to the yes reps group
+require('./retention').start(); // שימורים: open rows of 'שימורים לטלי' → dialer campaign "שימורים", statuses back, summary tab
 require('./dialer/repstatus').start(log); // סטטוס נציגים 12:28 / 17:28 from the dialer (was a Claude task on the Mac reading ToChat)
+require('./invoices').start(log); // Yahel Finance: invoices from 4 mailboxes → Drive archive + Master sheet (daily 10:00 + historical backfill)
+// ---- nightly advance report (הקדמות למחר שלא אושרו → הנהלה מצומצם, 20:00) ----
+let advBusy = false;
+async function runAdvanceReport({ dry, today = false }) {
+  if (advBusy) return { status: 'busy' };
+  advBusy = true;
+  try { const r = await require('./advance-report').run({ dry, log, today }); log({ ev: 'advance_report', today, dry, total: r.total, open: r.open, sent: r.sent }); return r; }
+  catch (e) { log({ ev: 'advance_report_err', err: String(e && e.stack || e) }); return { status: 'error', error: String(e.message || e) }; }
+  finally { advBusy = false; }
+}
+setInterval(() => {
+  const A = require('./advance-report'); const m = A.mode(); if (m === 'off' || advBusy) return;
+  const now = new Date(); if (!scheduler.due(A.SCHEDULE, scheduler.lastRun('job_advance_report'), now)) return;
+  scheduler.markRun('job_advance_report', now.toISOString());
+  runAdvanceReport({ dry: m === 'dry' });
+}, 30000);
+// Sun–Fri 08:00: advances for today not approved → same group, to push them the same day
+setInterval(() => {
+  const A = require('./advance-report'); const m = A.mode(); if (m === 'off' || advBusy) return;
+  const now = new Date(); if (!scheduler.due(A.MORNING_SCHEDULE, scheduler.lastRun('job_advance_report_morning'), now)) return;
+  scheduler.markRun('job_advance_report_morning', now.toISOString());
+  runAdvanceReport({ dry: m === 'dry', today: true });
+}, 30000);
+
 // ---- scheduler tick ----
 setInterval(() => {
   const now = new Date();
