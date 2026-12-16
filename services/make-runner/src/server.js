@@ -154,6 +154,13 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/dialer/attendance') return send(res, 200, await require('./dialer/attendance').days({ date: u.searchParams.get('date'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only first/last call per rep per day for the attendance tasks (TASK_KEY)
     if (u.pathname === '/admin/repstatus') return send(res, 200, req.method === 'POST' ? await require('./dialer/repstatus').run({ slot: u.searchParams.get('slot') || undefined, dry: u.searchParams.get('dry') !== '0', force: u.searchParams.get('force') === '1' }).catch((e) => ({ status: 'error', error: String(e.message || e) })) : require('./dialer/repstatus').status()); // סטטוס נציגים (POST: dry by default, dry=0 sends)
     if (u.pathname === '/admin/talkpace') return send(res, 200, req.method === 'POST' ? await require('./dialer/talkpace').run({ dry: u.searchParams.get('dry') !== '0', force: u.searchParams.get('force') === '1' }).catch((e) => ({ status: 'error', error: String(e.message || e) })) : require('./dialer/talkpace').status()); // קצב שיחה 12:30 to the reps group (POST: dry by default, dry=0 sends)
+    if (u.pathname.startsWith('/admin/invoices')) { // invoice collector (Yahel Finance): GET status, POST run (dry by default), POST setup / ping
+      const I = require('./invoices');
+      if (u.pathname === '/admin/invoices' && req.method !== 'POST') return send(res, 200, I.status());
+      if (u.pathname === '/admin/invoices/run' && req.method === 'POST') return send(res, 200, await I.run({ kind: u.searchParams.get('kind') === 'backfill' ? 'backfill' : 'daily', dry: u.searchParams.get('dry') !== '0', limit: Number(u.searchParams.get('limit')) || undefined, log }).catch((e) => ({ error: String(e.message || e) })));
+      if (u.pathname === '/admin/invoices/ping') return send(res, 200, await require('./invoices/hook').ping().catch((e) => ({ error: String(e.message || e) })));
+      if (u.pathname === '/admin/invoices/setup' && req.method === 'POST') return send(res, 200, await require('./invoices/hook').setup(require('./invoices/rules').COLUMNS).catch((e) => ({ error: String(e.message || e) })));
+    }
     if (u.pathname === '/admin/retention/refresh-notes' && req.method === 'POST') return send(res, 200, await require('./retention').refreshNotes({ dry: u.searchParams.get('dry') !== '0' }).catch((e) => ({ error: String(e.message) }))); // rewrite notes of leads already in the campaign (dry by default)
     if (u.pathname === '/admin/retention') { const R = require('./retention'); if (req.method !== 'POST') return send(res, 200, R.status()); const dry = u.searchParams.get('dry') !== '0'; return send(res, 200, { push: await R.push({ dry }).catch((e) => ({ error: String(e.message) })), summary: await R.writeSummary({ dry }).catch((e) => ({ error: String(e.message) })) }); } // POST: dry by default, dry=0 runs
     if (u.pathname === '/admin/dialer/shikuf/status') return send(res, 200, require('./dialer/shikuf').status());
@@ -206,6 +213,7 @@ require('./dialer/shikuf').start(); // local index of answered dialer calls for 
 require('./dialer/talkpace').start(log); // קצב שיחה: Sun–Thu 12:30 talk-share message to the yes reps group
 require('./retention').start(); // שימורים: open rows of 'שימורים לטלי' → dialer campaign "שימורים", statuses back, summary tab
 require('./dialer/repstatus').start(log); // סטטוס נציגים 12:28 / 17:28 from the dialer (was a Claude task on the Mac reading ToChat)
+require('./invoices').start(log); // Yahel Finance: invoices from 4 mailboxes → Drive archive + Master sheet (daily 10:00 + historical backfill)
 // ---- nightly advance report (הקדמות למחר שלא אושרו → הנהלה מצומצם, 20:00) ----
 let advBusy = false;
 async function runAdvanceReport({ dry, today = false }) {
