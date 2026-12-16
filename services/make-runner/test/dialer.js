@@ -147,20 +147,22 @@ const D = require('../src/dialer/client');
   r = await DE.handle({ event: 'STATUS_SAVED', data: { ...fu, leadId: 'T1', phones: ['0508880000'] } }, 't1');
   assert.strictEqual(r.skipped, 'tagged'); assert.strictEqual(r.since, '2026-11-30T00:00:00.000Z');
   assert.ok(!calls.some((c) => /sendFlow|removeTag/.test(c.url)));
-  // 31 days after: a new follow-up removes the tag and sends
-  Date.now = () => Date.parse('2026-12-31T10:00:00Z');
+  // The tags of F1 and Q1 are dated by the real clock, so the later steps are counted from it too (never before the original dates).
+  const DAY = 86400000; const JOB = Math.max(Date.parse('2027-01-15T10:00:00Z'), OLD() + 31 * DAY);
+  // 31+ days after 30/11: a new follow-up removes the tag and sends
+  Date.now = () => JOB - 15 * DAY;
   calls = [];
   r = await DE.handle({ event: 'STATUS_SAVED', data: { ...fu, leadId: 'T2', phones: ['0508880000'] } }, 't2');
   assert.strictEqual(r.sent, true);
   const order = calls.map((c) => (c.url.match(/removeTag|sendFlow|addTag/) || [''])[0]).filter(Boolean);
   assert.deepStrictEqual(order, ['removeTag', 'sendFlow', 'addTag']);
-  // the hourly job on 15/01/2027: the tags sent today (F1, and Q1 in 3b) are 30+ days old → removed; T2 (31/12) stays
-  Date.now = () => Date.parse('2027-01-15T10:00:00Z');
+  // the hourly job 31+ days from today: the tags sent today (F1, and Q1 in 3b) are 30+ days old → removed; T2 (15 days old) stays
+  Date.now = () => JOB;
   calls = [];
   let x = await DE.expireTags();
   assert.deepStrictEqual([x.removed, x.left], [2, 1]);
   assert.deepStrictEqual(calls.filter((c) => /removeTag/.test(c.url)).map((c) => c.body.subscriber_id).sort(), [55, 77]);
-  Date.now = () => Date.parse('2027-02-01T10:00:00Z');
+  Date.now = () => JOB + 17 * DAY;
   x = await DE.expireTags(); assert.deepStrictEqual([x.removed, x.left], [1, 0]);
   process.env.DIALER_FOLLOWUP_TAG_DAYS = '0'; assert.deepStrictEqual(await DE.expireTags(), { off: true }); delete process.env.DIALER_FOLLOWUP_TAG_DAYS;
   Date.now = OLD;
