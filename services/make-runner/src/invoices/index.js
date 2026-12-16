@@ -188,7 +188,7 @@ async function run({ kind = 'daily', dry = mode() !== 'live', limit, log = () =>
       if (!src.ready) { r.sources.push({ key: src.key, skipped: 'no credentials' }); continue; }
       if (kind === 'backfill' && S().backfill[src.key] && S().backfill[src.key].done) { r.sources.push({ key: src.key, skipped: 'backfill done' }); continue; }
       try { await processSource(r, src); r.sources.push({ key: src.key, ok: true }); }
-      catch (e) { r.stats.errors++; r.sources.push({ key: src.key, error: String(e.message || e).slice(0, 300) }); log({ ev: 'invoices_source_err', src: src.key, err: String(e.stack || e) }); }
+      catch (e) { r.stats.errors++; r.sources.push({ key: src.key, error: String(e.message || e).slice(0, 300) }); log({ ev: 'invoices_source_err', src: src.key, err: String(e.stack || e), imap: e.responseText || e.serverResponseCode || (e.authenticationFailed ? 'auth failed' : undefined) }); }
       if (r.budgetHit) break;
     }
     r.secs = Math.round((Date.now() - t0) / 1000);
