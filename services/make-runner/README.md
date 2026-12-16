@@ -112,8 +112,8 @@ Owner 14/12/2026: the customers in the tab `שימורים לטלי` of the דו
 Env: `RETENTION_DIALER` = `live` (default) / `dry` / `off`, `RETENTION_CAMPAIGN` (default `שימורים`), `RETENTION_CUSTOMER_FLOWS`. Status: `GET /admin/retention`; a run now: `POST /admin/retention` (dry by default, `?dry=0` runs).
 
 ## Yahel Finance – invoice collector (`src/invoices/`)
-Collects accounting documents for יהל גלובל (ח.פ 517359451) and יהל תקשורת (ע.מ 206984015) from ygo.direct, yordon1234,
-yaheltikshoret (Gmail, IMAP read-only with an app password each) and the Outlook box (existing Graph app), saves the original
+Collects accounting documents for יהל גלובל (ח.פ 517359451) and יהל תקשורת (ע.מ 206984015) from ygo.direct (read through the
+Apps Script, which runs as that account), yordon1234 and yaheltikshoret (Gmail IMAP read-only, an app password each) and the Outlook box (existing Graph app), saves the original
 file in the existing Drive archive and indexes it in the "Yahel Finance – Master" sheet.
 - **Daily** at 10:00 Israel time, every day: mail of the last 3 days (late and forwarded documents included). Already handled mail is skipped.
 - **Backfill** (`INVOICES_BACKFILL=on`, live mode only): the whole history of every box in batches of `INVOICES_BATCH` (25) documents every
@@ -125,7 +125,7 @@ file in the existing Drive archive and indexes it in the "Yahel Finance – Mast
   their invoice and not counted twice; quotes, orders and payment demands are skipped. 3 failed attempts → listed for review.
 - Drive + sheet go through `apps-script/yahel-finance.gs` deployed as a web app by ygo.direct (the service account has no Drive quota,
   and nothing has to be shared). Views (per-business expenses, income, credits, monthly summary per currency, suppliers) are formulas.
-- Env: `INVOICES_MODE` dry (default) | live | off · `INV_GMAIL_YGO_PASS` `INV_GMAIL_YORDON_PASS` `INV_GMAIL_TIK_PASS` · `ANTHROPIC_API_KEY`
+- Env: `INVOICES_MODE` dry (default) | live | off · `INV_GMAIL_YORDON_PASS` `INV_GMAIL_TIK_PASS` (optional `INV_GMAIL_YGO_PASS` to read ygo.direct over IMAP instead) · `ANTHROPIC_API_KEY`
   (`${{social-agent.ANTHROPIC_API_KEY}}`) · `INVOICES_HOOK_URL` `INVOICES_HOOK_KEY` · optional `INVOICES_REPORT_CHAT` (WhatsApp chat id for the
   daily report), `INVOICES_MODEL` (claude-opus-5-5), `INVOICES_MAX_AI_PER_DAY` (400), `INVOICES_SCAN_ALL_PDFS=1` (also PDFs in mails with no invoice signal).
 - Admin: `GET /admin/invoices` status (sources, backfill checkpoints, AI calls and cost per document) · `POST /admin/invoices/run?kind=daily|backfill&limit=N`

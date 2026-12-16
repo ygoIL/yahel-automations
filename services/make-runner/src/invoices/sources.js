@@ -4,8 +4,10 @@
 // rules.mailSignal says it may hold an accounting document.
 const rules = require('./rules');
 
+// ygo.direct is read through the Apps Script hook (it runs as that account, so no app password / 2-step needed),
+// unless INV_GMAIL_YGO_PASS is set, in which case IMAP is used like the other two.
 const GMAIL = [
-  { key: 'ygo', user: 'ygo.direct@gmail.com', env: 'INV_GMAIL_YGO_PASS' },
+  { key: 'ygo', user: 'ygo.direct@gmail.com', env: 'INV_GMAIL_YGO_PASS', viaScript: true },
   { key: 'yordon', user: 'yordon1234@gmail.com', env: 'INV_GMAIL_YORDON_PASS' },
   { key: 'tik', user: 'yaheltikshoret@gmail.com', env: 'INV_GMAIL_TIK_PASS' },
 ];
@@ -14,7 +16,9 @@ const OUTLOOK = { key: 'outlook', user: () => process.env.INVOICES_OUTLOOK_MAILB
 const GMAIL_Q = '-in:chats (has:attachment OR subject:(חשבונית OR קבלה OR זיכוי OR invoice OR receipt))';
 
 function sources() {
-  const out = GMAIL.map((g) => ({ ...g, kind: 'gmail', mailbox: g.user, ready: Boolean(process.env[g.env]) }));
+  const out = GMAIL.map((g) => (g.viaScript && !process.env[g.env]
+    ? { ...g, kind: 'script', mailbox: g.user, ready: Boolean(process.env.INVOICES_HOOK_URL) }
+    : { ...g, kind: 'gmail', mailbox: g.user, ready: Boolean(process.env[g.env]) }));
   out.push({ key: OUTLOOK.key, kind: 'outlook', mailbox: OUTLOOK.user(), ready: Boolean(process.env.MS_TENANT_ID && process.env.MS_CLIENT_ID && process.env.MS_CLIENT_SECRET) });
   return out;
 }
@@ -70,6 +74,31 @@ async function gmailFetch(src, items) {
   });
 }
 
+// ---------- ygo.direct through the Apps Script hook ----------
+const hook = () => require('./hook');
+async function scriptList(src, { newerThanDays = 0 } = {}) {
+  const q = GMAIL_Q + (newerThanDays ? ` newer_than:${newerThanDays}d` : '');
+  const out = []; const seenIds = new Set();
+  for (let start = 0; ; start += 50) {
+    const r = await hook().call('gmailList', { query: q, start, max: 50 });
+    for (const m of r.items || []) {
+      if (seenIds.has(m.id)) continue; seenIds.add(m.id);
+      out.push({ ...m, signal: rules.mailSignal({ subject: m.subject, from: m.from, fileNames: m.fileNames }),
+        link: `https://mail.google.com/mail/u/${encodeURIComponent(src.user)}/#all/${m.id}` });
+    }
+    if (!r.more) break;
+  }
+  return out.sort((a, b) => b.date.localeCompare(a.date));
+}
+async function scriptFetch(src, items) {
+  const out = [];
+  for (const it of items) {
+    const r = await hook().call('gmailGet', { id: it.id });
+    out.push({ ...it, text: r.text || '', attachments: (r.attachments || []).map((a) => ({ fileName: a.fileName, contentType: a.contentType, size: a.size, data: Buffer.from(a.dataB64 || '', 'base64') })) });
+  }
+  return out;
+}
+
 // ---------- Outlook (Graph) ----------
 const mail = () => require('../modules/mail');
 const user = () => `/users/${encodeURIComponent(OUTLOOK.user())}`;
@@ -108,4 +137,4 @@ async function outlookFetch(items) {
   return out;
 }
 
-module.exports = { GMAIL, sources, gmailList, gmailFetch, outlookPage, outlookNames, outlookFetch, GMAIL_Q };
+module.exports = { GMAIL, sources, gmailList, gmailFetch, scriptList, scriptFetch, outlookPage, outlookNames, outlookFetch, GMAIL_Q };

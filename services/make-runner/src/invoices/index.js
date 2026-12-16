@@ -151,9 +151,10 @@ async function processSource(run, src) {
     }
     return true;
   };
-  if (src.kind === 'gmail') {
-    const list = await sources.gmailList(src, { newerThanDays: run.kind === 'daily' ? DAILY_DAYS() : 0 });
-    const finished = await handle(list, (ms) => sources.gmailFetch(src, ms));
+  if (src.kind === 'gmail' || src.kind === 'script') {
+    const viaScript = src.kind === 'script';
+    const list = await (viaScript ? sources.scriptList : sources.gmailList)(src, { newerThanDays: run.kind === 'daily' ? DAILY_DAYS() : 0 });
+    const finished = await handle(list, (ms) => (viaScript ? sources.scriptFetch : sources.gmailFetch)(src, ms));
     if (run.kind === 'backfill' && finished && !run.dry) { bf.done = true; }
   } else {
     const after = run.kind === 'daily' ? new Date(Date.now() - DAILY_DAYS() * 864e5).toISOString().replace(/\.\d+Z$/, 'Z') : null;

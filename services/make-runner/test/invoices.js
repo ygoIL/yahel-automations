@@ -139,6 +139,24 @@ assert.ok(!sch.due(S10, '2026-12-19T08:00:30Z', new Date('2026-12-19T12:00:00Z')
   global.fetch = async () => ({ status: 200, text: async () => JSON.stringify({ ok: false, error: 'unauthorized' }) });
   await assert.rejects(require('../src/invoices/hook').ping(), /unauthorized/);
 
+  // ygo.direct read through the Apps Script (no app password): paged list + attachments
+  const S = require('../src/invoices/sources');
+  delete process.env.INV_GMAIL_YGO_PASS; process.env.INVOICES_HOOK_KEY = 'k';
+  assert.strictEqual(S.sources().find((x) => x.key === 'ygo').kind, 'script');
+  const pages = [];
+  global.fetch = async (url, opt) => { const b = JSON.parse(opt.body); pages.push(b);
+    const out = b.action === 'gmailList' ? { ok: true, items: b.start === 0 ? [{ id: '19a', subject: 'Your receipt', from: 'x', date: '2026-12-01T10:00:00Z', fileNames: ['r.pdf'] }] : [{ id: '19b', subject: 'hi', from: 'y', date: '2026-12-02T10:00:00Z', fileNames: [] }], more: b.start === 0 }
+      : { ok: true, text: 't', attachments: [{ fileName: 'r.pdf', contentType: 'application/pdf', size: 3, dataB64: Buffer.from('pdf').toString('base64') }] };
+    return { status: 200, text: async () => JSON.stringify(out) }; };
+  const ygo = S.sources().find((x) => x.key === 'ygo');
+  const lst = await S.scriptList(ygo, { newerThanDays: 3 });
+  assert.deepStrictEqual(lst.map((m) => [m.id, m.signal]), [['19b', ''], ['19a', 'keyword']]);
+  assert.ok(pages[0].query.endsWith('newer_than:3d')); assert.strictEqual(pages[1].start, 50);
+  const [full] = await S.scriptFetch(ygo, [lst[1]]);
+  assert.strictEqual(full.attachments[0].data.toString(), 'pdf');
+  assert.ok(full.link.includes('ygo.direct%40gmail.com/#all/19a'));
+  process.env.INV_GMAIL_YGO_PASS = 'x'; assert.strictEqual(S.sources().find((x) => x.key === 'ygo').kind, 'gmail'); delete process.env.INV_GMAIL_YGO_PASS;
+
   // report text
   const txt = I.summaryText({ kind: 'daily', saved: [{ business: 'global', direction: 'expense', total: 499, currency: 'ILS' }, { business: 'global', direction: 'expense', total: 15, currency: 'USD' }], reviews: ['Anthropic: x'], failed: [], stats: { dup: 2 } });
   assert.ok(txt.includes('יהל גלובל · הוצאות: 2 (499 ILS, 15 USD)') && txt.includes('לבירור (1)') && txt.includes('כפולים שדולגו: 2'));

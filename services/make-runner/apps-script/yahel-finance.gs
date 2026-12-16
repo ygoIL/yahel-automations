@@ -3,7 +3,9 @@
  *
  * Runs as ygo.direct@gmail.com (the owner of the "Yahel Finance" Drive archive). make-runner calls it with a
  * shared secret; the script saves the original invoice file into the existing folder tree and appends rows to
- * the "Yahel Finance – Master" sheet. It never shares, moves, renames, overwrites or deletes anything.
+ * the "Yahel Finance – Master" sheet. It also lets the collector READ ygo.direct's own mailbox (search + attachments),
+ * so that box needs no app password. It never sends, labels or deletes mail, and never shares, moves, renames,
+ * overwrites or deletes files.
  *
  * Setup (once): script.google.com → New project → paste this file → run makeKey once (approve the permissions) →
  *   copy the key from the execution log into Railway as INVOICES_HOOK_KEY.
@@ -30,6 +32,8 @@ function doPost(e) {
       else if (req.action === 'save') out = save(req);
       else if (req.action === 'append') out = append(req.tab, req.rows);
       else if (req.action === 'replace') out = replace(req.tab, req.rows);
+      else if (req.action === 'gmailList') out = gmailList(req.query, req.start || 0, req.max || 50);
+      else if (req.action === 'gmailGet') out = gmailGet(req.id);
       else out = { ok: false, error: 'unknown action' };
     } finally { lock.releaseLock(); }
   } catch (err) { out = { ok: false, error: String(err && err.message || err) }; }
@@ -129,4 +133,26 @@ function replace(tab, rows) {
   var sh = book().getSheetByName(tab); if (!sh) throw new Error('no tab ' + tab);
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).clearContent();
   return append(tab, rows);
+}
+
+// ---- ygo.direct mailbox, read-only ----
+// One page of threads matching a Gmail query -> their messages (headers + attachment names only).
+function gmailList(query, start, max) {
+  var threads = GmailApp.search(query, start, max); var items = [];
+  threads.forEach(function (t) {
+    t.getMessages().forEach(function (m) {
+      var atts = m.getAttachments({ includeInlineImages: false });
+      items.push({ id: m.getId(), subject: m.getSubject(), from: m.getFrom(), date: m.getDate().toISOString(),
+        fileNames: atts.map(function (a) { return a.getName(); }) });
+    });
+  });
+  return { ok: true, items: items, more: threads.length === max };
+}
+// One message's attachments (base64) and the start of its text.
+function gmailGet(id) {
+  var m = GmailApp.getMessageById(id); if (!m) return { ok: false, error: 'message not found' };
+  var atts = m.getAttachments({ includeInlineImages: false }).map(function (a) {
+    return { fileName: a.getName(), contentType: a.getContentType(), size: a.getSize(), dataB64: Utilities.base64Encode(a.getBytes()) };
+  });
+  return { ok: true, text: m.getPlainBody().slice(0, 4000), attachments: atts };
 }
