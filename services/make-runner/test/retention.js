@@ -143,5 +143,20 @@ const sheetsRoutes = () => {
   const after = store.load('retention/pushed', {});
   assert.strictEqual(after["'דצמבר 2026'!W315"].leadId, 'L77'); assert.ok(!after["'דצמבר 2026'!W380"]);
 
+  // fallen / cancelled deals of this month get '⏳ DD/MM | ישיר לטלי' every round (owner 17/12/2026)
+  routes = []; writes = [];
+  const M = [Array(23).fill('')]; M[0][2] = 'שם לקוח'; M[0][7] = 'נציג מוכר'; M[0][21] = 'הערות'; M[0][22] = 'הסבר נציג (למה ביטל / נפל)';
+  const deal = (name, rep, note, expl) => { const r = Array(23).fill(''); r[2] = name; r[7] = rep; r[21] = note; r[22] = expl; return r; };
+  const known = deal('כבר בטאב', 'שרון', 'בוטל', ''); known[3] = '054-9888806';
+  route(/values\/'שימורים לטלי'!A1:P3000/, () => [200, { values: tab }]);
+  M.push(deal('אדום', 'שרון', 'חתם', ''), deal('ביטל', 'שרון', 'לקוח ביטל', ''), deal('ירוק', 'שרון', 'חתם', ''), deal('כבר הוסבר', 'שרון', 'בוטל', '⏳ 15/12 | ישיר לטלי'), deal('בלי נציג', '', 'בוטל', ''), known);
+  route(/values\/'דצמבר 2026'!A1:Z1500/, () => [200, { values: M }]);
+  route(/spreadsheets\/[^/]+\?ranges=/, () => [200, { sheets: [{ data: [{ startRow: 0, rowData: [{}, { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.3, blue: 0.3 } } }] }, {}, { values: [{ effectiveFormat: { backgroundColor: { red: 0.7, green: 0.9, blue: 0.7 } } }] }] }] }] }]);
+  route(/values:batchUpdate/, (u, b) => { writes.push(...b.data); return [200, {}]; });
+  const mk = await R.markFallen({ now: new Date('2026-12-17T08:00:00Z') });
+  assert.strictEqual(mk.marked, 2, JSON.stringify(writes));
+  assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'דצמבר 2026'!W2", '⏳ 17/12 | ישיר לטלי'], ["'דצמבר 2026'!W3", '⏳ 17/12 | ישיר לטלי'], ["'דצמבר 2026'!W7", '➡️ כבר בשימורים']]);
+  writes = []; assert.strictEqual((await R.markFallen({ dry: true, now: new Date('2026-12-17T08:00:00Z') })).marked, 2); assert.strictEqual(writes.length, 0);
+
   console.log('retention ok');
 })().catch((e) => { console.error(e); process.exit(1); });
