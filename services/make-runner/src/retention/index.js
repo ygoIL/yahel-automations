@@ -130,13 +130,22 @@ function safeNote(r) {
 // never carry a card number (call summaries / notes sometimes have one; the dialer refuses it: CARD_IN_NOTE)
 const CARD_RE = /(?:\d[ -]?){12,18}\d/g;
 const maskCard = (m) => { const d = m.replace(/\D/g, ''); return d.length >= 13 ? '[כרטיס ****' + d.slice(-4) + ']' : m; };
+// Customers with an open row in the tab (no שומר / לא שומר / לא רלוונטי yet), by customer number and phone.
+function openCustomers(rows) {
+  const out = new Set();
+  rows.forEach((r, i) => {
+    if (!i || !r || FINAL.test(norm(r[C.status]))) return;
+    const cust = String(r[C.cust] || '').replace(/\D/g, ''); const ph = D.normPhone(r[C.phone]);
+    if (cust) out.add('c:' + cust); if (ph) out.add('p:' + ph);
+  });
+  return out;
+}
 // Owner 14/12/2026: everyone who fell this month and last month. A deal the rep explained ('… (נציג DD/MM)' in
 // 'הסבר נציג') never reached the tab: add it, so it is called, counted and credited like the rest.
 async function adoptFallen(rows, { dry }) {
   const have = new Set(rows.slice(1).map((r) => norm((r || [])[C.src])).filter(Boolean));
-  // the month tabs' rows move (sorted / pasted), so a cell address is not a customer: also skip a customer already in the tab
-  const custKeys = (num, phone) => { const n = String(num || '').replace(/\D/g, ''); const p = D.normPhone(phone); return [n.length >= 6 && 'n' + n, p && 'p' + p].filter(Boolean); };
-  const haveCust = new Set(rows.slice(1).flatMap((r) => custKeys((r || [])[C.cust], (r || [])[C.phone])));
+  // a customer already open in the tab is not added again (owner 15/12/2026: 052-3585585 was in it 5 times)
+  const open = openCustomers(rows);
   const p = ilParts(new Date()); const tabs = [0, 1].map((k) => { const d = new Date(+p.year, +p.month - 1 - k, 1); return MONTHS[d.getMonth()] + ' ' + d.getFullYear(); });
   const add = [];
   for (const tab of tabs) {
@@ -145,7 +154,9 @@ async function adoptFallen(rows, { dry }) {
     v.forEach((r, i) => {
       if (!i || !r) return; const w = norm(r[hW]); if (!/\(נציג \d{1,2}\/\d{1,2}\)/.test(w)) return;
       const src = `'${tab}'!${colL(hW)}${i + 1}`; if (have.has(src)) return;
-      const ks = custKeys(r[6], r[3]); if (ks.some((k) => haveCust.has(k))) return; ks.forEach((k) => haveCust.add(k));
+      const cust = String(r[6] || '').replace(/\D/g, ''); const ph = D.normPhone(r[3]);
+      if ((cust && open.has('c:' + cust)) || (ph && open.has('p:' + ph))) return;
+      if (cust) open.add('c:' + cust); if (ph) open.add('p:' + ph);
       const nowS = stamp(new Date());
       add.push([nowS, String(r[6] || '').replace(/\D/g, ''), norm(r[2]), norm(r[3]), norm(r[7]), w.replace(/\s*\(נציג [^)]*\)\s*$/, '') + ' (חודש ' + tab + ')', '', '', nowS, 0, nowS, '', '', src, '|']);
     });
@@ -179,6 +190,16 @@ async function push({ dry = mode() === 'dry' } = {}) {
   const adopted = await adoptFallen(rows, { dry });
   if (adopted.adopted && !dry) rows = await readTab();
   const pushed = st('pushed', {});
+  // Rows marked "בקמפיין" by mistake before 15/12/2026: the dialer had answered DUPLICATE_IN_REQUEST
+  // (the same phone twice in one request), not "already in the campaign". They go again.
+  const unmark = [];
+  for (const [k, p] of Object.entries(pushed)) {
+    if (!p || p.note !== 'DUPLICATE_IN_REQUEST') continue;
+    delete pushed[k];
+    const i = rows.findIndex((r, j) => j > 0 && r && rowKey(r) === k);
+    if (i > 0) { rows[i][C.dialer] = ''; unmark.push({ range: q(TAB) + '!' + colL(C.dialer) + (i + 1), values: [['']] }); }
+  }
+  if (unmark.length && !dry) { await writeCells(unmark); save('pushed', pushed); log({ ev: 'retention_unmarked', count: unmark.length }); }
   const todo = []; const bad = [];
   rows.forEach((r, i) => {
     if (i === 0 || !r) return;
@@ -196,6 +217,13 @@ async function push({ dry = mode() === 'dry' } = {}) {
   });
   // this month first (priority 10, see PRIO), newest first in each month (upload order)
   todo.sort((a, b) => a.age - b.age || b.at.localeCompare(a.at));
+  // One row per phone is sent (owner 15/12/2026): the dialer refuses the second of a request as
+  // DUPLICATE_IN_REQUEST. The other rows of that phone follow the first: marked when it goes in.
+  const twins = new Map(); // phone → rows after the first
+  for (let i = todo.length - 1; i >= 0; i--) {
+    const t = todo[i]; const first = todo.findIndex((x) => x.lead.phone === t.lead.phone);
+    if (first !== i) { if (!twins.has(t.lead.phone)) twins.set(t.lead.phone, []); twins.get(t.lead.phone).push(t); todo.splice(i, 1); }
+  }
   const yes = todo.length ? await yesReasons(todo.map((t) => t.r)) : {};
   const sales = todo.length ? await saleSummaries(todo.map((t) => t.r)) : {};
   for (const t of todo) { t.lead.note = leadNote(t.r, yes[yesKey(t.r)], sales[t.lead.phone]); t.safe = safeNote(t.r); delete t.r; }
@@ -225,6 +253,7 @@ async function push({ dry = mode() === 'dry' } = {}) {
       pushed[t.key] = { phone: t.lead.phone, leadId: a.leadId || null, at: now.toISOString(), prio: t.lead.priority };
       if (a.leadId) leads[a.leadId] = t.key;
       writes.push({ range: q(TAB) + '!' + colL(C.dialer) + t.row, values: [['בקמפיין ' + dm(now)]] });
+      for (const w of twins.get(t.lead.phone) || []) { pushed[w.key] = { ...pushed[t.key], twinOf: t.key }; writes.push({ range: q(TAB) + '!' + colL(C.dialer) + w.row, values: [['בקמפיין ' + dm(now)]] }); }
       if (t.untouched) { writes.push({ range: q(TAB) + '!' + colL(C.status) + t.row, values: [['בטיפול']] }); writes.push({ range: q(TAB) + '!' + colL(C.note) + t.row, values: [[['הוחזר לשימורים ' + dm(now) + ' (היה לא שומר)', t.oldNote].filter(Boolean).join(' | ')]] }); }
       added.push(t.lead.phone);
     }
@@ -233,8 +262,10 @@ async function push({ dry = mode() === 'dry' } = {}) {
       // the note held payment data: once more with the short note (the next batch of this run)
       if (t && s.reason === 'CARD_IN_NOTE' && t.safe && t.lead.note !== t.safe) { t.lead.note = t.safe; cardRetry.push(t); continue; }
       skipped.push({ phone: s.phone, reason: s.reason, detail: s.detail });
-      // already open in this campaign = it is there; anything else is retried next time
-      if (t && /DUPLICATE|ALREADY|OPEN_IN_CAMPAIGN/i.test(String(s.reason))) { pushed[t.key] = { phone: t.lead.phone, leadId: null, at: now.toISOString(), note: s.reason }; writes.push({ range: q(TAB) + '!' + colL(C.dialer) + t.row, values: [['בקמפיין ' + dm(now)]] }); }
+      // already in this campaign = it is there; anything else (DUPLICATE_IN_REQUEST included: the
+      // same phone twice in one request, owner 15/12/2026) is retried next time
+      if (t && /^(ALREADY_IN_CAMPAIGN|OPEN_IN_CAMPAIGN)$/i.test(String(s.reason))) { pushed[t.key] = { phone: t.lead.phone, leadId: null, at: now.toISOString(), note: s.reason }; writes.push({ range: q(TAB) + '!' + colL(C.dialer) + t.row, values: [['בקמפיין ' + dm(now)]] });
+        for (const w of twins.get(t.lead.phone) || []) { pushed[w.key] = { ...pushed[t.key], twinOf: t.key }; writes.push({ range: q(TAB) + '!' + colL(C.dialer) + w.row, values: [['בקמפיין ' + dm(now)]] }); } }
     }
     if (bi === batches.length - 1 && cardRetry.length) { batches.push(cardRetry.splice(0)); log({ ev: 'retention_card_note_retry', count: batches[batches.length - 1].length }); }
   }

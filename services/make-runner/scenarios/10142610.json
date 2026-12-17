@@ -54,7 +54,7 @@
      "language": "javascript",
      "inputFormat": "editor",
      "dependencies": [],
-     "codeEditorJavascript": "const MONTHS=['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];\nconst titles=(input.sheets||[]).map(s=>String((s.properties||{}).title||'').trim());\nconst nowIL=new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Jerusalem'}));\nconst tabs=[];\nfor(let k=-1;k<2;k++){const d=new Date(nowIL.getFullYear(),nowIL.getMonth()+k,1); const t=MONTHS[d.getMonth()]+' '+d.getFullYear(); if(d>=new Date(2026,9,1) && titles.includes(t)) tabs.push(t);}\nreturn {body: JSON.stringify({dataFilters: tabs.map(t=>({a1Range:\"'\"+t+\"'!A1:Z2000\"})).concat([{a1Range:\"'בקשות להקדמה'!A1:P5000\"}]), valueRenderOption:'FORMATTED_VALUE'})};\n"
+     "codeEditorJavascript": "const MONTHS=['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];\nconst titles=(input.sheets||[]).map(s=>String((s.properties||{}).title||'').trim());\nconst nowIL=new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Jerusalem'}));\nconst tabs=[];\nfor(let k=-1;k<2;k++){const d=new Date(nowIL.getFullYear(),nowIL.getMonth()+k,1); const t=MONTHS[d.getMonth()]+' '+d.getFullYear(); if(d>=new Date(2026,9,1) && titles.includes(t)) tabs.push(t);}\nreturn {body: JSON.stringify({dataFilters: tabs.map(t=>({a1Range:\"'\"+t+\"'!A1:T2000\"})).concat([{a1Range:\"'בקשות להקדמה'!A1:P5000\"}]), valueRenderOption:'FORMATTED_VALUE'})};\n"
     },
     "module": "code:ExecuteCode",
     "version": 1,

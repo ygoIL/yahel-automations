@@ -9,7 +9,8 @@
 // Talk share = talk / connected. Only reps connected 60+ minutes are judged; fewer than 10 of them
 // (a holiday, the dialer down) → nothing is sent at all.
 // Outliers: share below 3/4 of the team median, the lowest 5, each with its reasons
-// (45+ min break → הרבה הפסקות, median call < 15 s → מנתק מהר, < 20 calls → מעט שיחות).
+// (45+ min break → הרבה הפסקות, median call < 15 s → מנתק מהר, < 20 calls → מעט שיחות; none of them →
+// זמן ארוך בין שיחות).
 // Leaders: the 3 highest shares. The group sees first names only; the reps who did not connect at all
 // are never named in the group – their names go to the owner only.
 // Sending: wa-gateway /send, once a day; one retry at most if the first try fails
@@ -109,9 +110,11 @@ function reasonsOf(x) {
   if (x.breakSeconds >= BREAK_SEC) r.push('הרבה הפסקות');
   if (x.medianTalkSeconds !== null && x.medianTalkSeconds !== undefined && x.medianTalkSeconds < QUICK_HANGUP_SEC) r.push('מנתק מהר');
   if (x.calls < FEW_CALLS) r.push('מעט שיחות');
+  if (!r.length) r.push('זמן ארוך בין שיחות'); // below the pace without any of the three: the time goes between calls
   return r;
 }
-const TIPS = { 'הרבה הפסקות': 'פחות הפסקות, יותר שיחות', 'מנתק מהר': 'לא לנתק מהר, לתת ללקוח לדבר 🙏', 'מעט שיחות': 'להרים יותר שיחות, כל שיחה היא הזדמנות' };
+const TIPS = { 'הרבה הפסקות': 'פחות הפסקות, יותר שיחות', 'מנתק מהר': 'לא לנתק מהר, לתת ללקוח לדבר 🙏', 'מעט שיחות': 'להרים יותר שיחות, כל שיחה היא הזדמנות', 'זמן ארוך בין שיחות': 'לקצר את הזמן בין שיחה לשיחה' };
+const TIP_ORDER = ['הרבה הפסקות', 'זמן ארוך בין שיחות', 'מעט שיחות', 'מנתק מהר']; // the tip that ends with 🙏 last
 
 // "א", "א וב", "א, ב וג" – with an optional prefix on each name (ל / ול)
 function list(names, prefix = '') {
@@ -127,7 +130,7 @@ function build({ reps, items, aliases = {} }) {
   const rows = []; const notConnected = [];
   for (const r of reps) {
     const it = map.has(r.name) ? byAgent.get(map.get(r.name)) : null;
-    if (!it || !(it.connectedSeconds > 0)) { notConnected.push({ name: r.name, inDialer: !!it || !unmatched.includes(r.name) }); continue; }
+    if (!it || !(it.connectedSeconds > 0)) { notConnected.push({ name: r.name }); continue; }
     rows.push({ name: r.name, agentName: it.agentName, connectedSeconds: it.connectedSeconds, breakSeconds: it.breakSeconds || 0, calls: it.calls || 0, talkSeconds: it.talkSeconds || 0, medianTalkSeconds: it.medianTalkSeconds ?? null });
   }
   const judged = rows.filter((x) => x.connectedSeconds >= MIN_CONNECTED_SEC).map((x) => ({ ...x, share: x.talkSeconds / x.connectedSeconds }));
@@ -152,7 +155,7 @@ function build({ reps, items, aliases = {} }) {
   ];
   if (outliers.length) {
     const named = outliers.map((x) => (x.reasons.length ? `${disp[x.name]} (${x.reasons.join(', ')})` : disp[x.name]));
-    const tips = [...new Set(outliers.flatMap((x) => x.reasons))].map((r) => TIPS[r]);
+    const tips = [...new Set(outliers.flatMap((x) => x.reasons))].sort((a, b) => TIP_ORDER.indexOf(a) - TIP_ORDER.indexOf(b)).map((r) => TIPS[r]);
     const tipLine = tips.length ? tips.join('. ') : 'מעלים קצב אחרי הצהריים 💪';
     L.push(`${list(named)}, ${outliers.length === 1 ? 'מתחת לקצב היום' : 'אתם מתחת לקצב היום'}. ${tipLine}`);
   }
@@ -167,7 +170,7 @@ function build({ reps, items, aliases = {} }) {
 
 function ownerMessage(b, day) {
   if (!b.notConnected.length) return null;
-  const names = b.notConnected.map((x) => (x.inDialer ? x.name : `${x.name} (לא נמצא בחייגן)`));
+  const names = b.notConnected.map((x) => x.name);
   return `קצב שיחה ${day.slice(8, 10)}/${day.slice(5, 7)} – לא התחברו לחייגן היום עד 12:30 (לא הוזכרו בקבוצה):\n${names.map((n) => `• ${n}`).join('\n')}`;
 }
 

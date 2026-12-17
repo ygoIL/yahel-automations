@@ -114,5 +114,34 @@ const sheetsRoutes = () => {
   assert.strictEqual(s.totals.total, 8); assert.strictEqual(s.totals.saved, 2); assert.strictEqual(s.totals.open, 4);
   const who = s.out.slice(s.out.findIndex((x) => x[0] === 'מי שימר') + 1, s.out.findIndex((x) => x[0] === 'מי שימר') + 3).map((x) => x[0]).sort();
   assert.deepStrictEqual(who, ['טלי', 'יובל']);
+  // Owner 15/12/2026: the same customer in the tab several times. One row per phone is sent; the
+  // others follow it. DUPLICATE_IN_REQUEST never marks a row, and rows it marked before are sent again.
+  // A customer already open in the tab is not adopted again.
+  const tab2 = [[...HEAD, 'בחייגן'],
+    ['2026-12-14 14:11', '3118373', '.', '052-3585585', 'טלי', 'נפל בשיקוף (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W314", '', ''],
+    ['2026-12-15 03:25', '3118373', '.', '052-3585585', 'טלי', 'נפל בשיקוף (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W315", '', 'בקמפיין 15.12'],
+    ['2026-12-15 10:05', '3118373', '.', '052-3585585', 'טלי', 'נפל בשיקוף (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W379", '', ''],
+    ['2026-12-15 10:06', '3200002', 'כפול בבקשה', '050-2222222', 'טלי', 'בוטל (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W380", '', ''],
+    ['2026-12-12 10:00', '3200001', 'נציג הסביר', '050-9999999', 'שרון', 'הלקוח התחרט (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W999", '', 'בקמפיין 12.12'],
+  ];
+  calls = []; routes = []; writes = []; R._reset(); require('../src/dialer/client')._resetCache();
+  store.save('retention/pushed', { "'דצמבר 2026'!W315": { phone: '0523585585', leadId: null, note: 'DUPLICATE_IN_REQUEST' }, "'דצמבר 2026'!W999": { phone: '0509999999', leadId: 'L9', prio: 10 } });
+  sheetsRoutes(); routes.unshift([/values\/'שימורים לטלי'!A1:P3000/, () => [200, { values: tab2 }]]);
+  route(/public\/campaigns$/, () => [200, [{ id: 'RET', name: 'שימורים' }]]);
+  route(/campaigns\/RET\/leads\/bulk/, (u, b) => [200, {
+    added: b.leads.filter((l) => l.phone === '0523585585').map((l) => ({ phone: l.phone, leadId: 'L77' })),
+    skipped: b.leads.filter((l) => l.phone === '0502222222').map((l) => ({ phone: l.phone, reason: 'DUPLICATE_IN_REQUEST' })),
+  }]);
+  r = await R.push({ dry: false });
+  assert.strictEqual(r.adopted.adopted, 0, JSON.stringify(r.adopted)); // 3200001 is open in the tab already
+  const sent = calls.filter((c) => /leads\/bulk/.test(c.url)).flatMap((c) => c.body.leads.map((l) => l.phone));
+  assert.deepStrictEqual(sent.filter((x) => x === '0523585585').length, 1, JSON.stringify(sent));
+  const p = writes.filter((x) => /!P\d+$/.test(x.range)).map((x) => [x.range.replace(/^.*!/, ''), x.values[0][0]]);
+  assert.ok(p.some(([c, v]) => c === 'P3' && v === ''), JSON.stringify(p)); // the old mistaken mark is cleared
+  for (const c of ['P2', 'P3', 'P4']) assert.ok(p.some(([cc, v]) => cc === c && /^בקמפיין/.test(v)), c + ' ' + JSON.stringify(p));
+  assert.ok(!p.some(([c, v]) => c === 'P5' && v), JSON.stringify(p)); // DUPLICATE_IN_REQUEST: not marked, sent again next round
+  const after = store.load('retention/pushed', {});
+  assert.strictEqual(after["'דצמבר 2026'!W315"].leadId, 'L77'); assert.ok(!after["'דצמבר 2026'!W380"]);
+
   console.log('retention ok');
 })().catch((e) => { console.error(e); process.exit(1); });
