@@ -174,6 +174,52 @@ const all = (re) => calls.filter((c) => re.test(c.url));
   assert.strictEqual(calls.length, 0);
   delete process.env.DIALER_WHATSAPP;
 
+  // 2h. a satisfaction flow sent by a scenario is recorded too, so the rep sees the question before a bare "3"
+  reset();
+  const MCM = require('../src/modules/manychat');
+  const regs = {}; MCM((name, def) => { regs[name] = def; });
+  route(/sendFlow/, () => [200, { status: 'success', data: {} }]);
+  route(/subscriber\/getInfo/, () => [200, { status: 'success', data: { id: 777, whatsapp_phone: '+972523333333' } }]);
+  route(/public\/whatsapp\/auto/, () => [200, { ok: true, conversationId: 'conv-s' }]);
+  await regs['manychat:SendFlow'].run({ subscriberId: '777', flowName: 'content20261029094520_562413' }, {}, { m: {} });
+  await new Promise((res) => setTimeout(res, 20));
+  let sat = find(/public\/whatsapp\/auto/);
+  assert.ok(sat, 'the satisfaction flow was recorded');
+  assert.ok(/^auto-SATISFACTION-777-\d+$/.test(sat.body.messageId));
+  delete sat.body.messageId;
+  assert.deepStrictEqual(sat.body, { channelId: CH, to: '972523333333', key: 'SATISFACTION', contactRef: '777' });
+  // day 7/40 and the cellular question have their own keys
+  for (const [ns, key] of [['content20261113173352_160495', 'SATISFACTION_BILL'], ['content20261102105822_299791', 'SATISFACTION_CELL']]) {
+    reset();
+    route(/sendFlow/, () => [200, { status: 'success', data: {} }]);
+    route(/subscriber\/getInfo/, () => [200, { status: 'success', data: { id: 778, whatsapp_phone: '972524444444' } }]);
+    route(/public\/whatsapp\/auto/, () => [200, { ok: true }]);
+    await regs['manychat:SendFlow'].run({ subscriberId: 778, flowName: ns }, {}, { m: {} });
+    await new Promise((res) => setTimeout(res, 20));
+    assert.strictEqual(find(/public\/whatsapp\/auto/).body.key, key);
+  }
+  // any other flow (the free-text flow...) is not recorded and costs no extra ManyChat call
+  reset();
+  route(/sendFlow/, () => [200, { status: 'success', data: {} }]);
+  await regs['manychat:SendFlow'].run({ subscriberId: 779, flowName: 'content20260930150123_063231' }, {}, { m: {} });
+  await new Promise((res) => setTimeout(res, 20));
+  assert.strictEqual(calls.length, 1);
+  // the dialer being down never fails the send
+  reset();
+  route(/sendFlow/, () => [200, { status: 'success', data: {} }]);
+  route(/subscriber\/getInfo/, () => [200, { status: 'success', data: { id: 780, whatsapp_phone: '972525555555' } }]);
+  route(/public\/whatsapp\/auto/, () => [500, { error: 'down' }]);
+  await regs['manychat:SendFlow'].run({ subscriberId: 780, flowName: 'content20261029094520_562413' }, {}, { m: {} });
+  await new Promise((res) => setTimeout(res, 20));
+  // dry records nothing (only the send itself)
+  reset(); process.env.DIALER_WHATSAPP = 'dry';
+  route(/sendFlow/, () => [200, { status: 'success', data: {} }]);
+  route(/subscriber\/getInfo/, () => [200, { status: 'success', data: { id: 781, whatsapp_phone: '972526666666' } }]);
+  await regs['manychat:SendFlow'].run({ subscriberId: 781, flowName: 'content20261029094520_562413' }, {}, { m: {} });
+  await new Promise((res) => setTimeout(res, 20));
+  assert.ok(!find(/public\/whatsapp\/auto/));
+  delete process.env.DIALER_WHATSAPP;
+
   // 3. the status page shows the mode, the channel and the last messages (no text, no phone)
   const s = W.status();
   assert.strictEqual(s.mode, 'live'); assert.strictEqual(s.channelId, CH);
