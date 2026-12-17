@@ -175,6 +175,10 @@ assert.ok(!sch.due(S10, '2026-12-19T08:00:30Z', new Date('2026-12-19T12:00:00Z')
     const g = R.assign({ ...base, supplier_name: 'Other', recipient_name: 'שלום כהן' });
     assert.strictEqual(g.business, 'global'); assert.ok(g.reason.includes('נמען'));
     R._setVendorRules([]);
+    const old = R.assign({ ...base, supplier_name: 'X', recipient_name: 'ירדן בן שלוש', recipient_id: '206984015', date: '2024-11-03' });
+    assert.ok(old.status === 'personal' && old.old); assert.deepStrictEqual(R.driveTarget({}, old).path, ['לא רלוונטי - לפני 2025']);
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'X', recipient_name: 'x', recipient_id: '517359451', date: '2024-11-03' }).business, 'global');
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'X', recipient_name: 'ירדן בן שלוש', date: '2025-01-02' }).business, 'tikshoret');
   }
 
   // report text
