@@ -169,6 +169,8 @@ assert.ok(!sch.due(S10, '2026-12-19T08:00:30Z', new Date('2026-12-19T12:00:00Z')
     assert.strictEqual(p.status, 'personal'); assert.deepStrictEqual(R.driveTarget({}, p).path, ['מסמכים פרטיים']);
     assert.strictEqual(R.assign({ ...base, supplier_name: 'Solution Energy', recipient_name: '' }).status, 'review');
     assert.strictEqual(R.assign({ ...base, supplier_name: 'ON-E', recipient_name: '' }).status, 'personal');
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'הוט מובייל', recipient_name: 'ירדן בן שלוש' }).status, 'personal');
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'הוט מובייל', recipient_name: 'ירדן בן שלוש', recipient_id: '206984015' }).business, 'tikshoret');
     const g = R.assign({ ...base, supplier_name: 'הוט מובייל', recipient_name: 'שלום כהן' });
     assert.strictEqual(g.business, 'global'); assert.ok(g.reason.includes('נמען'));
     R._setVendorRules([]);
