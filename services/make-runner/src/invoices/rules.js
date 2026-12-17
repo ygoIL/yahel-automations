@@ -106,6 +106,10 @@ function assign(ex) {
     if (recipName && recipName.key !== recip.key) return r(null, null, 'review', 'low', `שם הנמען ${recipName.short} אבל המספר ${recip.id} שייך ל${recip.short}`);
     return r(recip, credit ? 'credit' : 'expense', 'ok', 'high', `הנמען ${recip.short} (${recip.id})`);
   }
+  // Owner rules come right after the ID evidence: they beat a guess from the name alone.
+  const vr = vendorRule(ex);
+  if (vr && vr.business === 'personal') return { business: null, direction: null, status: 'personal', confidence: 'medium', byRule: true, reason: `מסמך פרטי לפי כלל ${vr.kind} (${vr.match})` };
+  if (vr) { const b = BUSINESSES.find((x) => x.key === vr.business); return { ...r(b, credit ? 'credit' : 'expense', 'ok', 'medium', `שויך לפי כלל ${vr.kind} שהוגדר (${vr.match} → ${b.short})`), byRule: true }; }
   const rid = digits(ex.recipient_id);
   if (recipName && rid) return r(null, null, 'review', 'low', `שם הנמען ${recipName.short} אבל מספר הנמען ${rid} לא תואם ל-${recipName.id}`);
   const sid = digits(ex.supplier_id);
@@ -113,9 +117,6 @@ function assign(ex) {
   if (issuerName && !recipName) return r(null, null, 'review', 'low', `נראה כמסמך שהונפק ע"י ${issuerName.short} אבל בלי מספר עוסק`);
   // Foreign SaaS invoices carry the company name but no Israeli ID: assign by the exact name, medium confidence.
   if (recipName) return r(recipName, credit ? 'credit' : 'expense', 'ok', 'medium', `זוהה לפי שם הנמען בלבד (${recipName.short}), ללא מספר עוסק במסמך`);
-  const vr = vendorRule(ex);
-  if (vr && vr.business === 'personal') return { business: null, direction: null, status: 'personal', confidence: 'medium', reason: `מסמך פרטי לפי כלל ${vr.kind} (${vr.match})` };
-  if (vr) { const b = BUSINESSES.find((x) => x.key === vr.business); return r(b, credit ? 'credit' : 'expense', 'ok', 'medium', `שויך לפי כלל ${vr.kind} שהוגדר (${vr.match} → ${b.short})`); }
   return r(null, null, 'review', 'low', 'לא נמצא במסמך שם או מספר של אחד העסקים');
 }
 
