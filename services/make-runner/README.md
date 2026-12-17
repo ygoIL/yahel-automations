@@ -26,6 +26,16 @@ if a value equals a listed name (or contains a full name of 2+ words) the send i
 The service account needs view access to the sheet; on a read error the last good list is used (`/data/blocked-reps.json`).
 `GET /admin/blocked-reps[?refresh=1]` shows the loaded names and the last error.
 
+## מוטרדים → Yahel Dialer blocked list (`src/mutradim/`)
+Replaces the Make blueprints 10024934 / 10089395 (now `off`). Every 30 min, 07:00–22:00, reads `MS_MAILBOX` for mails from
+`MUTRADIM_SENDERS` (default יורן `YTwito@yes.co.il`, שחר `SKotigaro@yes.co.il`) of the last `MUTRADIM_LOOKBACK_H` (72) hours.
+A complaint = מוטרד / הטרדה / להסיר / הסרה / לחסום / לא להתקשר… in the subject, the sender's own text, or (forward) the forwarded message.
+Phones (0XX, 05X, +972, 972) come from the subject + the sender's own text; a forward with none there → the forwarded message.
+Signature lines (titles, משרד/נייד, headers) and `MUTRADIM_IGNORE_PHONES` (+ Yoran's 050-8680888 / 09-7615532) are skipped.
+Each phone → dialer `POST /public/suppressions`. Each mail is handled once; a failed block is retried. No phone / more than 6 → not blocked, listed for a manual check.
+WhatsApp to `MUTRADIM_ALERT_PHONE` (default `DEDUPE_ALERT_PHONE`) only when something was blocked or needs a check.
+`GET /admin/mutradim` status · `POST /admin/mutradim/run?dry=1` (`dry=0` real, `since=<ISO>` backfill, `reprocess=1`) · `POST /admin/mutradim/mode {"mode":"off|dry|live"}`.
+
 ## Re-export a scenario from Make
 `NODE_USE_ENV_PROXY=1 node tools/export.js <secrets.json> <scenarioId>` then `node tools/scrub-headers.js <secrets.json>`; put new secret values into Railway variables.
 
@@ -111,3 +121,23 @@ Owner 14/12/2026: the customers in the tab `שימורים לטלי` of the דו
 * The campaign itself is made in the dialer (the API cannot create campaigns); until it exists the module waits (`status: no-campaign`).
 
 Env: `RETENTION_DIALER` = `live` (default) / `dry` / `off`, `RETENTION_CAMPAIGN` (default `שימורים`), `RETENTION_CUSTOMER_FLOWS`. Status: `GET /admin/retention`; a run now: `POST /admin/retention` (dry by default, `?dry=0` runs).
+
+## Yahel Finance – invoice collector (`src/invoices/`)
+Collects accounting documents for יהל גלובל (ח.פ 517359451) and יהל תקשורת (ע.מ 206984015) from ygo.direct (read through the
+Apps Script, which runs as that account), yordon1234 and yaheltikshoret (Gmail IMAP read-only, an app password each) and the Outlook box (existing Graph app), saves the original
+file in the existing Drive archive and indexes it in the "Yahel Finance – Master" sheet.
+- **Daily** at 10:00 Israel time, every day: mail of the last 3 days (late and forwarded documents included). Already handled mail is skipped.
+- **Backfill** (`INVOICES_BACKFILL=on`, live mode only): the whole history of every box in batches of `INVOICES_BATCH` (25) documents every
+  `INVOICES_BACKFILL_EVERY_MIN` (15) minutes, checkpointed per box, until done. Progress in the sheet tab "התקדמות איסוף היסטורי".
+- Per file: SHA-256 (seen before → skip) → Claude reads the fields (`extract.js`, only the file is sent) → `rules.assign` decides the business
+  and expense/income/credit **from the IDs printed on the document** (never the mailbox; right name with another number → review) →
+  same supplier+number+type already indexed → duplicate → Apps Script saves the file (`YYYY-MM-DD - ספק - מספר.pdf`, folder
+  `<עסק>/<שנה>/<חודש שנה>`, income/credits in sub-folders, review items in "מסמכים לבירור") and appends the row. Receipts are linked to
+  their invoice and not counted twice; quotes, orders and payment demands are skipped. 3 failed attempts → listed for review.
+- Drive + sheet go through `apps-script/yahel-finance.gs` deployed as a web app by ygo.direct (the service account has no Drive quota,
+  and nothing has to be shared). Views (per-business expenses, income, credits, monthly summary per currency, suppliers) are formulas.
+- Env: `INVOICES_MODE` dry (default) | live | off · `INV_GMAIL_YORDON_PASS` `INV_GMAIL_TIK_PASS` (optional `INV_GMAIL_YGO_PASS` to read ygo.direct over IMAP instead) · `ANTHROPIC_API_KEY`
+  (`${{social-agent.ANTHROPIC_API_KEY}}`) · `INVOICES_HOOK_URL` `INVOICES_HOOK_KEY` · optional `INVOICES_REPORT_CHAT` (WhatsApp chat id for the
+  daily report), `INVOICES_MODEL` (claude-opus-5-5), `INVOICES_MAX_AI_PER_DAY` (400), `INVOICES_SCAN_ALL_PDFS=1` (also PDFs in mails with no invoice signal).
+- Admin: `GET /admin/invoices` status (sources, backfill checkpoints, AI calls and cost per document) · `POST /admin/invoices/run?kind=daily|backfill&limit=N`
+  (dry unless `dry=0`; the dry plan lists every file with its target folder and business) · `GET /admin/invoices/ping` · `POST /admin/invoices/setup` (creates the sheet).
