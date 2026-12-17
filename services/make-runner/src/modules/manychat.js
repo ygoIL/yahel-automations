@@ -70,3 +70,4 @@ module.exports = (reg) => {
 };
 
 module.exports._recordFlow = recordFlow;
+module.exports.autoKey = autoKey;

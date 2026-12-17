@@ -83,6 +83,12 @@ The dialer has a "וואטסאפ" panel where a rep sees the customer's messages
 
 `DIALER_WHATSAPP` = `live` (default) / `dry` / `off`; `DIALER_WA_CHANNEL_ID` (default: the channel "מניצ'ט", be6442d4-…). Uses the existing `DIALER_API_KEY` and `MANYCHAT_API_KEY`. Status and the last 30 messages (no text, no numbers): `GET /admin/dialer` → `whatsapp`. Text only, and only inside WhatsApp's 24 hours.
 
+Scenario messages in the conversation (2026-12-17, needs dialer PR 859 deployed first): every real ManyChat
+`SendFlow` / `SendText` / `PerformAction` send_flow of a scenario is also recorded in the dialer
+(`POST /public/whatsapp/auto`, key `SCN_<scenario id>`, `label` = the scenario's name without "Claude - ",
+`text` for SendText), so the rep sees what the customer is answering. One extra ManyChat getInfo per send;
+staff numbers skipped; never fails the scenario. The record carries the message's wording: SendText's text, the free-text flow's field, or the flow's wording from `src/dialer/flow-texts.json` (copied from ManyChat; update it when a flow changes there). `DIALER_WA_RECORD_SCENARIOS=off` turns only this off.
+
 ## סטטוס נציגים – talk-time report (`src/dialer/repstatus.js`)
 Replaces the Mac scheduled task that read ToChat. Sun–Thu at `REPSTATUS_TIMES` (default `12:28,17:28`, Israel time) it builds the reps' talk-time status and sends it on WhatsApp (wa-gateway `/send`):
 
