@@ -17,7 +17,7 @@ const PERSONAL_PATH = ['מסמכים פרטיים']; // under the archive root: 
 // Owner rules for documents that carry neither business's name nor number (vendor-rules.json;
 // INVOICES_VENDOR_RULES can add more as JSON). Each rule is {match, business} for the issuer (supplier) name or
 // number, or {recipient, business} for the billed-to name or number. business: global | tikshoret | personal.
-// Only used when the document itself names neither business; a recipient rule wins over a supplier rule.
+// Only used when the document itself names neither business by number; a supplier rule wins over a recipient rule.
 function loadVendorRules() {
   let list = [];
   try { list = require('./vendor-rules.json'); } catch (e) { list = []; }
@@ -29,10 +29,11 @@ const RULES_VERSION = () => crypto.createHash('sha256').update(JSON.stringify([V
 const ruleHit = (pat, name, id) => (/^\d+$/.test(String(pat)) ? !!id && String(pat) === id : !!name && (' ' + name + ' ').includes(' ' + norm(pat) + ' ')); // whole words
 function vendorRule(ex) {
   const rn = norm(ex.recipient_name), rid = digits(ex.recipient_id), sn = norm(ex.supplier_name), sid = digits(ex.supplier_id);
-  const rec = VENDOR_RULES.find((r) => r.recipient && ruleHit(r.recipient, rn, rid));
-  if (rec) return { ...rec, match: rec.recipient, kind: 'נמען' };
+  // A supplier rule wins: "this supplier is private" holds even when the bill carries the owner's name.
   const sup = VENDOR_RULES.find((r) => r.match && ruleHit(r.match, sn, sid));
-  return sup ? { ...sup, kind: 'ספק' } : null;
+  if (sup) return { ...sup, kind: 'ספק' };
+  const rec = VENDOR_RULES.find((r) => r.recipient && ruleHit(r.recipient, rn, rid));
+  return rec ? { ...rec, match: rec.recipient, kind: 'נמען' } : null;
 }
 const ROOT_FOLDER = '1Thv87jGjqpkJbi7Sv0zw8vFrvweKkEiX';
 
