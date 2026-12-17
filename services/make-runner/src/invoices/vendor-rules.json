@@ -18,5 +18,10 @@
   {"recipient": "יהלי תקשורת", "business": "tikshoret"},
   {"recipient": "תקשורת יהל", "business": "tikshoret"},
   {"recipient": "וכל תקשורת", "business": "tikshoret"},
-  {"recipient": "yarden@yahel.co", "business": "tikshoret"}
+  {"recipient": "yarden@yahel.co", "business": "tikshoret"},
+  {"recipient": "בן שלוש ירדן מיכאל", "business": "tikshoret"},
+  {"recipient": "beshlosh yarden", "business": "tikshoret"},
+  {"recipient": "ירדן בן שלוש's Workspace", "business": "tikshoret"},
+  {"recipient": "ירדן- חדש", "business": "tikshoret"},
+  {"recipient": "ירדן-YES", "business": "tikshoret"}
 ]
