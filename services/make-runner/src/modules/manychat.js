@@ -8,6 +8,30 @@ async function mc(m, method, path, body, qs) {
   return j.data;
 }
 const W = { write: true, dryResult: () => ({}) };
+// A satisfaction flow a scenario sends is also recorded in the dialer's WhatsApp conversation, so the rep
+// sees the question before the customer's bare "3" or "4" (Yardiv 16/12/2026: reps saw a rating "from
+// nowhere"). flow ns -> the dialer's automatic-message key (its label is set in the dialer, migration 0185).
+// DIALER_AUTO_FLOWS (JSON {"<ns>":"<KEY>"}) adds or overrides; DIALER_WHATSAPP=dry/off records nothing.
+const AUTO_FLOWS = {
+  content20261029094520_562413: 'SATISFACTION', // the morning after the installation (10064653)
+  content20261113173352_160495: 'SATISFACTION_BILL', // day 7 / day 40 after the installation (10160250)
+  content20261102105822_299791: 'SATISFACTION_CELL', // the cellular question after a 4-5 rating (10080323)
+};
+function autoKey(ns) {
+  let extra = {}; try { extra = JSON.parse(process.env.DIALER_AUTO_FLOWS || '{}') || {}; } catch (e) { extra = {}; }
+  return { ...AUTO_FLOWS, ...extra }[String(ns || '')] || null;
+}
+function recordFlow(m, sub, ns) {
+  const key = autoKey(ns); if (!key || !sub) return Promise.resolve({ skipped: true });
+  return mc(m, 'GET', '/fb/subscriber/getInfo', null, { subscriber_id: sub })
+    .then((info) => {
+      const cf = {}; for (const f of (info && info.custom_fields) || []) if (f && f.name) cf[f.name] = f.value;
+      const phone = String((info && info.whatsapp_phone) || cf['WA ID'] || (info && info.phone) || '').replace(/\D/g, '');
+      if (phone.length < 9) return { skipped: 'no-phone' };
+      return require('../dialer/whatsapp').recordAuto({ phone, subscriber: String(sub), key });
+    })
+    .catch((e) => { console.log(JSON.stringify({ t: new Date().toISOString(), ev: 'dialer_wa_auto_err', key, err: String(e.message || e).slice(0, 200) })); return { failed: true }; });
+}
 module.exports = (reg) => {
   reg('manychat:GetSubscriberInfo', { run: (mp, p, { m }) => mc(m, 'GET', '/fb/subscriber/getInfo', null, { subscriber_id: mp.subscriberId }) });
   reg('manychat:FindSubscriberByCustomField', { multi: true, run: async (mp, p, { m }) => {
@@ -20,7 +44,12 @@ module.exports = (reg) => {
     first_name: mp.firstName || undefined, last_name: mp.lastName || undefined, phone: mp.phone || undefined, whatsapp_phone: mp.whatsAppPhone || undefined, email: mp.email || undefined, gender: mp.gender || undefined,
     has_opt_in_sms: mp.hasOptInSms === true || mp.hasOptInSms === 'true', has_opt_in_email: mp.hasOptInEmail === true || mp.hasOptInEmail === 'true', consent_phrase: mp.consentPhrase || undefined }) });
   reg('manychat:SetSubscriberCustomField', { ...W, run: (mp, p, { m }) => mc(m, 'POST', '/fb/subscriber/setCustomField', { subscriber_id: Number(mp.subscriberId) || mp.subscriberId, field_id: Number(mp.cFieldId) || mp.cFieldId, field_value: mp.cFieldValue }) });
-  reg('manychat:SendFlow', { ...W, run: (mp, p, { m }) => mc(m, 'POST', '/fb/sending/sendFlow', { subscriber_id: Number(mp.subscriberId) || mp.subscriberId, flow_ns: mp.flowName || mp.flowNs || mp.flow_ns }) });
+  reg('manychat:SendFlow', { ...W, run: async (mp, p, { m }) => {
+    const sub = Number(mp.subscriberId) || mp.subscriberId; const ns = mp.flowName || mp.flowNs || mp.flow_ns;
+    const r = await mc(m, 'POST', '/fb/sending/sendFlow', { subscriber_id: sub, flow_ns: ns });
+    recordFlow(m, sub, ns); // never awaited, never thrown
+    return r;
+  } });
   reg('manychat:SendText', { ...W, run: (mp, p, { m }) => mc(m, 'POST', '/fb/sending/sendContent', { subscriber_id: Number(mp.subscriberId) || mp.subscriberId, data: { version: 'v2', content: { type: 'whatsapp', messages: [{ type: 'text', text: mp.text }] } } }) });
   reg('manychat:AddTag', { ...W, run: (mp, p, { m }) => mc(m, 'POST', '/fb/subscriber/addTagByName', { subscriber_id: Number(mp.subscriberId), tag_name: mp.tagName || mp.tag }) });
   reg('manychat:RemoveTag', { ...W, run: (mp, p, { m }) => mc(m, 'POST', '/fb/subscriber/removeTagByName', { subscriber_id: Number(mp.subscriberId), tag_name: mp.tagName || mp.tag }) });
@@ -39,3 +68,5 @@ module.exports = (reg) => {
     return {};
   } });
 };
+
+module.exports._recordFlow = recordFlow;

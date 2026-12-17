@@ -26,6 +26,16 @@ if a value equals a listed name (or contains a full name of 2+ words) the send i
 The service account needs view access to the sheet; on a read error the last good list is used (`/data/blocked-reps.json`).
 `GET /admin/blocked-reps[?refresh=1]` shows the loaded names and the last error.
 
+## מוטרדים → Yahel Dialer blocked list (`src/mutradim/`)
+Replaces the Make blueprints 10024934 / 10089395 (now `off`). Every 30 min, 07:00–22:00, reads `MS_MAILBOX` for mails from
+`MUTRADIM_SENDERS` (default יורן `YTwito@yes.co.il`, שחר `SKotigaro@yes.co.il`) of the last `MUTRADIM_LOOKBACK_H` (72) hours.
+A complaint = מוטרד / הטרדה / להסיר / הסרה / לחסום / לא להתקשר… in the subject, the sender's own text, or (forward) the forwarded message.
+Phones (0XX, 05X, +972, 972) come from the subject + the sender's own text; a forward with none there → the forwarded message.
+Signature lines (titles, משרד/נייד, headers) and `MUTRADIM_IGNORE_PHONES` (+ Yoran's 050-8680888 / 09-7615532) are skipped.
+Each phone → dialer `POST /public/suppressions`. Each mail is handled once; a failed block is retried. No phone / more than 6 → not blocked, listed for a manual check.
+WhatsApp to `MUTRADIM_ALERT_PHONE` (default `DEDUPE_ALERT_PHONE`) only when something was blocked or needs a check.
+`GET /admin/mutradim` status · `POST /admin/mutradim/run?dry=1` (`dry=0` real, `since=<ISO>` backfill, `reprocess=1`) · `POST /admin/mutradim/mode {"mode":"off|dry|live"}`.
+
 ## Re-export a scenario from Make
 `NODE_USE_ENV_PROXY=1 node tools/export.js <secrets.json> <scenarioId>` then `node tools/scrub-headers.js <secrets.json>`; put new secret values into Railway variables.
 
@@ -103,6 +113,9 @@ Requests come from the mailbox (Outlook `MS_MAILBOX`: sent mails to hakdamot-dig
 
 ## שימורים → Yahel Dialer (`src/retention/`)
 Owner 14/12/2026: the customers in the tab `שימורים לטלי` of the דוח מכר are worked in the dialer campaign **"שימורים"** (Yuval and Tali), not in the tab. The tab only shows the data.
+* **rows move** – the back office sorts the month tabs, groups red rows and edits install dates (owner 17/12/2026). A customer is found in a month tab by customer number, else by phone when only one row has it; columns by header (`שם לקוח`, `נייד`, `מספר לקוח`, `תאריך התקנה`, `נציג מוכר`, `הערות`, `תיעוד yes`, `הסבר נציג`, …). The cell address in N is only the tab name now. Scenario 10132298 writes `✅ שומר ע"י` the same way.
+* **fine again** – a row nobody worked yet (G empty) whose deal is not red, not cancelled in `הערות`, not fallen in `תיעוד yes`, with an install date from today on → G `לא רלוונטי`, H `העסקה חזרה לתקינה …`. Its lead in the dialer cannot be closed through the API: its note becomes `לא להתקשר – …` and its priority 0.
+* **mark** – every 10 minutes, this month's deals whose name cell is red or whose `הערות` says cancelled, with an empty `הסבר נציג`, get `⏳ DD/MM | ישיר לטלי` (owner 17/12/2026; before, only scenario 9903495 did it, Sun–Thu 09:00). A customer who already has a row in the tab gets `➡️ כבר בשימורים` instead. The month tab must have a column whose header starts with `הסבר נציג`; without it nothing enters (16/12/2026 the December one was deleted). `RETENTION_MARK=off` turns it off.
 * **in** – who enters the tab is unchanged (scenario 10132298: 24h without the rep's explanation, or `ישיר לטלי`). Every 10 minutes the open rows (no שומר / לא שומר / לא רלוונטי) of **this month and last month** go into the campaign: this month first, newest first (the dialer takes no priority field, so priority is the upload order; a new customer goes in within 10 minutes). Also back in: every `לא שומר` row of this + last month, also where Tali wrote he refused – G becomes `בטיפול`, H starts with `הוחזר לשימורים`. Deals of this + last month that fell with the rep's explanation (`… (נציג DD/MM)` in `הסבר נציג`) and never reached the tab are added to it first. The lead note: what happened, the rep's explanation, the cancellation reason from `תיעוד yes` (the daily yes report), `הערות`, what was sold / plan / converters from the month tab, Tali's status and notes, the AI summary of the original closing call (dialer calls index, else `לוג שיקופים`; the selling rep's call first, then the longest), sale month, the selling rep, customer number, earlier notes. `POST /admin/retention/refresh-notes` rewrites the notes of leads already in the campaign (dry by default). Column P = `בקמפיין DD.MM`. One row per phone goes in a round; the customer's other open rows follow it (marked when it goes in). Only `ALREADY_IN_CAMPAIGN` / `OPEN_IN_CAMPAIGN` mark a skipped row; `DUPLICATE_IN_REQUEST` never does (rows it marked before 15/12/2026 are unmarked and sent again). A customer already open in the tab is not adopted again.
 * **back** – a status saved on a lead of the campaign (`STATUS_SAVED` / `DEAL_CLOSED`) is written to the row: G (SALE → `שומר ✅`, NOT_INTERESTED → `לא שומר ❌`, wrong number → `לא רלוונטי`, else `בטיפול`), H gets `DD.MM agent: status`, M (credited to) = the agent who saved it. Scenario 10132298 then writes `✅ שומר ע"י X – העסקה של X (כבר לא של הנציג)` in the month tab. A lead moved to this campaign no longer belongs to the selling rep.
 * **summary** – tab `שימורים – סיכום`: totals, retention % (of closed and of all), who saved, by transfer month, by reason, by selling rep. After a change and at least hourly.
@@ -110,3 +123,23 @@ Owner 14/12/2026: the customers in the tab `שימורים לטלי` of the דו
 * The campaign itself is made in the dialer (the API cannot create campaigns); until it exists the module waits (`status: no-campaign`).
 
 Env: `RETENTION_DIALER` = `live` (default) / `dry` / `off`, `RETENTION_CAMPAIGN` (default `שימורים`), `RETENTION_CUSTOMER_FLOWS`. Status: `GET /admin/retention`; a run now: `POST /admin/retention` (dry by default, `?dry=0` runs).
+
+## Yahel Finance – invoice collector (`src/invoices/`)
+Collects accounting documents for יהל גלובל (ח.פ 517359451) and יהל תקשורת (ע.מ 206984015) from ygo.direct (read through the
+Apps Script, which runs as that account), yordon1234 and yaheltikshoret (Gmail IMAP read-only, an app password each) and the Outlook box (existing Graph app), saves the original
+file in the existing Drive archive and indexes it in the "Yahel Finance – Master" sheet.
+- **Daily** at 10:00 Israel time, every day: mail of the last 3 days (late and forwarded documents included). Already handled mail is skipped.
+- **Backfill** (`INVOICES_BACKFILL=on`, live mode only): the whole history of every box in batches of `INVOICES_BATCH` (25) documents every
+  `INVOICES_BACKFILL_EVERY_MIN` (15) minutes, checkpointed per box, until done. Progress in the sheet tab "התקדמות איסוף היסטורי".
+- Per file: SHA-256 (seen before → skip) → Claude reads the fields (`extract.js`, only the file is sent) → `rules.assign` decides the business
+  and expense/income/credit **from the IDs printed on the document** (never the mailbox; right name with another number → review) →
+  same supplier+number+type already indexed → duplicate → Apps Script saves the file (`YYYY-MM-DD - ספק - מספר.pdf`, folder
+  `<עסק>/<שנה>/<חודש שנה>`, income/credits in sub-folders, review items in "מסמכים לבירור") and appends the row. Receipts are linked to
+  their invoice and not counted twice; quotes, orders and payment demands are skipped. 3 failed attempts → listed for review.
+- Drive + sheet go through `apps-script/yahel-finance.gs` deployed as a web app by ygo.direct (the service account has no Drive quota,
+  and nothing has to be shared). Views (per-business expenses, income, credits, monthly summary per currency, suppliers) are formulas.
+- Env: `INVOICES_MODE` dry (default) | live | off · `INV_GMAIL_YORDON_PASS` `INV_GMAIL_TIK_PASS` (optional `INV_GMAIL_YGO_PASS` to read ygo.direct over IMAP instead) · `ANTHROPIC_API_KEY`
+  (`${{social-agent.ANTHROPIC_API_KEY}}`) · `INVOICES_HOOK_URL` `INVOICES_HOOK_KEY` · optional `INVOICES_REPORT_CHAT` (WhatsApp chat id for the
+  daily report), `INVOICES_MODEL` (claude-opus-5-5), `INVOICES_MAX_AI_PER_DAY` (400), `INVOICES_SCAN_ALL_PDFS=1` (also PDFs in mails with no invoice signal).
+- Admin: `GET /admin/invoices` status (sources, backfill checkpoints, AI calls and cost per document) · `POST /admin/invoices/run?kind=daily|backfill&limit=N`
+  (dry unless `dry=0`; the dry plan lists every file with its target folder and business) · `GET /admin/invoices/ping` · `POST /admin/invoices/setup` (creates the sheet).
