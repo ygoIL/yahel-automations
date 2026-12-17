@@ -144,6 +144,12 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/dedupe/pinned') { // GET list / POST {"names":["..."]} – campaigns Steve asked to prioritize
       const G = require('./guard'); if (req.method === 'POST') G.setPinned(body.names); return send(res, 200, { pinned: G.pinned() });
     }
+    if (u.pathname.startsWith('/admin/mutradim')) { // מוטרדים → dialer blocked list: GET status, POST run (?dry=1 default, &since=ISO, &reprocess=1), POST mode {"mode":"live"}
+      const M = require('./mutradim');
+      if (u.pathname === '/admin/mutradim/mode' && req.method === 'POST') return send(res, 200, { mode: M.setMode(body.mode) });
+      if (u.pathname === '/admin/mutradim/run' && req.method === 'POST') return send(res, 200, await M.run({ dry: u.searchParams.get('dry') !== '0', since: u.searchParams.get('since') || undefined, reprocess: u.searchParams.get('reprocess') === '1', notify: u.searchParams.get('notify') !== '0' }).catch((e) => ({ status: 'error', error: String(e.message || e) })));
+      return send(res, 200, M.status());
+    }
     if (u.pathname === '/admin/upload-guard') return send(res, 200, store.load('jobs/upload-guard', []).slice(0, Number(u.searchParams.get('n')) || 20));
     if (u.pathname === '/admin/noanswer/runs') return send(res, 200, store.load('jobs/noanswer-runs', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/noanswer/log') return send(res, 200, store.load('jobs/noanswer-log', []).slice(0, Number(u.searchParams.get('n')) || 200));
@@ -213,7 +219,8 @@ require('./dialer/shikuf').start(); // local index of answered dialer calls for 
 require('./dialer/talkpace').start(log); // קצב שיחה: Sun–Thu 12:30 talk-share message to the yes reps group
 require('./retention').start(); // שימורים: open rows of 'שימורים לטלי' → dialer campaign "שימורים", statuses back, summary tab
 require('./dialer/repstatus').start(log); // סטטוס נציגים 12:28 / 17:28 from the dialer (was a Claude task on the Mac reading ToChat)
-require('./invoices').start(log); // Yahel Finance: invoices from 4 mailboxes → Drive archive + Master sheet (daily 10:00 + historical backfill)
+require('./invoices').start(log);
+require('./mutradim').start(log); // מוטרדים: complaint mails from Yoran/Shachar → Yahel Dialer blocked list, every 30 min (replaces 10024934 / 10089395) // Yahel Finance: invoices from 4 mailboxes → Drive archive + Master sheet (daily 10:00 + historical backfill)
 // ---- nightly advance report (הקדמות למחר שלא אושרו → הנהלה מצומצם, 20:00) ----
 let advBusy = false;
 async function runAdvanceReport({ dry, today = false }) {
