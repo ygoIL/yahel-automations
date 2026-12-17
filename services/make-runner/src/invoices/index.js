@@ -81,16 +81,17 @@ async function processAttachment(run, src, msg, att) {
     const lk = rules.linkKey(ex, a.business);
     const linked = (lk && led.byLink[lk] || []).filter((x) => x.id !== id).map((x) => x.id).join(', ');
     const counted = a.status === 'ok' && rules.COUNTED.includes(ex.doc_type);
-    const status = a.status === 'ok' ? 'Indexed' : 'Review Required';
+    const status = STATUS_OF(a);
     const row = rules.row({ id, ex, a, mail: mailRef, hash, linked, counted, collectedAt: nowIso(), status });
     const target = rules.driveTarget(ex, a);
     const name = rules.fileName(ex, att.fileName);
     run.plan.push({ action: a.status === 'ok' ? 'save' : 'review', business: a.business, direction: a.direction, name, folder: target.path.join('/') || 'מסמכים לבירור',
       total: ex.total, currency: ex.currency, reason: a.reason, confidence: a.confidence });
-    if (run.dry) { if (a.status === 'ok') run.stats.saved++; else run.stats.review++; return 'done'; }
+    if (run.dry) { if (a.status === 'ok') run.stats.saved++; else if (a.status !== 'personal') run.stats.review++; return 'done'; }
     const res = await hook.save({ root: target.root, path: target.path, name, mimeType: att.contentType || 'application/pdf', data: att.data, sha256: hash, row, tab: ALL_TAB,
       linkCols: { url: rules.COLUMNS.indexOf('קישור Drive'), id: rules.COLUMNS.indexOf('מזהה קובץ Drive') } });
-    if (a.status !== 'ok') {
+    if (a.status === 'personal') { run.stats.personal = (run.stats.personal || 0) + 1; }
+    else if (a.status !== 'ok') {
       await hook.append(REVIEW_TAB, [[id, 'Review Required', a.reason, src.mailbox, msg.subject, msg.from, msg.date, msg.link, name, res.url,
         ex.supplier_name || '', ex.invoice_number || '', ex.total == null ? '' : ex.total, ex.currency || '', nowIso()]]);
       run.stats.review++; run.reviews.push(`${ex.supplier_name || att.fileName}: ${a.reason}`);
@@ -115,6 +116,64 @@ async function processAttachment(run, src, msg, att) {
     }
     return 'later';
   }
+}
+
+const STATUS_OF = (a) => (a.status === 'ok' ? 'Indexed' : a.status === 'personal' ? 'Personal' : 'Review Required');
+
+// ---------- re-check documents waiting for review after the rules changed ----------
+// When the owner adds supplier rules / name variants, documents already filed under "מסמכים לבירור" are decided
+// again from their cached fields (no AI call). Newly decided ones are moved to their business / personal folder,
+// their ledger row is rewritten and their line leaves the review tab. Up to INVOICES_RECHECK_BATCH per run.
+async function recheckReviews(run, log) {
+  const s = S(), led = L(), cache = C(), ver = rules.RULES_VERSION();
+  if (s.rulesVersion === ver) return;
+  const lim = Number(process.env.INVOICES_RECHECK_BATCH || 80); let n = 0, left = 0;
+  for (const [hash, id] of Object.entries(led.byHash)) {
+    const d = led.docs[id]; const c = cache[hash];
+    if (!d || d.status !== 'Review Required' || !c || !d.fileId || 'YF-' + hash.slice(0, 12) !== id) continue;
+    const ex = c.fields; const a = rules.assign(ex);
+    if (a.status !== 'ok' && a.status !== 'personal') continue;
+    if (n >= lim) { left++; continue; }
+    n++;
+    try {
+      const key = rules.docKey(ex, a.business);
+      const status = STATUS_OF(a);
+      const counted = a.status === 'ok' && rules.COUNTED.includes(ex.doc_type) && !(key && led.byKey[key] && led.byKey[key] !== id);
+      const row = rules.row({ id, ex, a, mail: d.mail || {}, hash, linked: '', counted, collectedAt: d.at || nowIso(), status, notes: 'סווג מחדש לפי כלל ' + new Date().toISOString().slice(0, 10) });
+      const target = rules.driveTarget(ex, a);
+      await hook.call('refile', { fileId: d.fileId, root: target.root, path: target.path, name: rules.fileName(ex, ''), id, row, tab: ALL_TAB, reviewTab: REVIEW_TAB,
+        linkCols: { url: rules.COLUMNS.indexOf('קישור Drive'), id: rules.COLUMNS.indexOf('מזהה קובץ Drive') } });
+      Object.assign(d, { business: a.business, direction: a.direction, status });
+      if (key && !led.byKey[key]) led.byKey[key] = id;
+      run.stats.rechecked = (run.stats.rechecked || 0) + 1;
+    } catch (e) { log({ ev: 'invoices_recheck_err', id, err: String(e.message || e).slice(0, 300) }); left++; }
+  }
+  if (!left) s.rulesVersion = ver;
+  saveAll();
+}
+
+// ---------- who the review documents are addressed to ----------
+// Groups the documents still waiting for review by the billed-to name / number printed on them, so the owner can
+// say which business (or private) each belongs to. Rewritten in its own tab on every live run.
+const RECIP_TAB = 'נמענים לבירור';
+function reviewRecipients() {
+  const led = L(), cache = C(), g = {};
+  for (const [hash, id] of Object.entries(led.byHash)) {
+    const d = led.docs[id]; const c = cache[hash];
+    if (!d || d.status !== 'Review Required' || !c) continue;
+    const ex = c.fields || {};
+    const name = String(ex.recipient_name || '').trim(), rid = rules.digits(ex.recipient_id);
+    const k = (name.toLowerCase() || '-') + '|' + rid;
+    const e = g[k] ||= { name: name || '(אין שם נמען במסמך)', rid, n: 0, sup: {} };
+    e.n++; const sn = String(ex.supplier_name || '').trim(); if (sn) e.sup[sn] = (e.sup[sn] || 0) + 1;
+  }
+  return Object.values(g).sort((a, b) => b.n - a.n).map((e) => ({ ...e, sup: Object.entries(e.sup).sort((a, b) => b[1] - a[1]).map(([s, n]) => (n > 1 ? `${s} (${n})` : s)) }));
+}
+async function writeRecipients() {
+  const list = reviewRecipients();
+  await hook.call('replace', { tab: RECIP_TAB, header: ['שם הנמען על המסמך', 'מספר נמען', 'מסמכים', 'ספקים', 'שייך ל (גלובל / תקשורת / פרטי)'],
+    rows: list.map((e) => [e.name, e.rid, e.n, e.sup.slice(0, 8).join(', '), '']) });
+  return list.length;
 }
 
 // ---------- one message ----------
@@ -184,6 +243,8 @@ async function run({ kind = 'daily', dry = mode() !== 'live', limit, log = () =>
     plan: [], saved: [], reviews: [], failed: [], sources: [], budgetHit: false };
   try {
     if (!dry && !S().sheetReady) { const s = await hook.setup(rules.COLUMNS); S().sheetReady = true; S().sheetUrl = s.url; saveAll(); }
+    if (!dry) await recheckReviews(r, log).catch((e) => log({ ev: 'invoices_recheck_err', err: String(e.message || e) }));
+    if (!dry) await writeRecipients().catch((e) => log({ ev: 'invoices_recipients_err', err: String(e.message || e) }));
     for (const src of sources.sources()) {
       if (!src.ready) { r.sources.push({ key: src.key, skipped: 'no credentials' }); continue; }
       if (kind === 'backfill' && S().backfill[src.key] && S().backfill[src.key].done) { r.sources.push({ key: src.key, skipped: 'backfill done' }); continue; }
@@ -256,10 +317,10 @@ function start(log = () => {}) {
     const every = Number(process.env.INVOICES_BACKFILL_EVERY_MIN || 15) * 60000;
     const last = scheduler.lastRun('job_invoices_backfill');
     if (last && now - new Date(last) < every) return;
-    if (sources.sources().every((s) => !s.ready || (S().backfill[s.key] || {}).done)) return;
+    if (sources.sources().every((s) => !s.ready || (S().backfill[s.key] || {}).done) && S().rulesVersion === rules.RULES_VERSION()) return;
     scheduler.markRun('job_invoices_backfill', now.toISOString());
     run({ kind: 'backfill', dry: false, log }).catch((e) => log({ ev: 'invoices_err', err: String(e.stack || e) }));
   }, 60000);
 }
 
-module.exports = { run, status, start, mode, summaryText, processAttachment, EXTRACTOR, _reset: () => { busy = false; } };
+module.exports = { reviewRecipients, run, status, start, mode, summaryText, processAttachment, EXTRACTOR, _reset: () => { busy = false; } };

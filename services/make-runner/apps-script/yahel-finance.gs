@@ -4,8 +4,9 @@
  * Runs as ygo.direct@gmail.com (the owner of the "Yahel Finance" Drive archive). make-runner calls it with a
  * shared secret; the script saves the original invoice file into the existing folder tree and appends rows to
  * the "Yahel Finance – Master" sheet. It also lets the collector READ ygo.direct's own mailbox (search + attachments),
- * so that box needs no app password. It never sends, labels or deletes mail, and never shares, moves, renames,
- * overwrites or deletes files.
+ * so that box needs no app password. It never sends, labels or deletes mail, and never shares, overwrites or deletes
+ * files. The only files it moves/renames are ones it saved itself, when a document waiting for review is decided
+ * later by the owner's rules (refile).
  *
  * Setup (once): script.google.com → New project → paste this file → run makeKey once (approve the permissions) →
  *   copy the key from the execution log into Railway as INVOICES_HOOK_KEY.
@@ -31,7 +32,8 @@ function doPost(e) {
       else if (req.action === 'setup') out = setup(req.columns);
       else if (req.action === 'save') out = save(req);
       else if (req.action === 'append') out = append(req.tab, req.rows);
-      else if (req.action === 'replace') out = replace(req.tab, req.rows);
+      else if (req.action === 'replace') out = replace(req.tab, req.rows, req.header);
+      else if (req.action === 'refile') out = refile(req);
       else if (req.action === 'gmailList') out = gmailList(req.query, req.start || 0, req.max || 50);
       else if (req.action === 'gmailGet') out = gmailGet(req.id);
       else out = { ok: false, error: 'unknown action' };
@@ -129,10 +131,38 @@ function append(tab, rows) {
   sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
   return { ok: true, appended: rows.length };
 }
-function replace(tab, rows) {
-  var sh = book().getSheetByName(tab); if (!sh) throw new Error('no tab ' + tab);
+function replace(tab, rows, header) {
+  var sh = book().getSheetByName(tab);
+  if (!sh && header) { sh = book().insertSheet(tab); sh.setRightToLeft(true); sh.getRange(1, 1, 1, header.length).setValues([header]).setFontWeight('bold'); sh.setFrozenRows(1); }
+  if (!sh) throw new Error('no tab ' + tab);
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).clearContent();
   return append(tab, rows);
+}
+
+// A document that waited for review was decided later: move its file (one this script saved) to the target
+// folder under its new name, rewrite its ledger row (found by מזהה in column A) and drop its review-tab lines.
+function refile(req) {
+  var file = DriveApp.getFileById(req.fileId);
+  if (String(file.getDescription() || '').indexOf('sha256:') !== 0) throw new Error('not a collector file');
+  var folder = folderAt(req.root, req.path);
+  var ext = (/(\.[^.]+)$/.exec(file.getName()) || [''])[0];
+  var base = String(req.name || file.getName()).replace(/\.[^.]+$/, ''), name = base + ext, n = 1;
+  while (folder.getFilesByName(name).hasNext()) { n++; name = base + ' (' + n + ')' + ext; }
+  file.moveTo(folder); file.setName(name);
+  var row = req.row.slice();
+  if (req.linkCols) { if (req.linkCols.url != null) row[req.linkCols.url] = file.getUrl(); if (req.linkCols.id != null) row[req.linkCols.id] = file.getId(); }
+  var sh = book().getSheetByName(req.tab), last = sh.getLastRow(), found = false;
+  if (last > 1) {
+    var ids = sh.getRange(2, 1, last - 1, 1).getValues();
+    for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === req.id) { sh.getRange(i + 2, 1, 1, row.length).setValues([row]); found = true; }
+  }
+  if (!found) append(req.tab, [row]);
+  var rv = book().getSheetByName(req.reviewTab);
+  if (rv && rv.getLastRow() > 1) {
+    var rids = rv.getRange(2, 1, rv.getLastRow() - 1, 1).getValues();
+    for (var j = rids.length - 1; j >= 0; j--) if (String(rids[j][0]) === req.id) rv.deleteRow(j + 2);
+  }
+  return { ok: true, fileId: file.getId(), url: file.getUrl(), name: name, rowFound: found };
 }
 
 // ---- ygo.direct mailbox, read-only ----

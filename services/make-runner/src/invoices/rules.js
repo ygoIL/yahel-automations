@@ -7,9 +7,33 @@ const BUSINESSES = [
   { key: 'global', name: 'יהל גלובל מיקור חוץ בע"מ', short: 'יהל גלובל', id: '517359451', folder: '1KgX9XFmf5R323TfziH1DRj9FstZWihek',
     names: ['יהל גלובל מיקור חוץ', 'יהל גלובל', 'yahel global outsourcing', 'yahel global outsorcing', 'yahel global'] },
   { key: 'tikshoret', name: 'יהל תקשורת', short: 'יהל תקשורת', id: '206984015', folder: '1LmOV45OV44K1McIzWk9PMswHxiwJ5Gl6',
-    names: ['יהל תקשורת', 'yahel tikshoret', 'yahel communications', 'yahel communication'] },
+    // the dealer (עוסק מורשה) is ירדן בן שלוש himself: documents addressed to him by name belong here (user, 17/12/2026)
+    names: ['יהל תקשורת', 'yahel tikshoret', 'yahel communications', 'yahel communication',
+      'ירדן בן שלוש', 'בן שלוש ירדן', 'yarden ben shlush', 'yarden ben shlosh', 'yarden ben shalosh', 'yarden benshlush', 'ben shlush yarden'] },
 ];
 const REVIEW_FOLDER = '1VkIGk6bqDZ3sHZdG8Bk3mTEfYj5lCfR5'; // מסמכים לבירור
+const PERSONAL_PATH = ['מסמכים פרטיים']; // under the archive root: kept, never counted
+
+// Owner rules for documents that carry neither business's name nor number (vendor-rules.json;
+// INVOICES_VENDOR_RULES can add more as JSON). Each rule is {match, business} for the issuer (supplier) name or
+// number, or {recipient, business} for the billed-to name or number. business: global | tikshoret | personal.
+// Only used when the document itself names neither business; a recipient rule wins over a supplier rule.
+function loadVendorRules() {
+  let list = [];
+  try { list = require('./vendor-rules.json'); } catch (e) { list = []; }
+  try { if (process.env.INVOICES_VENDOR_RULES) list = list.concat(JSON.parse(process.env.INVOICES_VENDOR_RULES)); } catch (e) { /* bad JSON: ignore */ }
+  return list.filter((r) => r && (r.match || r.recipient) && ['global', 'tikshoret', 'personal'].includes(r.business));
+}
+let VENDOR_RULES = loadVendorRules();
+const RULES_VERSION = () => crypto.createHash('sha256').update(JSON.stringify([VENDOR_RULES, BUSINESSES.map((b) => b.names)])).digest('hex').slice(0, 12);
+const ruleHit = (pat, name, id) => (/^\d+$/.test(String(pat)) ? !!id && String(pat) === id : !!name && (' ' + name + ' ').includes(' ' + norm(pat) + ' ')); // whole words
+function vendorRule(ex) {
+  const rn = norm(ex.recipient_name), rid = digits(ex.recipient_id), sn = norm(ex.supplier_name), sid = digits(ex.supplier_id);
+  const rec = VENDOR_RULES.find((r) => r.recipient && ruleHit(r.recipient, rn, rid));
+  if (rec) return { ...rec, match: rec.recipient, kind: 'נמען' };
+  const sup = VENDOR_RULES.find((r) => r.match && ruleHit(r.match, sn, sid));
+  return sup ? { ...sup, kind: 'ספק' } : null;
+}
 const ROOT_FOLDER = '1Thv87jGjqpkJbi7Sv0zw8vFrvweKkEiX';
 
 // Accounting document types (spec §8). Quotes, orders and payment demands are recognised and skipped.
@@ -89,6 +113,9 @@ function assign(ex) {
   if (issuerName && !recipName) return r(null, null, 'review', 'low', `נראה כמסמך שהונפק ע"י ${issuerName.short} אבל בלי מספר עוסק`);
   // Foreign SaaS invoices carry the company name but no Israeli ID: assign by the exact name, medium confidence.
   if (recipName) return r(recipName, credit ? 'credit' : 'expense', 'ok', 'medium', `זוהה לפי שם הנמען בלבד (${recipName.short}), ללא מספר עוסק במסמך`);
+  const vr = vendorRule(ex);
+  if (vr && vr.business === 'personal') return { business: null, direction: null, status: 'personal', confidence: 'medium', reason: `מסמך פרטי לפי כלל ${vr.kind} (${vr.match})` };
+  if (vr) { const b = BUSINESSES.find((x) => x.key === vr.business); return r(b, credit ? 'credit' : 'expense', 'ok', 'medium', `שויך לפי כלל ${vr.kind} שהוגדר (${vr.match} → ${b.short})`); }
   return r(null, null, 'review', 'low', 'לא נמצא במסמך שם או מספר של אחד העסקים');
 }
 
@@ -120,6 +147,7 @@ function fileName(ex, origName = '') {
 // Drive target: business folder / year / "<חודש> <שנה>" (the existing folder naming), income and credits in
 // sub-folders of the month. Review items go to "מסמכים לבירור". The month comes from the document date.
 function driveTarget(ex, a) {
+  if (a.status === 'personal') return { root: ROOT_FOLDER, path: PERSONAL_PATH.slice() };
   const b = BUSINESSES.find((x) => x.key === a.business);
   if (a.status !== 'ok' || !b || !validDate(ex.date)) return { root: REVIEW_FOLDER, path: [] };
   const [y, m] = ex.date.split('-').map(Number);
@@ -155,5 +183,5 @@ function row({ id, ex, a, mail, hash, linked, counted, collectedAt, status, note
   return COLUMNS.map((c) => o[c]);
 }
 
-module.exports = { BUSINESSES, REVIEW_FOLDER, ROOT_FOLDER, TYPES, ACCOUNTING, COUNTED, COLUMNS, HM, KEYWORDS,
+module.exports = { RULES_VERSION, vendorRule, _setVendorRules: (l) => { VENDOR_RULES = l; }, BUSINESSES, REVIEW_FOLDER, ROOT_FOLDER, TYPES, ACCOUNTING, COUNTED, COLUMNS, HM, KEYWORDS,
   mailSignal, pickAttachments, sha256, bizByName, bizById, assign, docKey, linkKey, fileName, driveTarget, row, digits, validDate, cleanInvNo };
