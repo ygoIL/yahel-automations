@@ -17,5 +17,6 @@
   {"match": "on e", "business": "personal"},
   {"recipient": "יהלי תקשורת", "business": "tikshoret"},
   {"recipient": "תקשורת יהל", "business": "tikshoret"},
-  {"recipient": "וכל תקשורת", "business": "tikshoret"}
+  {"recipient": "וכל תקשורת", "business": "tikshoret"},
+  {"recipient": "yarden@yahel.co", "business": "tikshoret"}
 ]
