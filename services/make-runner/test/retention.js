@@ -29,7 +29,7 @@ const tab = [HEAD,
 let writes = [];
 const sheetsRoutes = () => {
   route(/values\/'שימורים לטלי'!A1:P3000/, () => [200, { values: tab }]);
-  route(/values\/'(דצמבר|נובמבר) 2026'!A1:Z1500/, (u) => { const v = []; v[0] = Array(25).fill(''); v[0][24] = 'תיעוד yes (מהדוח היומי)'; v[285] = Array(25).fill(''); v[285][24] = '🔴 ביטול לבקשת לקוח – מחיר || yes 12/12'; v[0][18] = 'הערות'; v[285][18] = 'לקוח ביקש לבטל, יקר לו'; v[0][10] = 'מה נמכר?'; v[285][10] = 'טריפל 1000'; v[0][22] = 'הסבר נציג (למה ביטל / נפל)';
+  route(/values\/'(דצמבר|נובמבר) 2026'!A1:Z1500/, (u) => { const v = []; v[0] = Array(25).fill(''); v[0][24] = 'תיעוד yes (מהדוח היומי)'; v[285] = Array(25).fill(''); v[285][6] = '3108064'; v[285][3] = '054-7711786'; v[285][24] = '🔴 ביטול לבקשת לקוח – מחיר || yes 12/12'; v[0][18] = 'הערות'; v[285][18] = 'לקוח ביקש לבטל, יקר לו'; v[0][10] = 'מה נמכר?'; v[285][10] = 'טריפל 1000'; v[0][22] = 'הסבר נציג (למה ביטל / נפל)';
     if (/דצמבר/.test(u)) { v[299] = Array(25).fill(''); v[299][2] = 'נציג הסביר'; v[299][3] = '050-9999999'; v[299][6] = '3200001'; v[299][7] = 'שרון'; v[299][22] = 'הלקוח התחרט (נציג 12/12)'; } return [200, { values: v }]; });
   route(/לוג שיקופים/, () => [200, { values: [['01/12/2026 10:00', 'אגם', '972547711786', 'x', '12:30', 'קמפיין', 'סגר אינטרנט 2500 + טלוויזיה']] }]);
   route(/values:batchUpdate/, (u, b) => { writes.push(...b.data); return [200, {}]; });
@@ -157,6 +157,36 @@ const sheetsRoutes = () => {
   assert.strictEqual(mk.marked, 2, JSON.stringify(writes));
   assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'דצמבר 2026'!W2", '⏳ 17/12 | ישיר לטלי'], ["'דצמבר 2026'!W3", '⏳ 17/12 | ישיר לטלי'], ["'דצמבר 2026'!W7", '➡️ כבר בשימורים']]);
   writes = []; assert.strictEqual((await R.markFallen({ dry: true, now: new Date('2026-12-17T08:00:00Z') })).marked, 2); assert.strictEqual(writes.length, 0);
+
+  // the month tabs are sorted by the back office: a customer is found by customer number / phone, columns by header (owner 17/12/2026)
+  assert.strictEqual(R.dateKey('יום שישי 18 דצמבר 2026'), 20261218); assert.strictEqual(R.dateKey('18/12/2026'), 20261218); assert.strictEqual(R.dateKey(''), 0);
+  const cols = R.monthCols(['', 'תאריך מכירה', 'נייד', 'שם לקוח', 'מספר לקוח ', 'תאריך התקנה', 'נציג מוכר', 'הערות', 'הסבר נציג (למה ביטל / נפל)']);
+  assert.deepStrictEqual([cols.phone, cols.name, cols.cust, cols.inst, cols.rep, cols.notes, cols.expl, cols.yes], [2, 3, 4, 5, 6, 7, 8, -1]);
+  const byC = new Map([['3111377', 244]]); const byP = new Map([['0506566023', [244]], ['0528449955', [3, 5, 7]]]);
+  assert.strictEqual(R.findDeal({ byCust: byC, byPhone: byP }, '3111377', ''), 244);
+  assert.strictEqual(R.findDeal({ byCust: byC, byPhone: byP }, '', '050-6566023'), 244);
+  assert.strictEqual(R.findDeal({ byCust: byC, byPhone: byP }, '', '052-8449955'), -1); // three deals on one phone: not a match
+
+  // a deal that is fine again (rescheduled, not red, not cancelled) leaves the campaign; worked rows stay
+  routes = []; writes = []; calls = [];
+  const D12 = [['', 'תאריך מכירה', 'שם לקוח', 'נייד', 'תאריך התקנה', 'שעה', 'מספר לקוח', 'נציג מוכר', 'הערות', 'תיעוד yes', 'הסבר נציג']];
+  const dl = (name, phone, inst, cust, notes = '', yes = '') => ['', '', name, phone, inst, '', cust, 'אליהו', notes, yes, ''];
+  D12.push(dl('אדום', '050-1000001', 'יום שישי 18 דצמבר 2026', '4000001'), dl('יעקב זמל', '050-6566023', 'יום שישי 18 דצמבר 2026', '3111377'),
+    dl('עבר', '050-1000003', 'יום שני 7 דצמבר 2026', '4000003'), dl('בוטל', '050-1000004', 'יום שישי 18 דצמבר 2026', '4000004', 'לקוח ביטל'),
+    dl('נפל yes', '050-1000005', 'יום שישי 18 דצמבר 2026', '4000005', '', '🔴 נפל 15/12 – צנרת'), dl('בטיפול', '050-1000006', 'יום שישי 18 דצמבר 2026', '4000006'));
+  route(/values\/'דצמבר 2026'!A1:Z1500/, () => [200, { values: D12 }]);
+  route(/spreadsheets\/[^/]+\?ranges=/, () => [200, { sheets: [{ data: [{ startRow: 0, rowData: [{}, { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] }] }] }] }]);
+  route(/values:batchUpdate/, (u, b) => { writes.push(...b.data); return [200, {}]; });
+  route(/public\/leads\/LZ/, () => [200, { ok: true }]);
+  const tr = (name, phone, cust, st = '') => ['2026-12-07 08:20', cust, name, phone, 'אליהו', 'ההתקנה נפלה / סומן באדום (חודש דצמבר 2026)', st, '', '', '', '', '', '', "'דצמבר 2026'!W" + (100 + +cust.slice(-1)), '|'];
+  const T2 = [HEAD, tr('אדום', '050-1000001', '4000001'), tr('יעקב זמל', '050-6566023', '3111377'), tr('עבר', '050-1000003', '4000003'), tr('בוטל', '050-1000004', '4000004'), tr('נפל yes', '050-1000005', '4000005'), tr('בטיפול', '050-1000006', '4000006', 'בטיפול')];
+  const pk = { ["'דצמבר 2026'!W107"]: { leadId: 'LZ7', phone: '0506566023' } };
+  const rv = await R.dropRevalid(T2, pk, { now: new Date('2026-12-17T08:00:00Z') });
+  assert.deepStrictEqual(rv.list.map((x) => x.name), ['יעקב זמל'], JSON.stringify(rv));
+  assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'שימורים לטלי'!G3", 'לא רלוונטי'], ["'שימורים לטלי'!H3", 'העסקה חזרה לתקינה 17.12 (התקנה 18/12) – הוצא משימורים אוטומטית']]);
+  const patch = calls.find((c) => /public\/leads\/LZ7/.test(c.url));
+  assert.ok(patch && patch.method === 'PATCH' && /^לא להתקשר/.test(patch.body.note) && patch.body.priority === 0, JSON.stringify(patch));
+  assert.strictEqual(pk["'דצמבר 2026'!W107"].revalid, '17.12');
 
   console.log('retention ok');
 })().catch((e) => { console.error(e); process.exit(1); });
