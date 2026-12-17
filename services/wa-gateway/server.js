@@ -169,6 +169,13 @@ http.createServer(async (req, res) => {
       const r = await wa.gate(body); return ok(r.ok ? 200 : 400, r);
     }
     if ((m = /^\/green\/([A-Za-z]+)$/.exec(u.pathname))) { // Green API passthrough on the primary account (make-runner /admin/green, scheduled tasks). Live since 18/11; do not remove.
+      // RULE (16/12/2026): since 15/12 the Bezeq sheet's '⏰ תזכורת: עדכון מבזק' reminders stopped coming through /send and /gate
+      // (Orel got the same customer ~6 times a day). A send through this passthrough gets the same once-a-day-per-rep-and-customer limit. Do not remove.
+      if (m[1] === 'sendMessage' && req.method === 'POST') {
+        const chatId = wa.normChat(body.chatId, body.phone);
+        log({ ev: 'green_pass_send', chatId, preview: String(body.message || '').slice(0, 40) });
+        if (wa.bezeqReminderDup(chatId, body.message)) return ok(200, { idMessage: 'DROPPED_DUP', dropped: 'bezeq reminder already sent today' });
+      }
       const gu = new URL(`${String(E.GREEN_P_BASE).replace(/\/$/, '')}/${m[1]}/${E.GREEN_P_TOKEN}`);
       for (const [k, v] of u.searchParams) if (k !== 'key') gu.searchParams.set(k, v);
       const r = await fetch(gu, { method: req.method, headers: { 'Content-Type': 'application/json' }, body: req.method === 'POST' ? JSON.stringify(body) : undefined });
