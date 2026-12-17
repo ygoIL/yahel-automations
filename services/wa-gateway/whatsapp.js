@@ -59,7 +59,7 @@ function bezeqReminderDup(chatId, message) {
 }
 
 // Gate (former Make 10125129): reps don't get messages Fri 16:00+ / Sat; they are queued to Sunday 08:30. Managers always get them.
-const MGR = ['544604246', '504445169', '525102820', '525192071', '584896222', '542607144'];
+const MGR = ['544604246', '504445169', '525102820', '584896222', '542607144'];
 async function gate({ chatId, phone, message, source }) {
   chatId = normChat(chatId, phone);
   let msg = String(message == null ? '' : message);
