@@ -130,9 +130,12 @@ async function recheckReviews(run, log) {
   const lim = Number(process.env.INVOICES_RECHECK_BATCH || 80); let n = 0, left = 0;
   for (const [hash, id] of Object.entries(led.byHash)) {
     const d = led.docs[id]; const c = cache[hash];
-    if (!d || d.status !== 'Review Required' || !c || !d.fileId || 'YF-' + hash.slice(0, 12) !== id) continue;
+    if (!d || !c || !d.fileId || 'YF-' + hash.slice(0, 12) !== id) continue;
     const ex = c.fields; const a = rules.assign(ex);
     if (a.status !== 'ok' && a.status !== 'personal') continue;
+    // waiting for review, or an owner rule now decides it differently (e.g. filed by name, but the owner says private)
+    const changed = a.business !== d.business || STATUS_OF(a) !== d.status || a.direction !== d.direction;
+    if (!changed || (d.status !== 'Review Required' && !a.byRule)) continue;
     if (n >= lim) { left++; continue; }
     n++;
     try {
