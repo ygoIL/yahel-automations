@@ -121,11 +121,12 @@ function leadNote(r, why2 = {}, sale = null) {
 }
 // The dialer refuses a note with payment data in any form (a card number, and also an expiry, a code or a PIN in
 // words: CARD_IN_NOTE). Such a customer is sent again with this short note: only the sheet's structured fields.
+// The note itself must not name payment words (16/12/2026: 'פרט אשראי' in the hidden-notes line got it refused again).
 function safeNote(r) {
   const why = norm(r[C.why]).replace(/\s*\(חודש.*\)$/, '');
   const month = (norm(r[C.why]).match(/\(חודש ([^)]+)\)/) || [])[1];
   return ['שימור', why && 'מה קרה: ' + why.replace(/\d/g, '').slice(0, 200), month && 'חודש מכירה: ' + month, norm(r[C.rep]) && 'נציג מוכר: ' + norm(r[C.rep]),
-    norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust]), 'חלק מההערות הוסתרו: נראה בהן פרט אשראי. הפרטים המלאים בדוח המכר.'].filter(Boolean).join(' | ');
+    norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust]), 'חלק מההערות הוסתרו. הפרטים המלאים בדוח המכר.'].filter(Boolean).join(' | ');
 }
 // never carry a card number (call summaries / notes sometimes have one; the dialer refuses it: CARD_IN_NOTE)
 const CARD_RE = /(?:\d[ -]?){12,18}\d/g;
@@ -184,8 +185,46 @@ async function reprioritize(rows, pushed) {
   return { reprioritized: done, gone };
 }
 
+// ---- 0) mark this month's fallen / cancelled deals (owner 17/12/2026) ----
+// Scenario 9903495 marks them only Sun–Thu at 09:00, together with the reps' goal messages. Here the same rule runs
+// every 10 minutes: a deal of this month's tab whose name cell (C) is red, or whose 'הערות' says it was cancelled, and
+// whose 'הסבר נציג' is empty gets '⏳ DD/MM | ישיר לטלי'. Scenario 10132298 moves it to the tab at its next hourly run.
+const isRed = (c) => { if (!c) return false; const r = c.red || 0, g = c.green || 0, b = c.blue || 0; return r > 0.8 && g < 0.6 && b < 0.6; };
+const CANCELLED = /בוטל|ביטול|ביטל|לא מעוניין/;
+const markOn = () => (E.RETENTION_MARK || 'on').toLowerCase() !== 'off';
+async function markFallen({ dry, now = new Date() } = {}) {
+  if (!markOn()) return { marked: 0, off: true };
+  const p = ilParts(now); const tab = MONTHS[+p.month - 1] + ' ' + p.year;
+  let v; try { v = ((await google.sheets({ url: `/spreadsheets/${SHEET()}/values/${encodeURIComponent(q(tab) + '!A1:Z1500')}` })).body || {}).values || []; } catch (e) { log({ ev: 'retention_mark_err', err: String(e.message || e).slice(0, 200) }); return { marked: 0 }; }
+  const hd = (v[0] || []).map(norm); const hE = hd.findIndex((x) => x.startsWith('הסבר נציג'));
+  if (hE < 0) { log({ ev: 'retention_mark_no_column', tab }); return { marked: 0, noColumn: tab }; }
+  const hN0 = hd.findIndex((x) => x.startsWith('הערות')); const hN = hN0 >= 0 ? hN0 : 17;
+  let rd = [], start = 0;
+  try {
+    const fields = 'sheets(properties(title),data(startRow,rowData(values(effectiveFormat(backgroundColor)))))';
+    const r = await google.sheets({ url: `/spreadsheets/${SHEET()}?ranges=${encodeURIComponent(q(tab) + '!C1:C1500')}&fields=${encodeURIComponent(fields)}` });
+    const d = ((((r.body || {}).sheets || [])[0] || {}).data || [])[0] || {}; rd = d.rowData || []; start = d.startRow || 0;
+  } catch (e) { log({ ev: 'retention_mark_color_err', err: String(e.message || e).slice(0, 200) }); }
+  const mark = '⏳ ' + p.day + '/' + p.month + ' | ישיר לטלי';
+  // a customer who already has a row in 'שימורים לטלי' (the column was lost on 16/12/2026, rows also move) is not sent again
+  const inTab = new Set(); (await readTab()).slice(1).forEach((r) => { const c = String((r || [])[C.cust] || '').replace(/\D/g, ''); const ph = D.normPhone((r || [])[C.phone]); if (c) inTab.add('c:' + c); if (ph) inTab.add('p:' + ph); });
+  const writes = []; let already = 0;
+  v.forEach((r, i) => {
+    if (!i || !r || !norm(r[7]) || !norm(r[2]) || norm(r[hE])) return;
+    const bg = (((((rd[i - start] || {}).values) || [])[0] || {}).effectiveFormat || {}).backgroundColor;
+    if (!(CANCELLED.test(norm(r[hN])) || isRed(bg))) return;
+    const c = String(r[6] || '').replace(/\D/g, ''); const ph = D.normPhone(r[3]);
+    const known = (c && inTab.has('c:' + c)) || (ph && inTab.has('p:' + ph));
+    if (known) already++;
+    writes.push({ range: q(tab) + '!' + colL(hE) + (i + 1), values: [[known ? '➡️ כבר בשימורים' : mark]] });
+  });
+  if (writes.length && !dry) { await writeCells(writes); log({ ev: 'retention_marked', tab, count: writes.length - already, already }); }
+  return { marked: writes.length - already, already, dry: !!dry };
+}
+
 async function push({ dry = mode() === 'dry' } = {}) {
   if (mode() === 'off') return { status: 'off' };
+  const marked = await markFallen({ dry }).catch((e) => ({ error: String(e.message || e).slice(0, 200) }));
   let rows = await readTab();
   const adopted = await adoptFallen(rows, { dry });
   if (adopted.adopted && !dry) rows = await readTab();
@@ -274,7 +313,7 @@ async function push({ dry = mode() === 'dry' } = {}) {
   if (!norm((rows[0] || [])[C.dialer])) writes.push({ range: q(TAB) + '!' + colL(C.dialer) + '1', values: [['בחייגן']] });
   await writeCells(writes);
   log({ ev: 'retention_pushed', added: added.length, skipped: skipped.length, bad: bad.length });
-  return { status: 'ok', adopted, campaign: camp.name, added: added.length, skipped, ...pr, badPhones: bad };
+  return { status: 'ok', marked, adopted, campaign: camp.name, added: added.length, skipped, ...pr, badPhones: bad };
 }
 
 // Rewrite the note of leads already in the campaign (one POST /public/leads each: the dialer returns the
@@ -413,4 +452,4 @@ let timer = null;
 function start() { if (timer) return; setTimeout(tick, 60000); timer = setInterval(tick, 10 * 60000); }
 const status = () => ({ mode: mode(), campaign: CAMPAIGN(), customerFlows: customerFlows(), pushed: Object.keys(st('pushed', {})).length, ...last });
 
-module.exports = { refreshNotes, saleSummaries, monthAge, push, onStatus, isRetention, mapStatus, summarize, writeSummary, tick, start, status, leadNote, _reset: () => { campId = null; } };
+module.exports = { markFallen, refreshNotes, saleSummaries, monthAge, push, onStatus, isRetention, mapStatus, summarize, writeSummary, tick, start, status, leadNote, _reset: () => { campId = null; } };
