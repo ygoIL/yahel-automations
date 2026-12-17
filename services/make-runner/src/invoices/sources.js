@@ -31,7 +31,9 @@ async function withImap(src, fn) {
   await c.connect();
   try {
     // read-only: EXAMINE instead of SELECT, so not even the \Seen flag can change
-    const lock = await c.getMailboxLock('[Gmail]/All Mail', { readOnly: true });
+    // "All Mail" is localized (e.g. Hebrew UI), so find it by its special-use flag
+    const all = ((await c.list()).find((b) => b.specialUse === '\\All') || {}).path || '[Gmail]/All Mail';
+    const lock = await c.getMailboxLock(all, { readOnly: true });
     try { return await fn(c); } finally { lock.release(); }
   } finally { await c.logout().catch(() => {}); }
 }
