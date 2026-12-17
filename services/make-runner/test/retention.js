@@ -58,14 +58,14 @@ const sheetsRoutes = () => {
   route(/public\/campaigns$/, () => [200, [{ id: 'RET', name: 'שימורים' }]]);
   let nBulk = 0; // the first bulk call is refused as too big → split
   // 0525309922's full note is refused as payment data (CARD_IN_NOTE); the short note is taken
-  const refused = (l) => l.phone === '0525309922' && (!/הוסתרו/.test(l.note) || /אשראי/.test(l.note));
+  const refused = (l) => (l.phone === '0525309922' && (!/הוסתרו/.test(l.note) || /אשראי/.test(l.note))) || (l.phone === '0504700164' && !/^שימור\. הפרטים המלאים/.test(l.note)); // 0504700164: even the short note is refused → fixed words
   route(/campaigns\/RET\/leads\/bulk/, (u, b) => (nBulk++ === 0 ? [413, { statusCode: 413, message: 'request entity too large' }] : [200, { added: b.leads.filter((l) => !refused(l)).map((l) => ({ phone: l.phone, leadId: 'L' + ['0547711786', '0525309922', '0504700164', '0504700165', '0547260383'].indexOf(l.phone) })), skipped: b.leads.filter(refused).map((l) => ({ phone: l.phone, reason: 'CARD_IN_NOTE' })) }]));
   r = await R.push({ dry: false });
   assert.strictEqual(r.added, 5);
   const bulk = { leads: calls.filter((c) => /leads\/bulk/.test(c.url)).slice(1).flatMap((c) => c.body.leads) };
   assert.deepStrictEqual(bulk.leads.slice(0, 5).map((l) => l.phone), ['0547711786', '0525309922', '0504700164', '0504700165', '0547260383']);
   // the refused one went again, last, with the short note only
-  assert.strictEqual(bulk.leads.length, 6); assert.strictEqual(bulk.leads[5].phone, '0525309922');
+  assert.deepStrictEqual(bulk.leads.slice(5).map((l) => l.phone), ['0525309922', '0504700164', '0504700164']); assert.ok(/^שימור\. הפרטים המלאים/.test(bulk.leads[7].note), bulk.leads[7].note);
   assert.ok(/הוסתרו/.test(bulk.leads[5].note) && !/סיבת הביטול/.test(bulk.leads[5].note) && /נציג מוכר: יעל/.test(bulk.leads[5].note), bulk.leads[5].note);
   assert.strictEqual(r.skipped.length, 0);
   assert.ok(bulk.leads[4].note.includes('נציג מוכר: יובל') && bulk.leads[4].note.includes('מספר לקוח: 3108351') && bulk.leads[4].note.includes('הערות טלי: לא עונה'));
@@ -75,7 +75,7 @@ const sheetsRoutes = () => {
   assert.ok(bulk.leads[4].note.includes('סיכום שיחת הסגירה (19/11 יובל): נסגר 179 עם נטפליקס'), bulk.leads[4].note);
   assert.strictEqual(bulk.leads[0].firstName, undefined); // '.' is no name
   // this month (December) high, last month (November) normal (owner 14/12/2026)
-  assert.deepStrictEqual(bulk.leads.map((l) => l.priority), [10, 10, 0, 0, 0, 10]);
+  assert.deepStrictEqual(bulk.leads.map((l) => l.priority), [10, 10, 0, 0, 0, 10, 0, 0]);
   assert.ok(writes.some((w) => /!P4$/.test(w.range) && /^בקמפיין/.test(w.values[0][0])));
   assert.ok(writes.some((w) => /!P1$/.test(w.range)));
   assert.ok(writes.some((w) => /!G7$/.test(w.range) && w.values[0][0] === 'בטיפול') && writes.some((w) => /!H7$/.test(w.range) && /הוחזר לשימורים/.test(w.values[0][0])));

@@ -122,6 +122,7 @@ function leadNote(r, why2 = {}, sale = null) {
 // The dialer refuses a note with payment data in any form (a card number, and also an expiry, a code or a PIN in
 // words: CARD_IN_NOTE). Such a customer is sent again with this short note: only the sheet's structured fields.
 // The note itself must not name payment words (16/12/2026: 'פרט אשראי' in the hidden-notes line got it refused again).
+const MIN_NOTE = 'שימור. הפרטים המלאים בדוח המכר, בחוצץ שימורים לטלי.';
 function safeNote(r) {
   const why = norm(r[C.why]).replace(/\s*\(חודש.*\)$/, '');
   const month = (norm(r[C.why]).match(/\(חודש ([^)]+)\)/) || [])[1];
@@ -299,14 +300,16 @@ async function push({ dry = mode() === 'dry' } = {}) {
     for (const s of r.skipped || []) {
       const t = byPhone.get(D.normPhone(s.phone));
       // the note held payment data: once more with the short note (the next batch of this run)
-      if (t && s.reason === 'CARD_IN_NOTE' && t.safe && t.lead.note !== t.safe) { t.lead.note = t.safe; cardRetry.push(t); continue; }
+      if (t && s.reason === 'CARD_IN_NOTE' && t.safe && t.lead.note !== t.safe && t.lead.note !== MIN_NOTE) { t.lead.note = t.safe; cardRetry.push(t); continue; }
+      // the short note refused too (17/12/2026: 0543633858 every round): once more with a note of fixed words only
+      if (t && s.reason === 'CARD_IN_NOTE' && t.lead.note === t.safe) { t.lead.note = MIN_NOTE; cardRetry.push(t); continue; }
       skipped.push({ phone: s.phone, reason: s.reason, detail: s.detail });
       // already in this campaign = it is there; anything else (DUPLICATE_IN_REQUEST included: the
       // same phone twice in one request, owner 15/12/2026) is retried next time
       if (t && /^(ALREADY_IN_CAMPAIGN|OPEN_IN_CAMPAIGN)$/i.test(String(s.reason))) { pushed[t.key] = { phone: t.lead.phone, leadId: null, at: now.toISOString(), note: s.reason }; writes.push({ range: q(TAB) + '!' + colL(C.dialer) + t.row, values: [['בקמפיין ' + dm(now)]] });
         for (const w of twins.get(t.lead.phone) || []) { pushed[w.key] = { ...pushed[t.key], twinOf: t.key }; writes.push({ range: q(TAB) + '!' + colL(C.dialer) + w.row, values: [['בקמפיין ' + dm(now)]] }); } }
     }
-    if (bi === batches.length - 1 && cardRetry.length) { batches.push(cardRetry.splice(0)); log({ ev: 'retention_card_note_retry', count: batches[batches.length - 1].length }); }
+    if (bi === batches.length - 1 && cardRetry.length && batches.length < 64) { batches.push(cardRetry.splice(0)); log({ ev: 'retention_card_note_retry', count: batches[batches.length - 1].length }); }
   }
   const pr = await reprioritize(rows, pushed);
   save('pushed', pushed); save('leads', leads);
