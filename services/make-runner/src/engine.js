@@ -18,6 +18,28 @@ function findAggregator(list, i, feederId) {
   return -1;
 }
 
+// A message a scenario really sent a customer through ManyChat is also recorded in the dialer's WhatsApp
+// conversation (src/dialer/whatsapp.js recordScenario), so the rep sees what the customer answers.
+const FLOW_TEXTS = require('./dialer/flow-texts.json');
+function recordSend(m, mapper, rt) {
+  const sends = m.module === 'manychat:SendFlow' || m.module === 'manychat:SendText'
+    || (m.module === 'manychat:PerformAction' && (mapper.actions || []).some((a) => a && a.action === 'send_flow'));
+  if (m.module === 'manychat:SetSubscriberCustomField') {
+    // The "free text" flow sends this field: its value is the text of the next send to that subscriber.
+    if (String(mapper.cFieldId) === String(Number(process.env.MANYCHAT_TEXT_FIELD || 14739095))) (rt.mcText = rt.mcText || {})[String(mapper.subscriberId)] = mapper.cFieldValue;
+    return;
+  }
+  if (!sends || !mapper.subscriberId) return;
+  const sub = String(mapper.subscriberId);
+  let text = m.module === 'manychat:SendText' ? mapper.text : '';
+  const flow = String(mapper.flowName || mapper.flowNs || mapper.flow_ns || '');
+  if (flow && require('./modules/manychat').autoKey(flow)) return; // has its own automatic message (satisfaction flows)
+  if (!text && flow === (process.env.MANYCHAT_TEXT_FLOW_NS || 'content20260930150123_063231') && rt.mcText) text = rt.mcText[sub] || '';
+  if (!text && flow && !flow.startsWith('_')) text = FLOW_TEXTS[flow] || ''; // the flow's known wording
+  require('./dialer/whatsapp').recordScenario({ scenario: rt.scenario, subscriberId: sub, text })
+    .catch(() => undefined);
+}
+
 async function execModule(m, ctx, rt) {
   const def = modules.get(m.module);
   if (!def) throw new Error(`Module not supported on Railway: ${m.module}`);
@@ -39,6 +61,7 @@ async function execModule(m, ctx, rt) {
     out = def.dryResult ? def.dryResult(mapper, params) : {};
   } else {
     out = await def.run(mapper, params, { m, ctx, rt, resolve: res });
+    recordSend(m, mapper, rt);
   }
   const bundles = def.multi ? (Array.isArray(out) ? out : []) : [out];
   rt.trace.push({ id: m.id, module: m.module, ms: Date.now() - t0, bundles: bundles.length, out: trunc(bundles[0], 1500) });
