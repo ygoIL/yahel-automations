@@ -1,0 +1,18 @@
+[
+  { "match": "כללית", "business": "personal" },
+  { "match": "clalit", "business": "personal" },
+  { "match": "royal caribbean", "business": "personal" },
+  { "match": "איי די איי", "business": "personal" },
+  { "match": "i d i insurance", "business": "personal" },
+  { "match": "סופר פארם", "business": "personal" },
+  { "match": "super pharm", "business": "personal" },
+  { "match": "מולטי ריטייל", "business": "personal" },
+  { "match": "multi retail", "business": "personal" },
+  { "match": "מוריה וטרינרי", "business": "personal" },
+  { "match": "הוט מובייל", "business": "personal" },
+  { "match": "hot mobile", "business": "personal" },
+  { "match": "matchpointer", "business": "personal" },
+  { "match": "אפקון", "business": "personal" },
+  { "match": "afcon", "business": "personal" },
+  { "match": "on e", "business": "personal" }
+]

@@ -157,6 +157,23 @@ assert.ok(!sch.due(S10, '2026-12-19T08:00:30Z', new Date('2026-12-19T12:00:00Z')
   assert.ok(full.link.includes('ygo.direct%40gmail.com/#all/19a'));
   process.env.INV_GMAIL_YGO_PASS = 'x'; assert.strictEqual(S.sources().find((x) => x.key === 'ygo').kind, 'gmail'); delete process.env.INV_GMAIL_YGO_PASS;
 
+  // owner rules: name alias, supplier rule -> personal, recipient rule wins, whole words only
+  {
+    const R = require('../src/invoices/rules');
+    const base = { is_accounting_document: true, doc_type: 'tax_invoice', supplier_id: '', recipient_id: '' };
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'X', recipient_name: 'Yarden Ben Shlush' }).business, 'tikshoret');
+    const v0 = R.RULES_VERSION();
+    R._setVendorRules([{ match: 'הוט מובייל', business: 'personal' }, { match: 'on e', business: 'personal' }, { recipient: 'שלום כהן', business: 'global' }]);
+    assert.notStrictEqual(R.RULES_VERSION(), v0);
+    const p = R.assign({ ...base, supplier_name: 'הוט מובייל בע"מ', recipient_name: '', recipient_id: '012345678' });
+    assert.strictEqual(p.status, 'personal'); assert.deepStrictEqual(R.driveTarget({}, p).path, ['מסמכים פרטיים']);
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'Solution Energy', recipient_name: '' }).status, 'review');
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'ON-E', recipient_name: '' }).status, 'personal');
+    const g = R.assign({ ...base, supplier_name: 'הוט מובייל', recipient_name: 'שלום כהן' });
+    assert.strictEqual(g.business, 'global'); assert.ok(g.reason.includes('נמען'));
+    R._setVendorRules([]);
+  }
+
   // report text
   const txt = I.summaryText({ kind: 'daily', saved: [{ business: 'global', direction: 'expense', total: 499, currency: 'ILS' }, { business: 'global', direction: 'expense', total: 15, currency: 'USD' }], reviews: ['Anthropic: x'], failed: [], stats: { dup: 2 } });
   assert.ok(txt.includes('יהל גלובל · הוצאות: 2 (499 ILS, 15 USD)') && txt.includes('לבירור (1)') && txt.includes('כפולים שדולגו: 2'));
