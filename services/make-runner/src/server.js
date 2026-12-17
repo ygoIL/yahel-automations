@@ -66,6 +66,11 @@ http.createServer(async (req, res) => {
     }
     // read-only list of blocked reps for scenarios still in Make (key = GATEWAY_KEY, already in those blueprints)
     if (u.pathname === '/blocked-reps' && E.GATEWAY_KEY && u.searchParams.get('key') === E.GATEWAY_KEY) { const B = require('./blocked-reps'); const n = await B.names(); return send(res, 200, { names: n, joined: '|' + n.join('|') + '|' }); }
+    // "טופל" from a rep, forwarded by wa-gateway (key = GATEWAY_KEY)
+    if (u.pathname === '/adv/handled' && req.method === 'POST' && E.GATEWAY_KEY && u.searchParams.get('key') === E.GATEWAY_KEY) {
+      const b = parseBody(await readBody(req), 'application/json', []);
+      return send(res, 200, await require('./advfollow').handled({ sender: b.sender, text: b.text, quoted: b.quoted }).catch((e) => { log({ ev: 'adv_handled_err', err: String(e.message) }); return { matched: false, error: String(e.message) }; }));
+    }
     // ---- admin ----
     const given = u.searchParams.get('key') || req.headers['x-admin-key'];
     const isAdmin = !!E.ADMIN_KEY && given === E.ADMIN_KEY;
@@ -151,6 +156,9 @@ http.createServer(async (req, res) => {
       return send(res, 200, M.status());
     }
     if (u.pathname === '/admin/upload-guard') return send(res, 200, store.load('jobs/upload-guard', []).slice(0, Number(u.searchParams.get('n')) || 20));
+    if (u.pathname === '/admin/advfollow/runs') return send(res, 200, store.load('jobs/advfollow-runs', []).slice(0, Number(u.searchParams.get('n')) || 20));
+    if (u.pathname === '/admin/advfollow/run' && req.method === 'POST') return send(res, 200, await require('./advfollow').scan({ dry: u.searchParams.get('dry') !== '0', log }));
+    if (u.pathname === '/admin/advfollow/handled' && req.method === 'POST') return send(res, 200, await require('./advfollow').handled({ ...body, dry: u.searchParams.get('dry') !== '0' }));
     if (u.pathname === '/admin/noanswer/runs') return send(res, 200, store.load('jobs/noanswer-runs', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/noanswer/log') return send(res, 200, store.load('jobs/noanswer-log', []).slice(0, Number(u.searchParams.get('n')) || 200));
     if (u.pathname === '/admin/advance-report/run' && req.method === 'POST') return send(res, 200, await runAdvanceReport({ dry: u.searchParams.get('dry') !== '0', today: u.searchParams.get('today') === '1' })); // ?dry=1 (default) / dry=0; &today=1 = morning (today) report
@@ -243,6 +251,15 @@ setInterval(() => {
   scheduler.markRun('job_advance_report_morning', now.toISOString());
   runAdvanceReport({ dry: m === 'dry', today: true });
 }, 30000);
+
+// ---- advance hand-off follow-up (not a Make blueprint): every 10 minutes ----
+let advFollowBusy = false;
+setInterval(() => {
+  if (advFollowBusy) return; const last = Date.parse(store.load('jobs/advfollow-last', '')) || 0;
+  if (Date.now() - last < 10 * 60000) return;
+  advFollowBusy = true; store.save('jobs/advfollow-last', new Date().toISOString());
+  require('./advfollow').scan({ log }).catch((e) => log({ ev: 'advfollow_err', err: String(e.message) })).finally(() => { advFollowBusy = false; });
+}, 60000);
 
 // ---- scheduler tick ----
 setInterval(() => {
