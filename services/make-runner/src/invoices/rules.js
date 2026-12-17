@@ -25,7 +25,11 @@ function loadVendorRules() {
   return list.filter((r) => r && (r.match || r.recipient) && ['global', 'tikshoret', 'personal'].includes(r.business));
 }
 let VENDOR_RULES = loadVendorRules();
-const RULES_VERSION = () => crypto.createHash('sha256').update(JSON.stringify([VENDOR_RULES, BUSINESSES.map((b) => b.names)])).digest('hex').slice(0, 12);
+// Owner (2026-12-17): יהל תקשורת opened in January 2025; documents dated earlier are not relevant, except ones that
+// carry יהל גלובל's own number. They are kept (never deleted) in their own folder, not counted, not for review.
+const RELEVANT_FROM = process.env.INVOICES_RELEVANT_FROM || '2025-01-01';
+const OLD_PATH = ['לא רלוונטי - לפני 2025'];
+const RULES_VERSION = () => crypto.createHash('sha256').update(JSON.stringify([VENDOR_RULES, BUSINESSES.map((b) => b.names), RELEVANT_FROM])).digest('hex').slice(0, 12);
 const ruleHit = (pat, name, id) => (/^\d+$/.test(String(pat)) ? !!id && String(pat) === id : !!name && (' ' + name + ' ').includes(' ' + norm(pat) + ' ')); // whole words
 function vendorRule(ex) {
   const rn = norm(ex.recipient_name), rid = digits(ex.recipient_id), sn = norm(ex.supplier_name), sid = digits(ex.supplier_id);
@@ -92,6 +96,13 @@ const bizById = (id) => BUSINESSES.find((b) => b.id === digits(id)) || null;
 // Rules (spec §9): expense = our business is the recipient; income = our business is the issuer; an ID match is
 // strong evidence; never decide by e-mail address; right name with a different ID -> review; nothing -> review.
 function assign(ex) {
+  const a = decide(ex);
+  if (a.status !== 'skip' && validDate(ex.date) && ex.date < RELEVANT_FROM && !(a.business === 'global' && a.confidence === 'high')) {
+    return { business: null, direction: null, status: 'personal', old: true, byRule: true, confidence: 'high', reason: `מסמך מלפני ${RELEVANT_FROM} (לפני פתיחת יהל תקשורת), לא רלוונטי` };
+  }
+  return a;
+}
+function decide(ex) {
   if (!ex || ex.is_accounting_document === false || !ACCOUNTING.includes(ex.doc_type)) {
     return { business: null, direction: null, status: 'skip', confidence: 'high', reason: `לא מסמך חשבונאי (${TYPES[ex && ex.doc_type] || 'לא ידוע'})` };
   }
@@ -149,7 +160,7 @@ function fileName(ex, origName = '') {
 // Drive target: business folder / year / "<חודש> <שנה>" (the existing folder naming), income and credits in
 // sub-folders of the month. Review items go to "מסמכים לבירור". The month comes from the document date.
 function driveTarget(ex, a) {
-  if (a.status === 'personal') return { root: ROOT_FOLDER, path: PERSONAL_PATH.slice() };
+  if (a.status === 'personal') return { root: ROOT_FOLDER, path: (a.old ? OLD_PATH : PERSONAL_PATH).slice() };
   const b = BUSINESSES.find((x) => x.key === a.business);
   if (a.status !== 'ok' || !b || !validDate(ex.date)) return { root: REVIEW_FOLDER, path: [] };
   const [y, m] = ex.date.split('-').map(Number);

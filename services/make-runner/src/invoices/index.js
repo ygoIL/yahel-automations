@@ -118,7 +118,7 @@ async function processAttachment(run, src, msg, att) {
   }
 }
 
-const STATUS_OF = (a) => (a.status === 'ok' ? 'Indexed' : a.status === 'personal' ? 'Personal' : 'Review Required');
+const STATUS_OF = (a) => (a.status === 'ok' ? 'Indexed' : a.status === 'personal' ? (a.old ? 'Not Relevant' : 'Personal') : 'Review Required');
 
 // ---------- re-check documents waiting for review after the rules changed ----------
 // When the owner adds supplier rules / name variants, documents already filed under "מסמכים לבירור" are decided
