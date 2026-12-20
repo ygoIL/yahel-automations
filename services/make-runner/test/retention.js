@@ -21,7 +21,7 @@ const tab = [HEAD,
   ['2026-11-20 08:37', '3108351', 'עידן לוי', '054-7260383', 'יובל', 'ההתקנה נפלה / סומן באדום (חודש נובמבר 2026)', 'בטיפול', 'לא עונה', '', '', '', '', '', "'נובמבר 2026'!W335", ''],
   ['2026-12-13 09:27', '3108064', '.', '054-7711786', 'אגם', 'ההתקנה נפלה / סומן באדום (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W286", ''],
   ['2026-12-10 08:24', '3118789', 'רועי סוסי', '052-5309922', 'יעל', 'ההתקנה נפלה / סומן באדום (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W260", ''],
-  ['2026-12-03 08:17', '3109793', 'איתמר אופיר', '052-42877843', 'אופק', 'ההתקנה נפלה / סומן באדום (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W135", ''],
+  ['2026-12-03 08:17', '3109793', 'איתמר אופיר', '052-42877843', 'אופק', 'ההתקנה נפלה / סומן באדום (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!W300", ''],
   ['2026-11-24 08:11', '3111487', 'אלעד אלוני', '050-4700164', 'מריאן', 'ההתקנה נפלה / סומן באדום (חודש נובמבר 2026)', 'לא שומר ❌', '', '', '', '', '', '', "'נובמבר 2026'!W595", ''],
   ['2026-11-24 08:11', '3111488', 'עם הערה', '050-4700165', 'מריאן', 'ההתקנה נפלה / סומן באדום (חודש נובמבר 2026)', 'לא שומר ❌', 'אין תשתית', '', '', '', '', '', "'נובמבר 2026'!W596", ''],
   ['2026-10-03 08:17', '3000001', 'ישן מאוד', '050-1111111', 'אופק', 'בוטל (חודש אוקטובר 2026)', '', '', '', '', '', '', '', "'אוקטובר 2026'!W5", ''],
@@ -50,7 +50,7 @@ const sheetsRoutes = () => {
   sheetsRoutes(); route(/public\/campaigns$/, () => [200, [{ id: 'X', name: 'לידים חדשים' }]]);
   let r = await R.push({ dry: false });
   assert.strictEqual(r.status, 'no-campaign'); assert.strictEqual(r.waiting, 5); assert.strictEqual(r.adopted.adopted, 1);
-  const adoptW = writes.find((w) => /!A10:O10$/.test(w.range)); assert.ok(adoptW && adoptW.values[0][2] === 'נציג הסביר' && adoptW.values[0][5] === 'הלקוח התחרט (חודש דצמבר 2026)' && adoptW.values[0][13] === "'דצמבר 2026'!W300", JSON.stringify(adoptW));
+  const adoptW = writes.find((w) => /!A10:O10$/.test(w.range)); assert.ok(adoptW && adoptW.values[0][2] === 'נציג הסביר' && adoptW.values[0][5] === 'הלקוח התחרט (חודש דצמבר 2026)' && adoptW.values[0][13] === "'דצמבר 2026'!W300#3200001", JSON.stringify(adoptW));
   assert.strictEqual(r.badPhones.length, 1);
 
   // campaign exists → open rows of this + last month, this month first, newest first; saved / old rows not sent
@@ -187,6 +187,24 @@ const sheetsRoutes = () => {
   const patch = calls.find((c) => /public\/leads\/LZ7/.test(c.url));
   assert.ok(patch && patch.method === 'PATCH' && /^לא להתקשר/.test(patch.body.note) && patch.body.priority === 0, JSON.stringify(patch));
   assert.strictEqual(pk["'דצמבר 2026'!W107"].revalid, '17.12');
+
+  // shadow run (owner 17/12/2026): who the dialer's own flow would mark vs who the sheet flow keeps open; writes nothing
+  routes = []; writes = []; calls = [];
+  const MH = ['', '', 'שם לקוח', 'נייד', 'תאריך התקנה', '', 'מספר לקוח', 'נציג מוכר', '', '', '', '', '', '', '', '', '', '', 'הערות', '', '', '', 'הסבר נציג', '', 'תיעוד yes'];
+  const mr = (name, phone, o = {}) => { const r = Array(25).fill(''); r[2] = name; r[3] = phone; r[7] = 'שרון'; r[18] = o.notes || ''; r[22] = o.expl || ''; r[24] = o.yes || ''; return r; };
+  const dec = [MH, mr('אדום בשניהם', '050-2000001'), mr('אדום רק חדש', '050-2000002', { expl: '⏳ 17/12 | ישיר לטלי' }), mr('תקין', '050-2000003'), mr('בוטל בהערות', '050-2000004', { notes: 'הלקוח ביטל' })];
+  const nov = [MH, mr('נפל ב-yes', '050-2000005', { yes: '🔴 ביטול', expl: 'יקר לו (נציג 20/11)' })];
+  route(/values\/'דצמבר 2026'!A1:Z1500/, () => [200, { values: dec }]);
+  route(/values\/'נובמבר 2026'!A1:Z1500/, () => [200, { values: nov }]);
+  route(/spreadsheets\/[^/]+\?ranges=/, (u) => [200, { sheets: [{ data: [{ startRow: 0, rowData: /דצמבר/.test(u) ? [{}, { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] }, { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] }] : [] }] }] }]);
+  const sr = (name, phone, st = '') => ['2026-12-10 08:00', '', name, phone, 'שרון', 'ההתקנה נפלה (חודש דצמבר 2026)', st, '', '', '', '', '', '', "'דצמבר 2026'", '', 'בקמפיין 10.12'];
+  const T3 = [HEAD, sr('אדום בשניהם', '0502000001'), sr('רק בגיליון', '0502000009'), sr('נסגר', '0502000004', 'שומר ✅')];
+  const sh = await R.shadowCompare({ now: new Date('2026-12-17T10:00:00Z'), rows: T3 });
+  assert.deepStrictEqual({ n: sh.newFlow, o: sh.sheetFlow, b: sh.both, on: sh.onlyNew, oo: sh.onlyOld }, { n: 4, o: 2, b: 1, on: 3, oo: 1 }, JSON.stringify(sh));
+  assert.deepStrictEqual(sh.onlyNewByWhy, { waiting: 1, other: 1, explained: 1 });
+  assert.deepStrictEqual(sh.sampleOnlyOld.map((x) => x.name), ['רק בגיליון']);
+  assert.ok(!calls.some((c) => c.method && c.method !== 'GET'), 'the shadow run writes nothing: ' + JSON.stringify(calls.filter((c) => c.method !== 'GET')));
+  assert.strictEqual(R.status().shadowDays.slice(-1)[0].day, '2026-12-17');
 
   console.log('retention ok');
 })().catch((e) => { console.error(e); process.exit(1); });

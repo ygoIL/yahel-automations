@@ -192,6 +192,9 @@ async function adoptFallen(rows, { dry, cache = new Map() }) {
   const have = new Set(rows.slice(1).map((r) => norm((r || [])[C.src])).filter(Boolean));
   // a customer already open in the tab is not added again (owner 15/12/2026: 052-3585585 was in it 5 times)
   const open = openCustomers(rows);
+  // Owner 20/12/2026: the month tabs are sorted, so a cell address may belong to another customer's old row. A deal is
+  // in the tab when its customer has a row (open or closed) of the same sale month; by address only with no number and no phone.
+  const inMonth = new Set(); rows.slice(1).forEach((r) => { if (!r) return; const t = rowTab(r); const c = digits(r[C.cust]); const ph = D.normPhone(r[C.phone]); if (c) inMonth.add(t + '|c:' + c); if (ph) inMonth.add(t + '|p:' + ph); });
   const p = ilParts(new Date()); const tabs = [0, 1].map((k) => { const d = new Date(+p.year, +p.month - 1 - k, 1); return MONTHS[d.getMonth()] + ' ' + d.getFullYear(); });
   const add = [];
   for (const tab of tabs) {
@@ -199,8 +202,9 @@ async function adoptFallen(rows, { dry, cache = new Map() }) {
     const hW = mt.c.expl;
     mt.v.forEach((r, i) => {
       if (!i || !r) return; const w = norm(r[hW]); if (!/\(נציג \d{1,2}\/\d{1,2}\)/.test(w)) return;
-      const src = `'${tab}'!${colL(hW)}${i + 1}`; if (have.has(src)) return;
       const cust = digits(mt.at(r, 'cust')); const ph = D.normPhone(mt.at(r, 'phone'));
+      const cell = `'${tab}'!${colL(hW)}${i + 1}`; const src = cust || ph ? cell + '#' + (cust || ph) : cell; // '#customer': rowKey is never shared
+      if (cust || ph ? inMonth.has(tab + '|c:' + cust) || inMonth.has(tab + '|p:' + ph) : have.has(cell)) return;
       if ((cust && open.has('c:' + cust)) || (ph && open.has('p:' + ph))) return;
       if (cust) open.add('c:' + cust); if (ph) open.add('p:' + ph);
       const nowS = stamp(new Date());
@@ -290,6 +294,49 @@ async function dropRevalid(rows, pushed, { dry, now = new Date(), cache = new Ma
   }
   if (writes.length && !dry) { await writeCells(writes); log({ ev: 'retention_revalid', count: dropped.length }); }
   return { dropped: dropped.length, list: dropped.slice(0, 20), dry: !!dry };
+}
+
+// ---- shadow run (owner 17/12/2026, "מאשר"): retention is moving to the dialer's own flow (yahel-dialer docs/77 §7) ----
+// For a week before the switch this only compares, and sends nothing: who the new flow would mark as fallen straight
+// from the month tabs (red name cell, cancelled in 'הערות', fallen in 'תיעוד yes'; this month and last month) against
+// who the sheet flow keeps open in 'שימורים לטלי'. A customer only the new flow has is labelled by why the sheet flow
+// does not have them yet ('⏳' = still in the rep's 24 h, an explanation = adopted next round, else other).
+const shadowOn = () => (E.RETENTION_SHADOW || 'on').toLowerCase() !== 'off';
+async function shadowCompare({ now = new Date(), cache = new Map(), rows = null } = {}) {
+  const p = ilParts(now);
+  const tabs = [0, 1].map((k) => { const d = new Date(+p.year, +p.month - 1 - k, 1); return MONTHS[d.getMonth()] + ' ' + d.getFullYear(); });
+  const fresh = new Map(); // phone → the deal in the month tab
+  for (const tab of tabs) {
+    const mt = await monthTab(tab, cache); if (!mt) continue;
+    const colors = await nameColors(mt);
+    mt.v.forEach((r, i) => {
+      if (!i || !r || !mt.at(r, 'rep') || !mt.at(r, 'name')) return;
+      if (!(isRed(colors[i]) || CANCELLED.test(mt.at(r, 'notes')) || YES_FALLEN(mt.at(r, 'yes')))) return;
+      const ph = D.normPhone(mt.at(r, 'phone')); if (!ph || fresh.has(ph)) return;
+      fresh.set(ph, { tab, name: mt.at(r, 'name'), phone: mt.at(r, 'phone'), expl: mt.at(r, 'expl') });
+    });
+  }
+  rows = rows || (await readTab());
+  const old = new Map(); // phone → the open row in the tab (this + last month)
+  rows.forEach((r, i) => {
+    if (!i || !r || FINAL.test(norm(r[C.status]))) return;
+    const age = monthAge(r, now); if (age < 0 || age > 1) return;
+    const ph = D.normPhone(r[C.phone]); if (ph && !old.has(ph)) old.set(ph, { row: i + 1, name: norm(r[C.name]), phone: norm(r[C.phone]), inCampaign: !!norm(r[C.dialer]) });
+  });
+  const onlyNew = [...fresh].filter(([ph]) => !old.has(ph)).map(([, d]) => ({ ...d, why: /^⏳/.test(d.expl) ? 'waiting' : /\(נציג \d/.test(d.expl) ? 'explained' : /^➡️|^✅/.test(d.expl) ? 'marked' : 'other' }));
+  const onlyOld = [...old].filter(([ph]) => !fresh.has(ph)).map(([, r]) => r);
+  const byWhy = {}; for (const x of onlyNew) byWhy[x.why] = (byWhy[x.why] || 0) + 1;
+  const out = {
+    at: now.toISOString(), tabs, newFlow: fresh.size, sheetFlow: old.size,
+    both: [...fresh.keys()].filter((ph) => old.has(ph)).length,
+    onlyNew: onlyNew.length, onlyNewByWhy: byWhy, onlyOld: onlyOld.length,
+    sampleOnlyNew: onlyNew.slice(0, 15).map(({ expl, ...x }) => x), sampleOnlyOld: onlyOld.slice(0, 15),
+  };
+  const hist = st('shadow', []); const day = `${p.year}-${p.month}-${p.day}`;
+  const line = { day, at: out.at, newFlow: out.newFlow, sheetFlow: out.sheetFlow, both: out.both, onlyNew: out.onlyNew, onlyOld: out.onlyOld, onlyNewByWhy: byWhy };
+  save('shadow', [...hist.filter((h) => h.day !== day), line].slice(-14));
+  log({ ev: 'retention_shadow', newFlow: out.newFlow, sheetFlow: out.sheetFlow, both: out.both, onlyNew: out.onlyNew, onlyOld: out.onlyOld, ...byWhy });
+  return out;
 }
 
 async function push({ dry = mode() === 'dry' } = {}) {
@@ -512,19 +559,20 @@ async function writeSummary({ dry = mode() === 'dry' } = {}) {
 }
 
 // ---- timer: every 10 minutes push new rows; the summary after a change and at least hourly ----
-let last = { push: null, summary: null, error: null }; let busy = false; let lastSum = 0;
+let last = { push: null, summary: null, shadow: null, error: null }; let busy = false; let lastSum = 0; let lastShadow = 0;
 async function tick() {
   if (busy || mode() === 'off') return; busy = true;
   try {
     last.push = { at: new Date().toISOString(), ...(await push()) };
     if (last.push.added) summaryDue = true;
     if (summaryDue || Date.now() - lastSum > 3600000) { last.summary = { at: new Date().toISOString(), ...(await writeSummary()) }; lastSum = Date.now(); }
+    if (shadowOn() && Date.now() - lastShadow > 3600000) { lastShadow = Date.now(); last.shadow = await shadowCompare().catch((e) => ({ error: String(e.message || e).slice(0, 200) })); }
     last.error = null;
   } catch (e) { last.error = { at: new Date().toISOString(), err: String(e.message || e).slice(0, 300) }; log({ ev: 'retention_err', err: last.error.err }); }
   finally { busy = false; }
 }
 let timer = null;
 function start() { if (timer) return; setTimeout(tick, 60000); timer = setInterval(tick, 10 * 60000); }
-const status = () => ({ mode: mode(), campaign: CAMPAIGN(), customerFlows: customerFlows(), pushed: Object.keys(st('pushed', {})).length, ...last });
+const status = () => ({ mode: mode(), campaign: CAMPAIGN(), customerFlows: customerFlows(), pushed: Object.keys(st('pushed', {})).length, ...last, shadowDays: st('shadow', []) });
 
-module.exports = { markFallen, dropRevalid, dateKey, findDeal, monthCols, refreshNotes, saleSummaries, monthAge, push, onStatus, isRetention, mapStatus, summarize, writeSummary, tick, start, status, leadNote, _reset: () => { campId = null; } };
+module.exports = { shadowCompare, markFallen, dropRevalid, dateKey, findDeal, monthCols, refreshNotes, saleSummaries, monthAge, push, onStatus, isRetention, mapStatus, summarize, writeSummary, tick, start, status, leadNote, _reset: () => { campId = null; } };

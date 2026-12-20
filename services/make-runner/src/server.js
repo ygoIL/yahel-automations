@@ -4,6 +4,7 @@ const engine = require('./engine');
 const scenarios = require('./scenarios');
 const scheduler = require('./scheduler');
 const store = require('./store');
+const goalsAlert = require('./goals-alert');
 const E = process.env;
 const log = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), ...o }));
 const running = new Map(); // scenario id -> promise chain (sequential per scenario)
@@ -13,6 +14,7 @@ function enqueue(sc, trigger, opts) {
   const seq = sc.blueprint.metadata && sc.blueprint.metadata.scenario && sc.blueprint.metadata.scenario.sequential;
   const job = (seq || trigger.type === 'schedule' ? prev : Promise.resolve()).then(() => engine.run(sc, trigger, opts)).catch((e) => log({ ev: 'run_crash', id: sc.id, err: String(e && e.stack || e) }));
   running.set(sc.id, job.then(() => {}));
+  job.then((r) => goalsAlert.notify(sc.id, r, (phone, message) => enqueue(scenarios.all()['9900449'], { type: 'manual', body: { phone, message }, input: { phone, message } }, { dry: false }), log)).catch((e) => log({ ev: 'goals_alert_err', err: String(e.message || e) }));
   return job;
 }
 const readBody = (req) => new Promise((res) => { const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => res(Buffer.concat(ch))); });
@@ -175,6 +177,7 @@ http.createServer(async (req, res) => {
       if (u.pathname === '/admin/invoices/ping') return send(res, 200, await require('./invoices/hook').ping().catch((e) => ({ error: String(e.message || e) })));
       if (u.pathname === '/admin/invoices/setup' && req.method === 'POST') return send(res, 200, await require('./invoices/hook').setup(require('./invoices/rules').COLUMNS).catch((e) => ({ error: String(e.message || e) })));
     }
+    if (u.pathname === '/admin/retention/shadow' && req.method === 'POST') return send(res, 200, await require('./retention').shadowCompare().catch((e) => ({ error: String(e.message) }))); // the compare-only run now (sends nothing)
     if (u.pathname === '/admin/retention/refresh-notes' && req.method === 'POST') return send(res, 200, await require('./retention').refreshNotes({ dry: u.searchParams.get('dry') !== '0' }).catch((e) => ({ error: String(e.message) }))); // rewrite notes of leads already in the campaign (dry by default)
     if (u.pathname === '/admin/retention') { const R = require('./retention'); if (req.method !== 'POST') return send(res, 200, R.status()); const dry = u.searchParams.get('dry') !== '0'; return send(res, 200, { push: await R.push({ dry }).catch((e) => ({ error: String(e.message) })), summary: await R.writeSummary({ dry }).catch((e) => ({ error: String(e.message) })) }); } // POST: dry by default, dry=0 runs
     if (u.pathname === '/admin/dialer/shikuf/status') return send(res, 200, require('./dialer/shikuf').status());
