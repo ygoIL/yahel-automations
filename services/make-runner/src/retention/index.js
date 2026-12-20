@@ -192,6 +192,9 @@ async function adoptFallen(rows, { dry, cache = new Map() }) {
   const have = new Set(rows.slice(1).map((r) => norm((r || [])[C.src])).filter(Boolean));
   // a customer already open in the tab is not added again (owner 15/12/2026: 052-3585585 was in it 5 times)
   const open = openCustomers(rows);
+  // Owner 20/12/2026: the month tabs are sorted, so a cell address may belong to another customer's old row. A deal is
+  // in the tab when its customer has a row (open or closed) of the same sale month; by address only with no number and no phone.
+  const inMonth = new Set(); rows.slice(1).forEach((r) => { if (!r) return; const t = rowTab(r); const c = digits(r[C.cust]); const ph = D.normPhone(r[C.phone]); if (c) inMonth.add(t + '|c:' + c); if (ph) inMonth.add(t + '|p:' + ph); });
   const p = ilParts(new Date()); const tabs = [0, 1].map((k) => { const d = new Date(+p.year, +p.month - 1 - k, 1); return MONTHS[d.getMonth()] + ' ' + d.getFullYear(); });
   const add = [];
   for (const tab of tabs) {
@@ -199,8 +202,9 @@ async function adoptFallen(rows, { dry, cache = new Map() }) {
     const hW = mt.c.expl;
     mt.v.forEach((r, i) => {
       if (!i || !r) return; const w = norm(r[hW]); if (!/\(נציג \d{1,2}\/\d{1,2}\)/.test(w)) return;
-      const src = `'${tab}'!${colL(hW)}${i + 1}`; if (have.has(src)) return;
       const cust = digits(mt.at(r, 'cust')); const ph = D.normPhone(mt.at(r, 'phone'));
+      const cell = `'${tab}'!${colL(hW)}${i + 1}`; const src = cust || ph ? cell + '#' + (cust || ph) : cell; // '#customer': rowKey is never shared
+      if (cust || ph ? inMonth.has(tab + '|c:' + cust) || inMonth.has(tab + '|p:' + ph) : have.has(cell)) return;
       if ((cust && open.has('c:' + cust)) || (ph && open.has('p:' + ph))) return;
       if (cust) open.add('c:' + cust); if (ph) open.add('p:' + ph);
       const nowS = stamp(new Date());
