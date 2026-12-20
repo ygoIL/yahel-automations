@@ -35,6 +35,10 @@
     },
     "parameters": {
      "__IMTCONN__": 12661457
+    },
+    "retry": {
+     "attempts": 3,
+     "waitSec": 30
     }
    },
    {
@@ -85,6 +89,10 @@
     },
     "parameters": {
      "__IMTCONN__": 12661457
+    },
+    "retry": {
+     "attempts": 3,
+     "waitSec": 30
     }
    },
    {
@@ -133,6 +141,10 @@
     },
     "parameters": {
      "__IMTCONN__": 12661457
+    },
+    "retry": {
+     "attempts": 3,
+     "waitSec": 30
     }
    },
    {
@@ -177,6 +189,10 @@
     },
     "parameters": {
      "__IMTCONN__": 12661457
+    },
+    "retry": {
+     "attempts": 3,
+     "waitSec": 30
     }
    },
    {
@@ -251,6 +267,10 @@
     },
     "parameters": {
      "__IMTCONN__": 12661457
+    },
+    "retry": {
+     "attempts": 3,
+     "waitSec": 30
     }
    },
    {
@@ -296,7 +316,23 @@
     },
     "parameters": {
      "authenticationType": "noAuth"
-    }
+    },
+    "retry": {
+     "attempts": 4,
+     "waitSec": 30
+    },
+    "onerror": [
+     {
+      "id": 42,
+      "module": "builtin:Ignore",
+      "metadata": {
+       "designer": {
+        "x": 2100,
+        "y": 300
+       }
+      }
+     }
+    ]
    },
    {
     "id": 41,

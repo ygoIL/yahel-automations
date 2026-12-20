@@ -21,4 +21,6 @@ const sc = { id: 1, name: 'test', blueprint: { flow: [
   assert.strictEqual(r.actions.length, 1);
   assert.strictEqual(r.trace.find((t) => t.id === 2).out.result.weird, '{{not a template}}');
   console.log('engine test OK');
+  // Module-level retry tests run from here so package.json does not need its own entry.
+  require('child_process').execFileSync(process.execPath, [require('path').join(__dirname, 'retry.js')], { stdio: 'inherit' });
 })().catch((e) => { console.error(e); process.exit(1); });
