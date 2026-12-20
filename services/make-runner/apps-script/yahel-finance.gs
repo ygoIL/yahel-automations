@@ -184,5 +184,5 @@ function gmailGet(id) {
   var atts = m.getAttachments({ includeInlineImages: false }).map(function (a) {
     return { fileName: a.getName(), contentType: a.getContentType(), size: a.getSize(), dataB64: Utilities.base64Encode(a.getBytes()) };
   });
-  return { ok: true, text: m.getPlainBody().slice(0, 4000), attachments: atts };
+  return { ok: true, text: m.getPlainBody().slice(0, 20000), html: m.getBody().slice(0, 400000), attachments: atts };
 }
