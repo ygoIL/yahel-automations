@@ -17,6 +17,8 @@ const dates = require('../dates');
 const rules = require('./rules');
 const sources = require('./sources');
 const hook = require('./hook');
+const links = require('./links');
+const LINKS = { fetchDocs: (m) => links.fetchDocs(m) }; // swappable in tests
 
 const mode = () => String(process.env.INVOICES_MODE || 'dry').toLowerCase();
 const SCHEDULE = () => ({ type: 'daily', time: [process.env.INVOICES_TIME || '10:00'] });
@@ -181,13 +183,23 @@ async function writeRecipients() {
 
 // ---------- one message ----------
 async function processMessage(run, src, msg) {
-  const atts = rules.pickAttachments(msg.attachments, { subject: msg.subject, signal: msg.signal, scanAll: SCAN_ALL() });
+  const sweep = sources.sources().some((x) => x.links);
+  let atts = rules.pickAttachments(msg.attachments, { subject: msg.subject, signal: msg.signal, scanAll: SCAN_ALL() });
+  let why = '';
+  if (!atts.length && src.links) {
+    // no file attached: look for a download link from a known invoicing service in the body
+    const r = await LINKS.fetchDocs(msg);
+    atts = r.docs; run.stats.linkDocs = (run.stats.linkDocs || 0) + r.docs.length;
+    if (!atts.length) why = r.tried.length ? `קישור לחשבונית שלא ניתן להוריד אוטומטית (${r.errors.join('; ')})` : 'מייל עם מילות חשבונית בלי קובץ ובלי קישור ממערכת מוכרת';
+  }
   if (!atts.length) {
-    // invoice words but no usable file: usually a download link in the body → list it for review once
-    if (rules.KEYWORDS.test(msg.subject || '')) {
+    if (sweep && !src.links) return 'left'; // the link sweep of this box takes it
+    // invoice words but nothing usable: list it for review once (not if the attachment pass already did)
+    const loggedBefore = src.links && seen(src.base)[msg.id] === 'd';
+    if (rules.KEYWORDS.test(msg.subject || '') && !loggedBefore) {
       run.stats.linkOnly++;
-      run.plan.push({ action: 'link-only', mail: msg.subject, from: msg.from });
-      if (!run.dry) await hook.append(REVIEW_TAB, [['MAIL-' + String(msg.id).slice(-16), 'Review Required', 'מייל עם מילות חשבונית בלי קובץ מצורף (כנראה קישור להורדה)', src.mailbox, msg.subject, msg.from, msg.date, msg.link, '', '', '', '', '', '', nowIso()]]);
+      run.plan.push({ action: 'link-only', mail: msg.subject, from: msg.from, why });
+      if (!run.dry) await hook.append(REVIEW_TAB, [['MAIL-' + String(msg.id).slice(-16), 'Review Required', why || 'מייל עם מילות חשבונית בלי קובץ מצורף (כנראה קישור להורדה)', src.mailbox, msg.subject, msg.from, msg.date, msg.link, '', '', '', '', '', '', nowIso()]]);
     }
     return 'done';
   }
@@ -208,7 +220,7 @@ async function processSource(run, src) {
       if (!m.signal && !SCAN_ALL()) { run.stats.noSignal++; mark(m, 'n'); continue; }
       const [full] = await fetchFn([m]);
       const r = await processMessage(run, src, full).catch((e) => { run.stats.errors++; run.failed.push(`${m.subject} (${src.mailbox}): ${e.message}`); return 'later'; });
-      if (r === 'done') mark(m, 'd');
+      if (r === 'done') mark(m, 'd'); else if (r === 'left') mark(m, 'L');
       saveAll(src.key);
     }
     return true;
@@ -218,6 +230,17 @@ async function processSource(run, src) {
     const list = await (viaScript ? sources.scriptList : sources.gmailList)(src, { newerThanDays: run.kind === 'daily' ? DAILY_DAYS() : 0 });
     const finished = await handle(list, (ms) => (viaScript ? sources.scriptFetch : sources.gmailFetch)(src, ms));
     if (run.kind === 'backfill' && finished && !run.dry) { bf.done = true; }
+  } else if (src.links) {
+    const after = run.kind === 'daily' ? new Date(Date.now() - DAILY_DAYS() * 864e5).toISOString().replace(/\.\d+Z$/, 'Z') : null;
+    let before = run.kind === 'daily' ? null : bf.cursor;
+    for (;;) {
+      const page = await sources.outlookPage({ before, after, links: true });
+      const finished = await handle(page.items, (ms) => sources.outlookBody(ms));
+      if (!finished) break;
+      if (run.kind === 'backfill' && !run.dry) { bf.cursor = page.next; if (!page.next) bf.done = true; }
+      if (!page.next) break;
+      before = page.next;
+    }
   } else {
     const after = run.kind === 'daily' ? new Date(Date.now() - DAILY_DAYS() * 864e5).toISOString().replace(/\.\d+Z$/, 'Z') : null;
     let before = run.kind === 'daily' ? null : bf.cursor;
@@ -286,7 +309,7 @@ async function report(r, log) {
     Math.round(r.stats.usd * 100) / 100, r.secs, r.failed.slice(0, 3).join(' | ')]]).catch((e) => log({ ev: 'invoices_log_err', err: e.message }));
   if (r.kind === 'backfill') {
     const bf = S().backfill;
-    await hook.call('replace', { tab: PROGRESS_TAB, rows: sources.sources().map((s) => { const b = bf[s.key] || {}; return [s.mailbox, b.done ? 'הושלם' : (s.ready ? 'בתהליך' : 'חסרים פרטי גישה'), b.scanned || 0, Object.keys(seen(s.key)).length, b.cursor || '', b.updated || '']; }) })
+    await hook.call('replace', { tab: PROGRESS_TAB, rows: sources.sources().map((s) => { const b = bf[s.key] || {}; return [s.mailbox + (s.links ? ' (קישורים)' : ''), b.done ? 'הושלם' : (s.ready ? 'בתהליך' : 'חסרים פרטי גישה'), b.scanned || 0, Object.keys(seen(s.key)).length, b.cursor || '', b.updated || '']; }) })
       .catch((e) => log({ ev: 'invoices_progress_err', err: e.message }));
   }
   const chat = process.env.INVOICES_REPORT_CHAT;
@@ -326,4 +349,4 @@ function start(log = () => {}) {
   }, 60000);
 }
 
-module.exports = { reviewRecipients, run, status, start, mode, summaryText, processAttachment, EXTRACTOR, _reset: () => { busy = false; } };
+module.exports = { LINKS, processMessage, reviewRecipients, run, status, start, mode, summaryText, processAttachment, EXTRACTOR, _reset: () => { busy = false; } };
