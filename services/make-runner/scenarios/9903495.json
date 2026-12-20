@@ -296,7 +296,23 @@
     },
     "parameters": {
      "authenticationType": "noAuth"
-    }
+    },
+    "errorLabel": "{{20.name}}",
+    "onerror": [
+     {
+      "id": 42,
+      "mapper": {
+       "duration": 20
+      },
+      "module": "util:FunctionSleep",
+      "version": 1
+     },
+     {
+      "id": 43,
+      "module": "builtin:Ignore",
+      "version": 1
+     }
+    ]
    },
    {
     "id": 41,
