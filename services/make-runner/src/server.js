@@ -4,6 +4,7 @@ const engine = require('./engine');
 const scenarios = require('./scenarios');
 const scheduler = require('./scheduler');
 const store = require('./store');
+const goalsAlert = require('./goals-alert');
 const E = process.env;
 const log = (o) => console.log(JSON.stringify({ t: new Date().toISOString(), ...o }));
 const running = new Map(); // scenario id -> promise chain (sequential per scenario)
@@ -13,6 +14,7 @@ function enqueue(sc, trigger, opts) {
   const seq = sc.blueprint.metadata && sc.blueprint.metadata.scenario && sc.blueprint.metadata.scenario.sequential;
   const job = (seq || trigger.type === 'schedule' ? prev : Promise.resolve()).then(() => engine.run(sc, trigger, opts)).catch((e) => log({ ev: 'run_crash', id: sc.id, err: String(e && e.stack || e) }));
   running.set(sc.id, job.then(() => {}));
+  job.then((r) => goalsAlert.notify(sc.id, r, (phone, message) => enqueue(scenarios.all()['9900449'], { type: 'manual', body: { phone, message }, input: { phone, message } }, { dry: false }), log)).catch((e) => log({ ev: 'goals_alert_err', err: String(e.message || e) }));
   return job;
 }
 const readBody = (req) => new Promise((res) => { const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => res(Buffer.concat(ch))); });
