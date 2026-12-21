@@ -65,7 +65,20 @@ const DEF_COL = { name: 2, phone: 3, inst: 4, cust: 6, rep: 7 };
 const digits = (x) => String(x == null ? '' : x).replace(/\D/g, '');
 function monthCols(hd) {
   const c = {}; for (const [k, pre] of Object.entries(HEADS)) { const i = hd.findIndex((x) => x.startsWith(pre)); c[k] = i >= 0 ? i : (k in DEF_COL ? DEF_COL[k] : -1); }
+  c.yesAll = hd.map((x, i) => (x.startsWith(HEADS.yes) ? i : -1)).filter((i) => i >= 0);
   return c;
+}
+// Owner 21/12/2026: a month tab may hold two 'תיעוד yes' columns (December 2026: an old copy in S, the live one in Y).
+// Per customer the newest note counts, by its date ('… || yes 18/12/26 | …', else the first DD/MM); on the same date the later column wins.
+function yesDate(t, now = new Date()) {
+  let m = t.match(/yes (\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (m) return (+m[3] % 100) * 10000 + +m[2] * 100 + +m[1];
+  m = t.match(/(\d{1,2})\/(\d{1,2})/); if (!m) return 0;
+  const p = ilParts(now); return ((+p.year % 100) - (+m[2] > +p.month ? 1 : 0)) * 10000 + +m[2] * 100 + +m[1];
+}
+function newestYes(r, cols) {
+  let best = ''; let bd = -1;
+  for (const i of cols) { const t = norm((r || [])[i]); if (!t) continue; const d = yesDate(t); if (d >= bd) { best = t; bd = d; } }
+  return best;
 }
 async function monthTab(tab, cache) {
   if (cache && cache.has(tab)) return cache.get(tab);
@@ -77,7 +90,7 @@ async function monthTab(tab, cache) {
     const c = monthCols((v[0] || []).map(norm)); const byCust = new Map(); const byPhone = new Map();
     v.forEach((r, i) => { if (!i || !r) return; const n = digits(r[c.cust]); const ph = D.normPhone(r[c.phone]);
       if (n.length >= 6 && !byCust.has(n)) byCust.set(n, i); if (ph) { if (!byPhone.has(ph)) byPhone.set(ph, []); byPhone.get(ph).push(i); } });
-    const at = (r, k) => (c[k] >= 0 ? norm((r || [])[c[k]]) : '');
+    const at = (r, k) => (k === 'yes' ? newestYes(r, c.yesAll) : c[k] >= 0 ? norm((r || [])[c[k]]) : '');
     mt = { tab, v, c, at, byCust, byPhone, colors: null };
   }
   if (cache) cache.set(tab, mt);
@@ -234,33 +247,39 @@ async function reprioritize(rows, pushed) {
   return { reprioritized: done, gone };
 }
 
-// ---- 0) mark this month's fallen / cancelled deals (owner 17/12/2026) ----
+// ---- 0) mark the fallen / cancelled deals of this month and last month (owner 17/12/2026, last month added 21/12/2026) ----
 // Scenario 9903495 marks them only Sun–Thu at 09:00, together with the reps' goal messages. Here the same rule runs
-// every 10 minutes: a deal of this month's tab whose name cell (C) is red, or whose 'הערות' says it was cancelled, and
+// every 10 minutes: a deal whose name cell (C) is red, or whose 'הערות' says it was cancelled, and
 // whose 'הסבר נציג' is empty gets '⏳ DD/MM | ישיר לטלי'. Scenario 10132298 moves it to the tab at its next hourly run.
 const isRed = (c) => { if (!c) return false; const r = c.red || 0, g = c.green || 0, b = c.blue || 0; return r > 0.8 && g < 0.6 && b < 0.6; };
 const CANCELLED = /בוטל|ביטול|ביטל|לא מעוניין/;
 const markOn = () => (E.RETENTION_MARK || 'on').toLowerCase() !== 'off';
 async function markFallen({ dry, now = new Date(), cache = new Map() } = {}) {
   if (!markOn()) return { marked: 0, off: true };
-  const p = ilParts(now); const tab = MONTHS[+p.month - 1] + ' ' + p.year;
-  const mt = await monthTab(tab, cache); if (!mt) return { marked: 0 };
-  if (mt.c.expl < 0) { log({ ev: 'retention_mark_no_column', tab }); return { marked: 0, noColumn: tab }; }
-  const colors = await nameColors(mt);
+  const p = ilParts(now);
   const mark = '⏳ ' + p.day + '/' + p.month + ' | ישיר לטלי';
   // a customer who already has a row in 'שימורים לטלי' (the column was lost on 16/12/2026, rows also move) is not sent again
   const inTab = new Set(); (await readTab()).slice(1).forEach((r) => { const c = digits((r || [])[C.cust]); const ph = D.normPhone((r || [])[C.phone]); if (c) inTab.add('c:' + c); if (ph) inTab.add('p:' + ph); });
-  const writes = []; let already = 0;
-  mt.v.forEach((r, i) => {
-    if (!i || !r || !mt.at(r, 'rep') || !mt.at(r, 'name') || mt.at(r, 'expl')) return;
-    if (!(CANCELLED.test(mt.at(r, 'notes')) || isRed(colors[i]))) return;
-    const c = digits(mt.at(r, 'cust')); const ph = D.normPhone(mt.at(r, 'phone'));
-    const known = (c && inTab.has('c:' + c)) || (ph && inTab.has('p:' + ph));
-    if (known) already++;
-    writes.push({ range: q(tab) + '!' + colL(mt.c.expl) + (i + 1), values: [[known ? '➡️ כבר בשימורים' : mark]] });
-  });
-  if (writes.length && !dry) { await writeCells(writes); log({ ev: 'retention_marked', tab, count: writes.length - already, already }); }
-  return { marked: writes.length - already, already, dry: !!dry };
+  const out = { marked: 0, already: 0, dry: !!dry };
+  // Last month too (owner 21/12/2026: nine November deals turned red on 20/12 and never went in).
+  for (const k of [0, 1]) {
+    const d = new Date(+p.year, +p.month - 1 - k, 1); const tab = MONTHS[d.getMonth()] + ' ' + d.getFullYear();
+    const mt = await monthTab(tab, cache); if (!mt) continue;
+    if (mt.c.expl < 0) { log({ ev: 'retention_mark_no_column', tab }); (out.noColumn = out.noColumn || []).push(tab); continue; }
+    const colors = await nameColors(mt);
+    const writes = []; let already = 0;
+    mt.v.forEach((r, i) => {
+      if (!i || !r || !mt.at(r, 'rep') || !mt.at(r, 'name') || mt.at(r, 'expl')) return;
+      if (!(CANCELLED.test(mt.at(r, 'notes')) || isRed(colors[i]))) return;
+      const c = digits(mt.at(r, 'cust')); const ph = D.normPhone(mt.at(r, 'phone'));
+      const known = (c && inTab.has('c:' + c)) || (ph && inTab.has('p:' + ph));
+      if (known) already++;
+      writes.push({ range: q(tab) + '!' + colL(mt.c.expl) + (i + 1), values: [[known ? '➡️ כבר בשימורים' : mark]] });
+    });
+    if (writes.length && !dry) { await writeCells(writes); log({ ev: 'retention_marked', tab, count: writes.length - already, already }); }
+    out.marked += writes.length - already; out.already += already;
+  }
+  return out;
 }
 
 // ---- 0b) a deal that is fine again leaves the campaign (owner 17/12/2026: 050-6566023 was rescheduled and still called) ----
@@ -575,4 +594,4 @@ let timer = null;
 function start() { if (timer) return; setTimeout(tick, 60000); timer = setInterval(tick, 10 * 60000); }
 const status = () => ({ mode: mode(), campaign: CAMPAIGN(), customerFlows: customerFlows(), pushed: Object.keys(st('pushed', {})).length, ...last, shadowDays: st('shadow', []) });
 
-module.exports = { shadowCompare, markFallen, dropRevalid, dateKey, findDeal, monthCols, refreshNotes, saleSummaries, monthAge, push, onStatus, isRetention, mapStatus, summarize, writeSummary, tick, start, status, leadNote, _reset: () => { campId = null; } };
+module.exports = { newestYes, shadowCompare, markFallen, dropRevalid, dateKey, findDeal, monthCols, refreshNotes, saleSummaries, monthAge, push, onStatus, isRetention, mapStatus, summarize, writeSummary, tick, start, status, leadNote, _reset: () => { campId = null; } };
