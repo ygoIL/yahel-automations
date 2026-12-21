@@ -6,6 +6,7 @@
 // The move into the tab itself (24h without the rep's explanation / "ישיר לטלי") stays in scenario 10132298.
 //
 // Env: RETENTION_DIALER = live (default) | dry | off; RETENTION_CAMPAIGN (default "שימורים");
+//      RETENTION_VIA = list (default: a list load into the campaign) | falls (the dialer's own flow, see sendFalls);
 //      RETENTION_CUSTOMER_FLOWS = off (default: no ManyChat "עסקה נסגרה" / "פולואפ" to these customers) | on;
 //      SALES_REPORT_SHEET_ID.
 const store = require('../store');
@@ -21,6 +22,7 @@ const q = (t) => `'${t.replace(/'/g, "''")}'`;
 const mode = () => (E.RETENTION_DIALER || 'live').toLowerCase();
 const CAMPAIGN = () => String(E.RETENTION_CAMPAIGN || 'שימורים').trim();
 const customerFlows = () => (E.RETENTION_CUSTOMER_FLOWS || 'off').toLowerCase() === 'on';
+const via = () => ((E.RETENTION_VIA || 'list').toLowerCase() === 'falls' ? 'falls' : 'list');
 const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
 const FINAL = /^(שומר|לא שומר|לא רלוונטי)/;
 const norm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
@@ -179,6 +181,7 @@ function leadNote(r, why2 = {}, sale = null) {
 // The dialer refuses a note with payment data in any form (a card number, and also an expiry, a code or a PIN in
 // words: CARD_IN_NOTE). Such a customer is sent again with this short note: only the sheet's structured fields.
 // The note itself must not name payment words (16/12/2026: 'פרט אשראי' in the hidden-notes line got it refused again).
+const DEFAULT_REASON = 'ההתקנה נפלה';
 const MIN_NOTE = 'שימור. הפרטים המלאים בדוח המכר, בחוצץ שימורים לטלי.';
 function safeNote(r) {
   const why = norm(r[C.why]).replace(/\s*\(חודש.*\)$/, '');
@@ -306,7 +309,14 @@ async function dropRevalid(rows, pushed, { dry, now = new Date(), cache = new Ma
     r[C.status] = 'לא רלוונטי';
     dropped.push({ row: i + 1, name: norm(r[C.name]), phone: norm(r[C.phone]), inst: instTxt });
     const pk = pushed[rowKey(r)];
-    if (!dry && pk && pk.leadId && !pk.closed) {
+    // with the dialer's own flow the fall is taken back: the lead leaves the campaign and the deal is fine again.
+    // A lead that came by the list has no fall (NO_FALL): the note and the low priority, as before.
+    let out = false;
+    if (!dry && via() === 'falls' && pk && !pk.closed) {
+      try { const x = await D.dealFine(pk.phone, note); out = !!x.cancelled; if (out) { pk.closed = true; pk.revalid = dm(now); } }
+      catch (e) { log({ ev: 'retention_fine_failed', leadId: pk.leadId, status: e.status }); }
+    }
+    if (!dry && !out && pk && pk.leadId && !pk.closed) {
       try { await D.ok('/public/leads/' + encodeURIComponent(pk.leadId), { method: 'PATCH', body: { note: 'לא להתקשר – העסקה חזרה לתקינה ' + dm(now) + ' (התקנה ' + instTxt + '). לסגור את הליד.', priority: 0 } }); pk.prio = 0; pk.revalid = dm(now); }
       catch (e) { log({ ev: 'retention_revalid_patch_err', leadId: pk.leadId, status: e.status }); }
     }
@@ -404,7 +414,7 @@ async function push({ dry = mode() === 'dry' } = {}) {
   }
   const yes = todo.length ? await yesReasons(todo.map((t) => t.r), cache) : {};
   const sales = todo.length ? await saleSummaries(todo.map((t) => t.r)) : {};
-  for (const t of todo) { t.lead.note = leadNote(t.r, yes[rowKey(t.r)], sales[t.lead.phone]); t.safe = safeNote(t.r); delete t.r; }
+  for (const t of todo) { t.lead.note = leadNote(t.r, yes[rowKey(t.r)], sales[t.lead.phone]); t.safe = safeNote(t.r); t.reason = norm(t.r[C.why]).replace(/\s*\(חודש.*\)$/, '').slice(0, 200).trim() || DEFAULT_REASON; delete t.r; }
   const camp = await campaign();
   if (!camp) { log({ ev: 'retention_no_campaign', campaign: CAMPAIGN(), waiting: todo.length }); return { status: 'no-campaign', campaign: CAMPAIGN(), waiting: todo.length, badPhones: bad, adopted }; }
   if (!dry && !todo.length) { const pr = await reprioritize(rows, pushed); if (pr.reprioritized || pr.gone) save('pushed', pushed); return { status: 'ok', revalid, adopted, campaign: camp.name, toAdd: 0, ...pr, badPhones: bad }; }
@@ -421,10 +431,12 @@ async function push({ dry = mode() === 'dry' } = {}) {
     }
   };
   const cardRetry = [];
-  const batches = []; for (let i = 0; i < todo.length; i += 10) batches.push(todo.slice(i, i + 10));
+  const falls = via() === 'falls' ? await sendFalls(todo) : null;
+  if (via() === 'falls' && !falls) log({ ev: 'retention_falls_off', fallback: 'list' });
+  const batches = []; if (falls) batches.push(todo); else for (let i = 0; i < todo.length; i += 10) batches.push(todo.slice(i, i + 10));
   for (let bi = 0; bi < batches.length; bi++) {
     const batch = batches[bi];
-    const r = await send(batch);
+    const r = falls || (await send(batch));
     const byPhone = new Map(batch.map((t) => [t.lead.phone, t]));
     for (const a of r.added || []) {
       const t = byPhone.get(D.normPhone(a.phone)); if (!t) continue;
@@ -437,6 +449,13 @@ async function push({ dry = mode() === 'dry' } = {}) {
     }
     for (const s of r.skipped || []) {
       const t = byPhone.get(D.normPhone(s.phone));
+      if (falls && t && /^(HANDLED|FAILED)$/.test(s.reason)) {
+        const handled = s.reason === 'HANDLED'; const cell = (handled ? 'טופל בחייגן ' : 'חסום בחייגן ') + dm(now);
+        for (const x of [t, ...(twins.get(t.lead.phone) || [])]) {
+          if (handled) pushed[x.key] = { phone: t.lead.phone, leadId: null, at: now.toISOString(), note: 'HANDLED' };
+          writes.push({ range: q(TAB) + '!' + colL(C.dialer) + x.row, values: [[cell]] });
+        }
+      }
       // the note held payment data: once more with the short note (the next batch of this run)
       if (t && s.reason === 'CARD_IN_NOTE' && t.safe && t.lead.note !== t.safe && t.lead.note !== MIN_NOTE) { t.lead.note = t.safe; cardRetry.push(t); continue; }
       // the short note refused too (17/12/2026: 0543633858 every round): once more with a note of fixed words only
@@ -453,8 +472,48 @@ async function push({ dry = mode() === 'dry' } = {}) {
   save('pushed', pushed); save('leads', leads);
   if (!norm((rows[0] || [])[C.dialer])) writes.push({ range: q(TAB) + '!' + colL(C.dialer) + '1', values: [['בחייגן']] });
   await writeCells(writes);
-  log({ ev: 'retention_pushed', added: added.length, skipped: skipped.length, bad: bad.length });
+  log({ ev: 'retention_pushed', via: falls ? 'falls' : 'list', added: added.length, skipped: skipped.length, bad: bad.length });
   return { status: 'ok', marked, revalid, adopted, campaign: camp.name, added: added.length, skipped, ...pr, badPhones: bad };
+}
+
+// ---- 1b) the same rows through the dialer's own flow (RETENTION_VIA=falls; yahel-dialer docs/77 §7, owner 21/12/2026 "כן, לברר ולהכין") ----
+// Who goes in is unchanged: the open rows of 'שימורים לטלי' that are not in the campaign yet. Not whoever is red in a
+// month tab: the comparison of 21/12/2026 showed that rule would call customers who were already saved, and miss two who
+// cancelled while their row is not red. Only the call changes: every customer is a fallen deal of theirs (the deal in the
+// dialer becomes "נפלה", the seller is told), then the lead gets the same note and priority as before.
+// The answer per customer:
+//   SENT     in the campaign → 'בקמפיין';
+//   WAITING  on a call or on a rep's desk now → not marked, sent again next round;
+//   HANDLED  retention already closed them → 'טופל בחייגן', never sent again;
+//   FAILED   blocked in the dialer → 'חסום בחייגן'; clearing the cell sends them again.
+// Returns null when retention is off in the dialer: the caller then loads the list as before, so nobody is lost.
+const NOTE_REFUSED = (e) => e.status === 400 && e.body && e.body.code === 'CARD_IN_NOTE';
+async function sendFalls(todo) {
+  const added = []; const skipped = [];
+  for (const t of todo) {
+    const phone = t.lead.phone; const body = { phone, name: [t.lead.firstName, t.lead.lastName].filter(Boolean).join(' ') || undefined, reason: t.reason, sendNow: true };
+    let r;
+    try {
+      try { r = await D.dealFall(body); }
+      catch (e) { if (!NOTE_REFUSED(e)) throw e; r = await D.dealFall({ ...body, reason: DEFAULT_REASON }); }
+    } catch (e) {
+      if (e.status === 409 && e.body && e.body.code === 'RETENTION_OFF') {
+        if (!added.length && !skipped.length) return null;
+        log({ ev: 'retention_falls_off_midway', sent: added.length }); break; // turned off during the round: the rest next round
+      }
+      log({ ev: 'retention_fall_failed', phone, status: e.status, err: String(e.message || e).slice(0, 200) });
+      skipped.push({ phone, reason: 'ERROR' }); continue;
+    }
+    if (r.state !== 'SENT') { skipped.push({ phone, reason: r.state, leadId: r.leadId || null }); continue; }
+    added.push({ phone, leadId: r.leadId || null });
+    if (!r.leadId) continue;
+    // the full note as today; refused as payment data → the short one, then fixed words
+    for (const note of [t.lead.note, t.safe, MIN_NOTE]) {
+      try { await D.ok('/public/leads/' + encodeURIComponent(r.leadId), { method: 'PATCH', body: { note, priority: t.lead.priority } }); break; }
+      catch (e) { if (NOTE_REFUSED(e)) continue; log({ ev: 'retention_fall_note_failed', leadId: r.leadId, status: e.status }); break; }
+    }
+  }
+  return { added, skipped };
 }
 
 // Rewrite the note of leads already in the campaign (one POST /public/leads each: the dialer returns the
@@ -592,6 +651,6 @@ async function tick() {
 }
 let timer = null;
 function start() { if (timer) return; setTimeout(tick, 60000); timer = setInterval(tick, 10 * 60000); }
-const status = () => ({ mode: mode(), campaign: CAMPAIGN(), customerFlows: customerFlows(), pushed: Object.keys(st('pushed', {})).length, ...last, shadowDays: st('shadow', []) });
+const status = () => ({ mode: mode(), via: via(), campaign: CAMPAIGN(), customerFlows: customerFlows(), pushed: Object.keys(st('pushed', {})).length, ...last, shadowDays: st('shadow', []) });
 
 module.exports = { newestYes, shadowCompare, markFallen, dropRevalid, dateKey, findDeal, monthCols, refreshNotes, saleSummaries, monthAge, push, onStatus, isRetention, mapStatus, summarize, writeSummary, tick, start, status, leadNote, _reset: () => { campId = null; } };

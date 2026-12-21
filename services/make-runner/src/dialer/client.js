@@ -68,6 +68,11 @@ async function customer(phone) {
 }
 const suppress = (items, reason) => ok('/public/suppressions', { method: 'POST', body: { items, reason } });
 const bulkLeads = (campaignId, leads, source) => ok(`/public/campaigns/${enc(campaignId)}/leads/bulk`, { method: 'POST', body: { leads, source }, retries: 2 });
+// A deal that fell, through the dialer's own retention flow (yahel-dialer docs/77): the deal is marked "נפלה", the seller is
+// told and the customer goes to the retention campaign. → { fallId, state: SENT|WAITING|FAILED|HANDLED, leadId, existing }.
+const dealFall = (body) => ok('/public/deal-falls', { method: 'POST', body, retries: 2 });
+// "העסקה חזרה לתקינה" → { cancelled, reason? }.
+const dealFine = (phone, note) => ok('/public/deal-falls/cancel', { method: 'POST', body: { phone, note }, retries: 2 });
 async function openLeads(campaignId, { limit = 5000, max = 200000 } = {}) {
   const out = []; let cursor;
   do {
@@ -87,4 +92,4 @@ async function calls({ from, to, minTalkSeconds, hasSummary, max = 50000 } = {})
   return out;
 }
 
-module.exports = { request, ok, campaigns, customer, suppress, bulkLeads, openLeads, calls, normPhone, to972, DialerError, _resetCache: () => { campCache = { at: 0, list: null }; } };
+module.exports = { request, ok, campaigns, customer, suppress, bulkLeads, dealFall, dealFine, openLeads, calls, normPhone, to972, DialerError, _resetCache: () => { campCache = { at: 0, list: null }; } };
