@@ -278,6 +278,14 @@ const sheetsRoutes = () => {
     const cn2 = calls.find((c) => /cancel$/.test(c.url)); assert.ok(cn2 && cn2.body.phone === '0506566023' && /חזרה לתקינה/.test(cn2.body.note));
     assert.strictEqual(calls.some((c) => c.method === 'PATCH'), !cancelled); assert.strictEqual(!!pz["'דצמבר 2026'!W107"].closed, cancelled);
   }
+  // RETENTION_VIA=dialer (owner 21/12/2026): nobody is sent from here, the status still comes back to the tab
+  process.env.RETENTION_VIA = 'dialer'; setup(); require('../src/store').save('retention/pushed', {}); require('../src/store').save('retention/leads', {});
+  const own = await R.push();
+  assert.strictEqual(own.via, 'dialer'); assert.ok(own.leftToDialer > 0);
+  assert.ok(!calls.some((c) => /leads\/bulk|deal-falls|falls/.test(c.url) && c.method === 'POST'));
+  assert.ok(!writes.some((w) => /בקמפיין/.test(JSON.stringify(w.values))));
+  writes = []; const back = await R.onStatus({ campaignName: 'שימורים', leadId: 'NEW1', phone: '0506000001', statusLabel: 'סירוב', category: 'NOT_INTERESTED', agentName: 'יובל' });
+  assert.ok(back.row > 1); assert.ok(writes.length > 0);
   global.Date = RealDate; delete process.env.RETENTION_VIA;
   assert.strictEqual(R.status().via, 'list'); // off until the owner says so
 

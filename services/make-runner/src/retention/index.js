@@ -6,7 +6,8 @@
 // The move into the tab itself (24h without the rep's explanation / "ישיר לטלי") stays in scenario 10132298.
 //
 // Env: RETENTION_DIALER = live (default) | dry | off; RETENTION_CAMPAIGN (default "שימורים");
-//      RETENTION_VIA = list (default: a list load into the campaign) | falls (the dialer's own flow, see sendFalls);
+//      RETENTION_VIA = list (default: a list load into the campaign) | falls (the dialer's own flow, see sendFalls)
+//      | dialer (nobody is sent from here: the dialer reads the report by itself, yahel-dialer docs/82 §9);
 //      RETENTION_CUSTOMER_FLOWS = off (default: no ManyChat "עסקה נסגרה" / "פולואפ" to these customers) | on;
 //      SALES_REPORT_SHEET_ID.
 const store = require('../store');
@@ -22,7 +23,7 @@ const q = (t) => `'${t.replace(/'/g, "''")}'`;
 const mode = () => (E.RETENTION_DIALER || 'live').toLowerCase();
 const CAMPAIGN = () => String(E.RETENTION_CAMPAIGN || 'שימורים').trim();
 const customerFlows = () => (E.RETENTION_CUSTOMER_FLOWS || 'off').toLowerCase() === 'on';
-const via = () => ((E.RETENTION_VIA || 'list').toLowerCase() === 'falls' ? 'falls' : 'list');
+const via = () => { const v = (E.RETENTION_VIA || 'list').toLowerCase(); return v === 'falls' || v === 'dialer' ? v : 'list'; };
 const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
 const FINAL = /^(שומר|לא שומר|לא רלוונטי)/;
 const norm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
@@ -411,6 +412,12 @@ async function push({ dry = mode() === 'dry' } = {}) {
   for (let i = todo.length - 1; i >= 0; i--) {
     const t = todo[i]; const first = todo.findIndex((x) => x.lead.phone === t.lead.phone);
     if (first !== i) { if (!twins.has(t.lead.phone)) twins.set(t.lead.phone, []); twins.get(t.lead.phone).push(t); todo.splice(i, 1); }
+  }
+  // The dialer takes the customers from the report by itself, after the seller's hours. The tab, the statuses that
+  // come back to it (onStatus finds the row by phone) and the summary go on as before.
+  if (via() === 'dialer') {
+    const pr = dry ? {} : await reprioritize(rows, pushed); if (pr.reprioritized || pr.gone) save('pushed', pushed);
+    return { status: 'ok', via: 'dialer', marked, revalid, adopted, leftToDialer: todo.length, ...pr, badPhones: bad };
   }
   const yes = todo.length ? await yesReasons(todo.map((t) => t.r), cache) : {};
   const sales = todo.length ? await saleSummaries(todo.map((t) => t.r)) : {};

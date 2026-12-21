@@ -125,7 +125,7 @@ Owner 14/12/2026: the customers in the tab `שימורים לטלי` of the דו
 * No ManyChat "עסקה נסגרה" / "פולואפ" to these customers (`RETENTION_CUSTOMER_FLOWS=on` to send them).
 * The campaign itself is made in the dialer (the API cannot create campaigns); until it exists the module waits (`status: no-campaign`).
 
-Env: `RETENTION_DIALER` = `live` (default) / `dry` / `off`, `RETENTION_VIA` = `list` (default) / `falls`, `RETENTION_CAMPAIGN` (default `שימורים`), `RETENTION_CUSTOMER_FLOWS`. Status: `GET /admin/retention`; a run now: `POST /admin/retention` (dry by default, `?dry=0` runs).
+Env: `RETENTION_DIALER` = `live` (default) / `dry` / `off`, `RETENTION_VIA` = `list` (default) / `falls` / `dialer` (nobody is sent from here: the dialer reads the report by itself; the tab, the statuses and the summary go on), `RETENTION_CAMPAIGN` (default `שימורים`), `RETENTION_CUSTOMER_FLOWS`. Status: `GET /admin/retention`; a run now: `POST /admin/retention` (dry by default, `?dry=0` runs).
 
 ## Yahel Finance – invoice collector (`src/invoices/`)
 Collects accounting documents for יהל גלובל (ח.פ 517359451) and יהל תקשורת (ע.מ 206984015) from ygo.direct (read through the
