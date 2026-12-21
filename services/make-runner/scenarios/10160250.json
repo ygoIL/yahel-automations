@@ -233,7 +233,8 @@
     "mapper": {
      "limit": "1",
      "cFieldId": 14028645,
-     "cFieldValue": "{{6.phone}}"
+     "cFieldValue": "{{6.phone}}",
+     "alsoByPhone": true
     },
     "module": "manychat:FindSubscriberByCustomField",
     "version": 1,
@@ -245,7 +246,8 @@
     },
     "parameters": {
      "__IMTCONN__": 13316809
-    }
+    },
+    "emptyAsBundle": true
    },
    {
     "id": 10,
@@ -314,12 +316,12 @@
          ]
         },
         "mapper": {
-         "phone": "{{6.phone}}",
+         "phone": "+{{6.phone}}",
          "firstName": "{{6.name}}",
          "hasOptInSms": true,
          "consentPhrase": "true",
          "hasOptInEmail": true,
-         "whatsAppPhone": "{{6.phone}}"
+         "whatsAppPhone": "+{{6.phone}}"
         },
         "module": "manychat:CreateSubscriber",
         "onerror": [
@@ -350,7 +352,7 @@
         "id": 14,
         "mapper": {
          "flowName": "content20261113173352_160495",
-         "subscriberId": "{{12.data.id}}"
+         "subscriberId": "{{12.id}}"
         },
         "module": "manychat:SendFlow",
         "onerror": [

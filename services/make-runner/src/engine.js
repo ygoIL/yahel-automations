@@ -42,7 +42,8 @@ async function execModule(m, ctx, rt) {
   }
   const bundles = def.multi ? (Array.isArray(out) ? out : []) : [out];
   rt.trace.push({ id: m.id, module: m.module, ms: Date.now() - t0, bundles: bundles.length, out: trunc(bundles[0], 1500) });
-  return bundles;
+  // emptyAsBundle (ours, not Make's): a search that found nothing still goes on, so a "not found" route can run
+  return !bundles.length && m.emptyAsBundle ? [{}] : bundles;
 }
 
 async function runSeq(list, i, ctx, rt, sink) {
