@@ -20,3 +20,13 @@ if(!(w.length===1&&w[0].range==="'דצמבר 2026'!K3"&&/שומר ע"י סתיו
   if(added(go([T,other,a[0].values[0]],rows)).length) { console.error('FAIL added twice'); process.exit(1); }
   console.log('retention-scenario collision ok');
 }
+// Owner 21/12/2026: two 'תיעוד yes' columns (an old copy and the live one): the newest note decides and gives the reason.
+{
+  const H2=['','תאריך מכירה','שם לקוח','נייד','תאריך התקנה','שעה','מספר לקוח','נציג מוכר','תיעוד yes','הערות','הסבר נציג','תיעוד yes'];
+  const rows=[H2,['','','חדש נפל','050-4000001','','','4000011','שרון','בהמתנה 13/12 – ממתין || yes 13/12/26 | x','','','🔴 נפל 15/12 – אין סיב || yes 15/12/26 | x'],
+    ['','','חזר לתקין','050-4000002','','','4000012','שרון','🔴 נפל 07/12 – ישן || yes 07/12/26 | x','','','תאריך התקנה עתידי 15/12 – תואם || yes 15/12/26 | x']];
+  const d=JSON.parse(f({vr:JSON.stringify([{valueRange:{range:"'שימורים לטלי'!A1:Q3000",values:[T]}},{valueRange:{range:"'דצמבר 2026'!A1:Z1500",values:rows}}]),tabs:JSON.stringify(['דצמבר 2026']),now:'2026-12-17T10:00:00'}).writeBody).data;
+  const a=d.filter((x)=>/^'שימורים לטלי'!A\d+:O/.test(x.range));
+  if(!(a.length===1&&a[0].values[0][1]==='4000011'&&/^נפל 15\/12 – אין סיב/.test(a[0].values[0][5]))) { console.error('FAIL two yes columns',JSON.stringify(a)); process.exit(1); }
+  console.log('retention-scenario two yes columns ok');
+}

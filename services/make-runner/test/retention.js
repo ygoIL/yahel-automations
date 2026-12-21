@@ -206,5 +206,27 @@ const sheetsRoutes = () => {
   assert.ok(!calls.some((c) => c.method && c.method !== 'GET'), 'the shadow run writes nothing: ' + JSON.stringify(calls.filter((c) => c.method !== 'GET')));
   assert.strictEqual(R.status().shadowDays.slice(-1)[0].day, '2026-12-17');
 
+  // owner 21/12/2026: last month's fallen deals are marked too (nine November deals turned red and never went in)
+  routes = []; writes = [];
+  const NH = ['', '', 'שם לקוח', 'נייד', '', '', 'מספר לקוח', 'נציג מוכר', 'הערות', 'הסבר נציג'];
+  const nr = (name, phone, cust, notes = '', expl = '') => ['', '', name, phone, '', '', cust, 'שרון', notes, expl];
+  const redAt = (...on) => [200, { sheets: [{ data: [{ startRow: 0, rowData: [0, 1, 2, 3, 4].map((i) => (on.includes(i) ? { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] } : {})) }] }] }];
+  route(/values\/'שימורים לטלי'!A1:P3000/, () => [200, { values: [HEAD, ['2026-12-01 08:00', '5000003', 'ידוע', '050-3000003']] }]);
+  route(/values\/'דצמבר 2026'!A1:Z1500/, () => [200, { values: [NH, nr('דצמבר אדום', '050-3000001', '5000001')] }]);
+  route(/values\/'נובמבר 2026'!A1:Z1500/, () => [200, { values: [NH, nr('נובמבר אדום', '050-3000002', '5000002'), nr('ידוע', '050-3000003', '5000003'), nr('הוסבר', '050-3000004', '5000004', '', '✅ טלי שימרה'), nr('תקין', '050-3000005', '5000005')] }]);
+  route(/spreadsheets\/[^/]+\?ranges=/, (u) => (/דצמבר/.test(u) ? redAt(1) : redAt(1, 2, 3)));
+  route(/values:batchUpdate/, (u, b) => { writes.push(...b.data); return [200, {}]; });
+  const m2 = await R.markFallen({ now: new Date('2026-12-21T08:00:00Z') });
+  assert.deepStrictEqual([m2.marked, m2.already], [2, 1], JSON.stringify(writes));
+  assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'דצמבר 2026'!J2", '⏳ 21/12 | ישיר לטלי'], ["'נובמבר 2026'!J2", '⏳ 21/12 | ישיר לטלי'], ["'נובמבר 2026'!J3", '➡️ כבר בשימורים']]);
+
+  // two 'תיעוד yes' columns: the newest note counts, on the same date the later column
+  assert.deepStrictEqual(R.monthCols(['תיעוד yes (מהדוח היומי)', 'הערות', 'תיעוד yes (מהדוח היומי)']).yesAll, [0, 2]);
+  assert.strictEqual(R.newestYes(['בהמתנה 13/12 – ישן || yes 13/12/26 | x', '', '🔴 נפל 18/12 – חדש || yes 18/12/26 | x'], [0, 2]), '🔴 נפל 18/12 – חדש || yes 18/12/26 | x');
+  assert.strictEqual(R.newestYes(['🔴 נפל 07/12 || yes 07/12/26 | x', '', ''], [0, 2]), '🔴 נפל 07/12 || yes 07/12/26 | x');
+  assert.strictEqual(R.newestYes(['א || yes 02/01/27 | x', '', 'ב || yes 30/12/26 | x'], [0, 2]), 'א || yes 02/01/27 | x');
+  assert.strictEqual(R.newestYes(['א 06/12', '', 'ב 06/12'], [0, 2]), 'ב 06/12');
+  assert.strictEqual(R.newestYes(['', ''], []), '');
+
   console.log('retention ok');
 })().catch((e) => { console.error(e); process.exit(1); });
