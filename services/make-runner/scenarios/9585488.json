@@ -138,7 +138,8 @@
     "mapper": {
      "limit": "100",
      "cFieldId": 14028645,
-     "cFieldValue": "{{13.countryCallingCode}}{{13.phone}}"
+     "cFieldValue": "{{13.countryCallingCode}}{{13.phone}}",
+     "alsoByPhone": true
     },
     "module": "manychat:FindSubscriberByCustomField",
     "version": 1,
@@ -167,7 +168,8 @@
     },
     "parameters": {
      "__IMTCONN__": 13316809
-    }
+    },
+    "emptyAsBundle": true
    },
    {
     "id": 6,
@@ -419,7 +421,7 @@
            "field_name": "שם נציג"
           }
          ],
-         "subscriberId": "{{9.data.id}}"
+         "subscriberId": "{{9.id}}"
         },
         "module": "manychat:PerformAction",
         "version": 1,
@@ -461,13 +463,20 @@
         },
         "parameters": {
          "__IMTCONN__": 13316809
-        }
+        },
+        "onerror": [
+         {
+          "id": 904,
+          "module": "builtin:Ignore",
+          "version": 1
+         }
+        ]
        },
        {
         "id": 12,
         "mapper": {
          "flowName": "content20260728133615_773505",
-         "subscriberId": "{{9.data.id}}"
+         "subscriberId": "{{9.id}}"
         },
         "module": "manychat:SendFlow",
         "version": 1,
@@ -490,7 +499,14 @@
         },
         "parameters": {
          "__IMTCONN__": 13316809
-        }
+        },
+        "onerror": [
+         {
+          "id": 905,
+          "module": "builtin:Ignore",
+          "version": 1
+         }
+        ]
        },
        {
         "id": 15,
@@ -499,7 +515,7 @@
          "mode": "select",
          "values": {
           "6": "כן",
-          "14": "{{9.data.id}}"
+          "14": "{{9.id}}"
          },
          "sheetId": "בקשות להקדמה",
          "rowNumber": "{{2.`__ROW_NUMBER__`}}",

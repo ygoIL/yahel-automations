@@ -165,7 +165,7 @@
      "language": "javascript",
      "inputFormat": "editor",
      "dependencies": [],
-     "codeEditorJavascript": "// input.ranges = valueRanges of the Pelephone sales tabs ; input.reps = rows of 'יעדים' (A:B) ; input.start = \"YYYY-MM-DDTHH:MM\" Israel time\nconst nowIL = new Date(new Date().toLocaleString('en-US', {timeZone: 'Asia/Jerusalem'}));\nconst start = input.start ? new Date(input.start) : new Date(2026, 9, 1);\nconst pad = n => String(n).padStart(2, '0');\nconst stamp = 'נשלח ' + pad(nowIL.getDate()) + '/' + pad(nowIL.getMonth() + 1) + ' ' + pad(nowIL.getHours()) + ':' + pad(nowIL.getMinutes());\nconst MARK_COL = 'AA';\nconst norm = s => String(s || '').replace(/\\s+/g, ' ').trim();\n// ---- reps\nconst ALIAS = {'אוסי': 'אוסי גיאן', 'עמית אראל': 'עמית הראל', 'אופק פ': 'אופק'};\nconst reps = [];\nfor (const r of (input.reps || []).slice(1)) {\n  const name = norm(r[0]); let ph = String(r[1] || '').replace(/\\D/g, '');\n  if (!name || !ph) continue;\n  if (ph.startsWith('972')) ph = ph.slice(3);\n  ph = ph.replace(/^0/, '');\n  if (/^5\\d{8}$/.test(ph)) reps.push({name, wa: '972' + ph});\n}\nfunction findRep(raw) {\n  let n = norm(raw); if (!n) return null;\n  if (ALIAS[n]) n = ALIAS[n];\n  let hit = reps.find(r => r.name === n); if (hit) return hit;\n  const first = n.split(' ')[0];\n  const byFirst = reps.filter(r => r.name.split(' ')[0] === first);\n  if (byFirst.length === 1) return byFirst[0];\n  return null;\n}\n// ---- parse \"5.10 10-12\"\nfunction parseK(s) {\n  s = String(s || '').trim();\n  const m = s.match(/(\\d{1,2})\\s*[.\\/]\\s*(\\d{1,2})(?:\\s*[.\\/]\\s*(\\d{2,4}))?\\s+(\\d{1,2})(?::(\\d{2}))?\\s*-+\\s*(\\d{1,2})(?::(\\d{2}))?/);\n  if (!m) return null;\n  const day = +m[1], mon = +m[2] - 1;\n  let year = m[3] ? +m[3] : nowIL.getFullYear();\n  if (year < 100) year += 2000;\n  if (!m[3] && mon > nowIL.getMonth() + 1) year -= 1;\n  const endH = +m[6], endM = m[7] ? +m[7] : 0;\n  if (mon < 0 || mon > 11 || day < 1 || day > 31 || endH > 23) return null;\n  return new Date(year, mon, day, endH, endM);\n}\nconst phoneOf = v => { let p = String(v || '').replace(/\\D/g, ''); if (p.startsWith('972')) p = p.slice(3); return p.replace(/^0/, ''); };\n// already-messaged phones (any tab)\nconst sentPhones = new Set();\nfor (const vr of (input.ranges || [])) for (const r of ((vr.valueRange || {}).values || []).slice(1)) if (norm(r[26])) sentPhones.add(phoneOf(r[3]));\nconst items = [];\nconst skipped = {notSim: 0, notWaiting: 0, sent: 0, noWindow: 0, notYet: 0, beforeStart: 0, badPhone: 0, noRep: 0};\nfor (const vr of (input.ranges || [])) {\n  const tab = String((vr.valueRange || {}).range || '').split('!')[0].replace(/^'|'$/g, '');\n  const vals = (vr.valueRange && vr.valueRange.values) || [];\n  for (let i = 1; i < vals.length; i++) {\n    const r = vals[i]; const rowNum = i + 1;\n    const method = String(r[12] || '').toUpperCase().replace(/\\s/g, '');\n    if (method !== 'SIM' && method !== 'SIM/ESIM') { skipped.notSim++; continue; }\n    if (norm(r[11]) !== 'ממתין לביצוע') { skipped.notWaiting++; continue; }\n    if (norm(r[26])) { skipped.sent++; continue; }\n    const end = parseK(r[10]);\n    if (!end) { skipped.noWindow++; continue; }\n    if (end > nowIL) { skipped.notYet++; continue; }\n    if (end < start) { skipped.beforeStart++; continue; }\n    const ph = phoneOf(r[3]);\n    if (!/^5\\d{8}$/.test(ph)) { skipped.badPhone++; continue; }\n    if (sentPhones.has(ph)) { skipped.sent++; continue; }\n    sentPhones.add(ph);\n    const rep = findRep(r[0]);\n    if (!rep) skipped.noRep++;\n    const fullName = norm(r[2]);\n    items.push({\n      tab, row: rowNum, name: fullName, first: fullName.split(' ')[0] || fullName,\n      wa: '972' + ph, phone: '0' + ph, k: String(r[10] || ''),\n      repName: rep ? rep.name : norm(r[0]), repWa: rep ? rep.wa : '',\n      markBody: JSON.stringify({valueInputOption: 'RAW', data: [\n        {range: \"'\" + tab + \"'!\" + MARK_COL + '1', values: [['הודעת סימים']]},\n        {range: \"'\" + tab + \"'!\" + MARK_COL + rowNum, values: [[stamp]]}\n      ]})\n    });\n  }\n}\nreturn {count: items.length, items, skipped: JSON.stringify(skipped)};\n"
+     "codeEditorJavascript": "// input.ranges = valueRanges of the Pelephone sales tabs ; input.reps = rows of 'יעדים' (A:B) ; input.start = \"YYYY-MM-DDTHH:MM\" Israel time\nconst nowIL = new Date(new Date().toLocaleString('en-US', {timeZone: 'Asia/Jerusalem'}));\nconst start = input.start ? new Date(input.start) : new Date(2026, 9, 1);\nconst pad = n => String(n).padStart(2, '0');\nconst stamp = 'נשלח ' + pad(nowIL.getDate()) + '/' + pad(nowIL.getMonth() + 1) + ' ' + pad(nowIL.getHours()) + ':' + pad(nowIL.getMinutes());\nconst MARK_COL = 'AA';\nconst norm = s => String(s || '').replace(/\\s+/g, ' ').trim();\n// ---- reps\nconst ALIAS = {'אוסי': 'אוסי גיאן', 'עמית אראל': 'עמית הראל', 'אופק פ': 'אופק'};\nconst reps = [];\nfor (const r of (input.reps || []).slice(1)) {\n  const name = norm(r[0]); let ph = String(r[1] || '').replace(/\\D/g, '');\n  if (!name || !ph) continue;\n  if (ph.startsWith('972')) ph = ph.slice(3);\n  ph = ph.replace(/^0/, '');\n  if (/^5\\d{8}$/.test(ph)) reps.push({name, wa: '972' + ph});\n}\nfunction findRep(raw) {\n  let n = norm(raw); if (!n) return null;\n  if (ALIAS[n]) n = ALIAS[n];\n  let hit = reps.find(r => r.name === n); if (hit) return hit;\n  const first = n.split(' ')[0];\n  const byFirst = reps.filter(r => r.name.split(' ')[0] === first);\n  if (byFirst.length === 1) return byFirst[0];\n  return null;\n}\n// ---- parse \"5.10 10-12\"\nfunction parseK(s) {\n  s = String(s || '').trim();\n  const m = s.match(/(\\d{1,2})\\s*[.\\/]\\s*(\\d{1,2})(?:\\s*[.\\/]\\s*(\\d{2,4}))?\\s+(\\d{1,2})(?::(\\d{2}))?\\s*-+\\s*(\\d{1,2})(?::(\\d{2}))?/);\n  if (!m) return null;\n  const day = +m[1], mon = +m[2] - 1;\n  let year = m[3] ? +m[3] : nowIL.getFullYear();\n  if (year < 100) year += 2000;\n  if (!m[3] && mon > nowIL.getMonth() + 1) year -= 1;\n  const endH = +m[6], endM = m[7] ? +m[7] : 0;\n  if (mon < 0 || mon > 11 || day < 1 || day > 31 || endH > 23) return null;\n  return new Date(year, mon, day, endH, endM);\n}\nconst phoneOf = v => { let p = String(v || '').replace(/\\D/g, ''); if (p.startsWith('972')) p = p.slice(3); return p.replace(/^0/, ''); };\n// already-messaged phones (any tab)\nconst sentPhones = new Set();\nfor (const vr of (input.ranges || [])) for (const r of ((vr.valueRange || {}).values || []).slice(1)) if (norm(r[26])) sentPhones.add(phoneOf(r[3]));\nconst items = [];\nconst skipped = {notSim: 0, notWaiting: 0, sent: 0, noWindow: 0, notYet: 0, beforeStart: 0, badPhone: 0, noRep: 0};\nfor (const vr of (input.ranges || [])) {\n  const tab = String((vr.valueRange || {}).range || '').split('!')[0].replace(/^'|'$/g, '');\n  const vals = (vr.valueRange && vr.valueRange.values) || [];\n  for (let i = 1; i < vals.length; i++) {\n    const r = vals[i]; const rowNum = i + 1;\n    const method = String(r[12] || '').toUpperCase().replace(/\\s/g, '');\n    if (method !== 'SIM' && method !== 'SIM/ESIM') { skipped.notSim++; continue; }\n    if (norm(r[11]) !== 'ממתין לביצוע') { skipped.notWaiting++; continue; }\n    if (norm(r[26])) { skipped.sent++; continue; }\n    const end = parseK(r[10]);\n    if (!end) { skipped.noWindow++; continue; }\n    if (end > nowIL) { skipped.notYet++; continue; }\n    if (end < start) { skipped.beforeStart++; continue; }\n    const ph = phoneOf(r[3]);\n    if (!/^5\\d{8}$/.test(ph)) { skipped.badPhone++; continue; }\n    if (sentPhones.has(ph)) { skipped.sent++; continue; }\n    sentPhones.add(ph);\n    const rep = findRep(r[0]);\n    if (!rep) skipped.noRep++;\n    const fullName = norm(r[2]);\n    items.push({\n      tab, row: rowNum, name: fullName, first: fullName.split(' ')[0] || fullName,\n      wa: '972' + ph, phone: '0' + ph, k: String(r[10] || ''),\n      fresh: end >= new Date(2026, 11, 21), // no ManyChat contact: created and messaged only from 21/12/2026 on (not the old backlog)\n      repName: rep ? rep.name : norm(r[0]), repWa: rep ? rep.wa : '',\n      markBody: JSON.stringify({valueInputOption: 'RAW', data: [\n        {range: \"'\" + tab + \"'!\" + MARK_COL + '1', values: [['הודעת סימים']]},\n        {range: \"'\" + tab + \"'!\" + MARK_COL + rowNum, values: [[stamp]]}\n      ]})\n    });\n  }\n}\nreturn {count: items.length, items, skipped: JSON.stringify(skipped)};\n"
     },
     "module": "code:ExecuteCode",
     "version": 1,
@@ -208,7 +208,8 @@
     "mapper": {
      "limit": "1",
      "cFieldId": 14028645,
-     "cFieldValue": "{{7.wa}}"
+     "cFieldValue": "{{7.wa}}",
+     "alsoByPhone": "{{7.fresh}}"
     },
     "module": "manychat:FindSubscriberByCustomField",
     "version": 1,
@@ -220,7 +221,8 @@
     },
     "parameters": {
      "__IMTCONN__": 13316809
-    }
+    },
+    "emptyAsBundle": true
    },
    {
     "id": 9,
@@ -362,6 +364,11 @@
            {
             "a": "{{8.id}}",
             "o": "notexist"
+           },
+           {
+            "a": "{{7.fresh}}",
+            "b": "true",
+            "o": "boolean:equal"
            }
           ]
          ]
@@ -427,7 +434,7 @@
            "field_name": "טלפון נציג פלאפון"
           }
          ],
-         "subscriberId": "{{13.data.id}}"
+         "subscriberId": "{{13.id}}"
         },
         "module": "manychat:PerformAction",
         "onerror": [
@@ -458,7 +465,7 @@
         "id": 15,
         "mapper": {
          "flowName": "content20261005113116_816896",
-         "subscriberId": "{{13.data.id}}"
+         "subscriberId": "{{13.id}}"
         },
         "module": "manychat:SendFlow",
         "onerror": [

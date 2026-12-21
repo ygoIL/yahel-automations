@@ -166,7 +166,8 @@
     "mapper": {
      "limit": "100",
      "cFieldId": 14028645,
-     "cFieldValue": "{{2.countryCallingCode}}{{2.phone}}"
+     "cFieldValue": "{{2.countryCallingCode}}{{2.phone}}",
+     "alsoByPhone": true
     },
     "module": "manychat:FindSubscriberByCustomField",
     "version": 1,
@@ -203,7 +204,8 @@
     },
     "parameters": {
      "__IMTCONN__": 13316809
-    }
+    },
+    "emptyAsBundle": true
    },
    {
     "id": 4,
@@ -500,7 +502,7 @@
            "field_name": "תאריך התקנה"
           }
          ],
-         "subscriberId": "{{7.data.id}}"
+         "subscriberId": "{{7.id}}"
         },
         "module": "manychat:PerformAction",
         "onerror": [
@@ -569,7 +571,7 @@
         "id": 9,
         "mapper": {
          "flowName": "content20251215153548_016338",
-         "subscriberId": "{{7.data.id}}"
+         "subscriberId": "{{7.id}}"
         },
         "module": "manychat:SendFlow",
         "onerror": [

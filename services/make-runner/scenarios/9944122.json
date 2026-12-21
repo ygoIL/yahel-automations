@@ -465,7 +465,8 @@
         "mapper": {
          "limit": "1",
          "cFieldId": 14028645,
-         "cFieldValue": "{{10.result.wa}}"
+         "cFieldValue": "{{10.result.wa}}",
+         "alsoByPhone": true
         },
         "module": "manychat:FindSubscriberByCustomField",
         "version": 1,
@@ -477,7 +478,8 @@
         },
         "parameters": {
          "__IMTCONN__": 13316809
-        }
+        },
+        "emptyAsBundle": true
        },
        {
         "id": 29,
@@ -645,7 +647,7 @@
                "field_name": "טלפון נציג פלאפון"
               }
              ],
-             "subscriberId": "{{24.data.id}}"
+             "subscriberId": "{{24.id}}"
             },
             "module": "manychat:PerformAction",
             "version": 1,
@@ -657,13 +659,20 @@
             },
             "parameters": {
              "__IMTCONN__": 13316809
-            }
+            },
+            "onerror": [
+             {
+              "id": 906,
+              "module": "builtin:Ignore",
+              "version": 1
+             }
+            ]
            },
            {
             "id": 27,
             "mapper": {
              "flowName": "content20261005113116_816896",
-             "subscriberId": "{{24.data.id}}"
+             "subscriberId": "{{24.id}}"
             },
             "module": "manychat:SendFlow",
             "onerror": [

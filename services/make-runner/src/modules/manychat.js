@@ -38,7 +38,7 @@ module.exports = (reg) => {
     const d = await mc(m, 'GET', '/fb/subscriber/findByCustomField', null, { field_id: mp.cFieldId, field_value: mp.cFieldValue });
     let a = Array.isArray(d) ? d : d ? [d] : [];
     // alsoByPhone (ours): the "WA ID" field may hold +972…, or be empty while the contact exists by phone – look there before creating one
-    if (!a.some((x) => x && x.id) && mp.alsoByPhone) {
+    if (!a.some((x) => x && x.id) && (mp.alsoByPhone === true || mp.alsoByPhone === 'true')) {
       const plus = '+' + String(mp.cFieldValue).replace(/^\+/, '');
       const d2 = await mc(m, 'GET', '/fb/subscriber/findByCustomField', null, { field_id: mp.cFieldId, field_value: plus });
       a = (Array.isArray(d2) ? d2 : d2 ? [d2] : []).filter((x) => x && x.id);
