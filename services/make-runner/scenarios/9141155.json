@@ -1092,7 +1092,8 @@
     "mapper": {
      "limit": "100",
      "cFieldId": 14028645,
-     "cFieldValue": "{{2.countryCallingCode}}{{2.phone}}"
+     "cFieldValue": "{{2.countryCallingCode}}{{2.phone}}",
+     "alsoByPhone": true
     },
     "module": "manychat:FindSubscriberByCustomField",
     "version": 1,
@@ -1149,7 +1150,8 @@
     },
     "parameters": {
      "__IMTCONN__": 13316809
-    }
+    },
+    "emptyAsBundle": true
    },
    {
     "id": 4,
@@ -1935,7 +1937,14 @@
         },
         "parameters": {
          "__IMTCONN__": 13316809
-        }
+        },
+        "onerror": [
+         {
+          "id": 901,
+          "module": "builtin:Ignore",
+          "version": 1
+         }
+        ]
        },
        {
         "id": 8,
@@ -1947,7 +1956,7 @@
            "field_name": "שם נציג"
           }
          ],
-         "subscriberId": "{{7.data.id}}"
+         "subscriberId": "{{7.id}}"
         },
         "module": "manychat:PerformAction",
         "version": 1,
@@ -2087,13 +2096,20 @@
         },
         "parameters": {
          "__IMTCONN__": 13316809
-        }
+        },
+        "onerror": [
+         {
+          "id": 902,
+          "module": "builtin:Ignore",
+          "version": 1
+         }
+        ]
        },
        {
         "id": 9,
         "mapper": {
          "flowName": "content20260428095543_991968",
-         "subscriberId": "{{7.data.id}}"
+         "subscriberId": "{{7.id}}"
         },
         "module": "manychat:SendFlow",
         "version": 1,
@@ -2141,7 +2157,14 @@
         },
         "parameters": {
          "__IMTCONN__": 13316809
-        }
+        },
+        "onerror": [
+         {
+          "id": 903,
+          "module": "builtin:Ignore",
+          "version": 1
+         }
+        ]
        },
        {
         "id": 14,
