@@ -228,5 +228,66 @@ const sheetsRoutes = () => {
   assert.strictEqual(R.newestYes(['א 06/12', '', 'ב 06/12'], [0, 2]), 'ב 06/12');
   assert.strictEqual(R.newestYes(['', ''], []), '');
 
+  // RETENTION_VIA=falls (owner 21/12/2026): the same rows through the dialer's own flow
+  process.env.RETENTION_VIA = 'falls';
+  const fr = (name, phone, cust, st = '', why = 'ההתקנה נפלה / סומן באדום (חודש דצמבר 2026)') => ['2026-12-20 09:00', cust, name, phone, 'שרון', why, st, '', '', '', '', '', '', "'דצמבר 2026'!W" + cust.slice(-3), '|', ''];
+  const T5 = [[...HEAD, 'בחייגן'], fr('נכנס מהר', '050-6000001', '6000101'), fr('בשיחה', '050-6000002', '6000102'), fr('כבר טופל', '050-6000003', '6000103'), fr('חסום', '050-6000004', '6000104', 'לא שומר ❌'), fr('כבר טופל', '050-6000003', '6000105'), fr('נשמר', '050-6000006', '6000106', 'שומר ✅'), fr('כרטיס', '050-6000007', '6000107')];
+  const realNow = Date.now; const RealDate = Date; const fixed = new RealDate('2026-12-21T10:00:00Z').getTime();
+  global.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [fixed])); } static now() { return fixed; } };
+  const answers = { '0506000001': [201, { fallId: 'F1', state: 'SENT', leadId: 'LF1', existing: false }], '0506000002': [201, { fallId: 'F2', state: 'WAITING', leadId: null, existing: false }], '0506000003': [201, { fallId: null, state: 'HANDLED', leadId: 'LF3', existing: true }], '0506000004': [201, { fallId: 'F4', state: 'FAILED', leadId: null, existing: false }], '0506000007': [201, { fallId: 'F7', state: 'SENT', leadId: 'LF7', existing: false }] };
+  const setup = (off) => {
+    calls = []; routes = []; writes = []; R._reset(); require('../src/dialer/client')._resetCache(); store.save('retention/pushed', {}); store.save('retention/leads', {});
+    route(/values\/'שימורים לטלי'!A1:P3000/, () => [200, { values: T5 }]);
+    route(/values\/'(דצמבר|נובמבר) 2026'!A1:Z1500/, () => [200, { values: [NH] }]);
+    route(/spreadsheets\/[^/]+\?ranges=/, () => [200, { sheets: [{ data: [{}] }] }]);
+    route(/לוג שיקופים/, () => [200, { values: [] }]);
+    route(/values:batchUpdate/, (u, b) => { writes.push(...b.data); return [200, {}]; });
+    route(/public\/campaigns$/, () => [200, [{ id: 'RET', name: 'שימורים' }]]);
+    route(/public\/deal-falls$/, (u, b) => (off ? [409, { code: 'RETENTION_OFF' }] : answers[b.phone]));
+    route(/public\/leads\/LF7$/, (u, b) => (/הוסתרו/.test(b.note) ? [200, {}] : [400, { code: 'CARD_IN_NOTE' }]));
+    route(/public\/leads\/LF1$/, () => [200, {}]);
+    route(/leads\/bulk/, (u, b) => [200, { added: b.leads.map((l) => ({ phone: l.phone, leadId: 'B' + l.phone })), skipped: [] }]);
+  };
+  setup(false); r = await R.push({ dry: false });
+  const fc = calls.filter((c) => /deal-falls$/.test(c.url));
+  assert.deepStrictEqual(fc.map((c) => c.body.phone).sort(), ['0506000001', '0506000002', '0506000003', '0506000004', '0506000007']); // one per phone; a saved row never
+  assert.deepStrictEqual(fc.find((c) => c.body.phone === '0506000001').body, { phone: '0506000001', name: 'נכנס מהר', reason: 'ההתקנה נפלה / סומן באדום', sendNow: true });
+  assert.ok(!calls.some((c) => /leads\/bulk/.test(c.url)));
+  const n1 = calls.find((c) => /leads\/LF1$/.test(c.url)); assert.ok(n1.method === 'PATCH' && n1.body.priority === 10 && /מספר לקוח: 6000101/.test(n1.body.note));
+  assert.strictEqual(calls.filter((c) => /leads\/LF7$/.test(c.url)).length, 2); // refused as payment data, then the short note
+  const cellOf = () => Object.fromEntries(writes.filter((x) => /!P[2-9]$/.test(x.range)).map((x) => [x.range.replace(/^.*!/, ''), x.values[0][0]]));
+  assert.deepStrictEqual(cellOf(), { P2: 'בקמפיין 21.12', P4: 'טופל בחייגן 21.12', P6: 'טופל בחייגן 21.12', P5: 'חסום בחייגן 21.12', P8: 'בקמפיין 21.12' }); // on a call (P3): next round
+  const pf = store.load('retention/pushed', {});
+  assert.ok(pf["'דצמבר 2026'!W101"].leadId === 'LF1' && pf["'דצמבר 2026'!W103"].note === 'HANDLED' && !pf["'דצמבר 2026'!W102"] && !pf["'דצמבר 2026'!W104"]);
+  assert.strictEqual(store.load('retention/leads', {}).LF1, "'דצמבר 2026'!W101"); // the status finds its row
+  // retention off in the dialer → the list load, nobody is lost
+  setup(true); r = await R.push({ dry: false });
+  assert.strictEqual(calls.filter((c) => /deal-falls$/.test(c.url)).length, 1); assert.strictEqual(r.added, 5);
+  // a dry run sends nothing
+  setup(false); await R.push({ dry: true }); assert.ok(!calls.some((c) => c.method !== 'GET'), JSON.stringify(calls.filter((c) => c.method !== 'GET')));
+  // fine again → the fall is taken back; a lead of the old list load (NO_FALL) gets the note as before
+  for (const cancelled of [true, false]) {
+    routes = []; writes = []; calls = [];
+    route(/values\/'דצמבר 2026'!A1:Z1500/, () => [200, { values: D12 }]);
+    route(/spreadsheets\/[^/]+\?ranges=/, () => [200, { sheets: [{ data: [{}] }] }]);
+    route(/values:batchUpdate/, () => [200, {}]);
+    route(/deal-falls\/cancel$/, () => [200, cancelled ? { cancelled: true } : { cancelled: false, reason: 'NO_FALL' }]);
+    route(/public\/leads\/LZ/, () => [200, {}]);
+    const pz = { ["'דצמבר 2026'!W107"]: { leadId: 'LZ7', phone: '0506566023' } };
+    await R.dropRevalid([HEAD, tr('יעקב זמל', '050-6566023', '3111377')], pz, { now: new Date('2026-12-17T08:00:00Z') });
+    const cn2 = calls.find((c) => /cancel$/.test(c.url)); assert.ok(cn2 && cn2.body.phone === '0506566023' && /חזרה לתקינה/.test(cn2.body.note));
+    assert.strictEqual(calls.some((c) => c.method === 'PATCH'), !cancelled); assert.strictEqual(!!pz["'דצמבר 2026'!W107"].closed, cancelled);
+  }
+  // RETENTION_VIA=dialer (owner 21/12/2026): nobody is sent from here, the status still comes back to the tab
+  process.env.RETENTION_VIA = 'dialer'; setup(); require('../src/store').save('retention/pushed', {}); require('../src/store').save('retention/leads', {});
+  const own = await R.push();
+  assert.strictEqual(own.via, 'dialer'); assert.ok(own.leftToDialer > 0);
+  assert.ok(!calls.some((c) => /leads\/bulk|deal-falls|falls/.test(c.url) && c.method === 'POST'));
+  assert.ok(!writes.some((w) => /בקמפיין/.test(JSON.stringify(w.values))));
+  writes = []; const back = await R.onStatus({ campaignName: 'שימורים', leadId: 'NEW1', phone: '0506000001', statusLabel: 'סירוב', category: 'NOT_INTERESTED', agentName: 'יובל' });
+  assert.ok(back.row > 1); assert.ok(writes.length > 0);
+  global.Date = RealDate; delete process.env.RETENTION_VIA;
+  assert.strictEqual(R.status().via, 'list'); // off until the owner says so
+
   console.log('retention ok');
 })().catch((e) => { console.error(e); process.exit(1); });
