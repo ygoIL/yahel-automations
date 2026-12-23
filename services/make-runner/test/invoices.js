@@ -220,6 +220,12 @@ assert.ok(!sch.due(S10, '2026-12-19T08:00:30Z', new Date('2026-12-19T12:00:00Z')
     assert.deepStrictEqual(S2.sources().filter((x) => x.links).map((x) => x.base), ['ygo', 'outlook', 'tik', 'yordon']);
   }
 
+  { const errs = []; await I.dedupeDocs({ stats: {} }, (e) => errs.push(e)); assert.deepStrictEqual(errs, []); }
+  // supplier name variants share one duplicate key
+  assert.strictEqual(R.supplierKey({ supplier_name: 'Celonis Inc. (Make)' }), R.supplierKey({ supplier_name: 'Celonis Inc.' }));
+  assert.strictEqual(R.supplierKey({ supplier_name: 'טוצ\'אט בע"מ' }), R.supplierKey({ supplier_name: 'טוצ\'אט' }));
+  assert.notStrictEqual(R.supplierKey({ supplier_name: 'Coca Cola' }), R.supplierKey({ supplier_name: 'Cola' }));
+
   // report text
   const txt = I.summaryText({ kind: 'daily', saved: [{ business: 'global', direction: 'expense', total: 499, currency: 'ILS' }, { business: 'global', direction: 'expense', total: 15, currency: 'USD' }], reviews: ['Anthropic: x'], failed: [], stats: { dup: 2 } });
   assert.ok(txt.includes('יהל גלובל · הוצאות: 2 (499 ILS, 15 USD)') && txt.includes('לבירור (1)') && txt.includes('כפולים שדולגו: 2'));

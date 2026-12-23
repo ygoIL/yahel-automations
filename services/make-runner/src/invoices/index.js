@@ -181,6 +181,39 @@ async function writeRecipients() {
   return list.length;
 }
 
+// ---------- duplicates filed twice (same supplier + number + type + business) ----------
+// The supplier part of the key once missed name variants ("Celonis Inc." / "Celonis Inc. (Make)"), so a few
+// documents were filed twice. The later copy is moved to "כפולים", marked Duplicate and not counted. Kept, never
+// deleted. Runs once per DEDUPE_VERSION, up to INVOICES_RECHECK_BATCH per run.
+const DEDUPE_VERSION = 'v2';
+async function dedupeDocs(run, log) {
+  const s = S(), led = L(), cache = C();
+  if (s.dedupe === DEDUPE_VERSION) return;
+  const lim = Number(process.env.INVOICES_RECHECK_BATCH || 80); let n = 0, left = 0;
+  const first = {};
+  const entries = Object.entries(led.byHash).filter(([h, id]) => 'YF-' + h.slice(0, 12) === id && led.docs[id] && cache[h])
+    .sort((a, b) => String(led.docs[a[1]].at || '').localeCompare(String(led.docs[b[1]].at || '')) || a[1].localeCompare(b[1]));
+  for (const [hash, id] of entries) {
+    const d = led.docs[id]; const ex = cache[hash].fields;
+    if (d.status !== 'Indexed') continue;
+    const key = rules.docKey(ex, d.business);
+    if (!key) continue;
+    if (!first[key]) { first[key] = id; if (!led.byKey[key]) led.byKey[key] = id; continue; }
+    if (n >= lim) { left++; continue; }
+    n++;
+    try {
+      const a = { business: d.business, direction: d.direction, status: 'ok', confidence: 'high', reason: `כפול של ${first[key]}` };
+      const row = rules.row({ id, ex, a, mail: d.mail || {}, hash, linked: first[key], counted: false, collectedAt: d.at || nowIso(), status: 'Duplicate', notes: 'זוהה ככפול ' + new Date().toISOString().slice(0, 10) });
+      await hook.call('refile', { fileId: d.fileId, root: rules.ROOT_FOLDER, path: ['כפולים'], name: rules.fileName(ex, ''), id, row, tab: ALL_TAB, reviewTab: REVIEW_TAB,
+        linkCols: { url: rules.COLUMNS.indexOf('קישור Drive'), id: rules.COLUMNS.indexOf('מזהה קובץ Drive') } });
+      d.status = 'Duplicate'; d.dupOf = first[key];
+      run.stats.dedupe = (run.stats.dedupe || 0) + 1;
+    } catch (e) { log({ ev: 'invoices_dedupe_err', id, err: String(e.message || e).slice(0, 300) }); left++; }
+  }
+  if (!left) s.dedupe = DEDUPE_VERSION;
+  saveAll();
+}
+
 // ---------- one message ----------
 async function processMessage(run, src, msg) {
   const sweep = sources.sources().some((x) => x.links);
@@ -270,6 +303,7 @@ async function run({ kind = 'daily', dry = mode() !== 'live', limit, log = () =>
   try {
     if (!dry && !S().sheetReady) { const s = await hook.setup(rules.COLUMNS); S().sheetReady = true; S().sheetUrl = s.url; saveAll(); }
     if (!dry) await recheckReviews(r, log).catch((e) => log({ ev: 'invoices_recheck_err', err: String(e.message || e) }));
+    if (!dry) await dedupeDocs(r, log).catch((e) => log({ ev: 'invoices_dedupe_err', err: String(e.message || e) }));
     if (!dry) await writeRecipients().catch((e) => log({ ev: 'invoices_recipients_err', err: String(e.message || e) }));
     for (const src of sources.sources()) {
       if (!src.ready) { r.sources.push({ key: src.key, skipped: 'no credentials' }); continue; }
@@ -325,7 +359,7 @@ function status() {
   const docs = Object.entries(led.docs).filter(([k]) => !k.startsWith('skip:')).map(([, v]) => v);
   return { mode: mode(), backfillEnabled: process.env.INVOICES_BACKFILL === 'on', schedule: SCHEDULE(), lastDaily: scheduler.lastRun('job_invoices_daily'),
     sources: sources.sources().map((x) => ({ key: x.key, mailbox: x.mailbox, ready: x.ready, backfill: s.backfill[x.key] || null, seen: Object.keys(seen(x.key)).length })),
-    documents: docs.length, review: docs.filter((d) => d.status !== 'Indexed').length, skipped: Object.keys(led.docs).filter((k) => k.startsWith('skip:')).length,
+    documents: docs.length, review: docs.filter((d) => d.status === 'Review Required').length, skipped: Object.keys(led.docs).filter((k) => k.startsWith('skip:')).length,
     pendingErrors: Object.values(s.errors).length, ai: s.ai, totals: s.totals, avgUsdPerDoc: s.totals.calls ? Math.round((s.totals.usd / s.totals.calls) * 10000) / 10000 : null,
     sheet: s.sheetUrl || null, runs: s.runs.slice(0, 10) };
 }
@@ -343,10 +377,10 @@ function start(log = () => {}) {
     const every = Number(process.env.INVOICES_BACKFILL_EVERY_MIN || 15) * 60000;
     const last = scheduler.lastRun('job_invoices_backfill');
     if (last && now - new Date(last) < every) return;
-    if (sources.sources().every((s) => !s.ready || (S().backfill[s.key] || {}).done) && S().rulesVersion === rules.RULES_VERSION()) return;
+    if (sources.sources().every((s) => !s.ready || (S().backfill[s.key] || {}).done) && S().rulesVersion === rules.RULES_VERSION() && S().dedupe === DEDUPE_VERSION) return;
     scheduler.markRun('job_invoices_backfill', now.toISOString());
     run({ kind: 'backfill', dry: false, log }).catch((e) => log({ ev: 'invoices_err', err: String(e.stack || e) }));
   }, 60000);
 }
 
-module.exports = { LINKS, processMessage, reviewRecipients, run, status, start, mode, summaryText, processAttachment, EXTRACTOR, _reset: () => { busy = false; } };
+module.exports = { LINKS, processMessage, dedupeDocs, reviewRecipients, run, status, start, mode, summaryText, processAttachment, EXTRACTOR, _reset: () => { busy = false; } };
