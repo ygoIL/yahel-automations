@@ -91,6 +91,8 @@ Replaces the Mac scheduled task that read ToChat. Sun–Thu at `REPSTATUS_TIMES`
 * **midday only** – a private nudge to the bottom 5 (wa-gateway `/gate`, held over Shabbat; skips `N=לא` and blocked reps) and a message to the reps group `REPSTATUS_GROUP`.
 * Each slot is sent once per day (`jobs/repstatus-sent`); a run up to 90 min late still goes out.
 
+* **16:00 push** (`REPSTATUS_PUSH_TIMES`, default `16:00`; empty = off; Sun–Thu, up to 30 min late, once a day) – only one message to `REPSTATUS_GROUP`: "עוד שעה וחצי לסיום 🔥" with today's average phone time. No report, no nudges. Preview: `POST /admin/repstatus?push=1` (dry), `&dry=0` sends.
+
 Env: `REPSTATUS_MODE` = `live` (default) / `dry` / `off`, `REPSTATUS_TO` (default Steve, Yarden), `REPSTATUS_GROUP`, `REPSTATUS_TIMES`, `REPSTATUS_ALIASES` (JSON `{"name in יעדים":"name in the dialer"}`).
 `GET /admin/repstatus` – status and last runs; `POST /admin/repstatus?slot=12:28` – preview (dry, returns the text); `&dry=0` sends, `&force=1` again the same day.
 
