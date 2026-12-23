@@ -133,7 +133,10 @@ function decide(ex) {
 }
 
 const cleanInvNo = (s) => String(s == null ? '' : s).replace(/\s+/g, '').replace(/^#/, '').toUpperCase();
-const supplierKey = (ex) => digits(ex.supplier_id) || norm(ex.supplier_name).replace(/\s+(ltd|inc|llc|בע מ|gmbh|pbc)$/,'').slice(0, 40);
+// Supplier part of the duplicate key: the company number, else the name without brackets and company-form words
+// ("Celonis Inc." and "Celonis Inc. (Make)" are the same supplier).
+const supplierKey = (ex) => digits(ex.supplier_id) || norm(String(ex.supplier_name || '').replace(/\([^)]*\)/g, ' '))
+  .replace(/(^| )(ltd|inc|llc|gmbh|pbc|limited|corp|corporation|co|בע מ|בעמ)(?= |$)/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
 // Same document arriving twice as different files (e.g. re-sent PDF): supplier + number + type + business.
 function docKey(ex, business) {
   const no = cleanInvNo(ex.invoice_number);
@@ -197,4 +200,4 @@ function row({ id, ex, a, mail, hash, linked, counted, collectedAt, status, note
 }
 
 module.exports = { RULES_VERSION, vendorRule, _setVendorRules: (l) => { VENDOR_RULES = l; }, BUSINESSES, REVIEW_FOLDER, ROOT_FOLDER, TYPES, ACCOUNTING, COUNTED, COLUMNS, HM, KEYWORDS,
-  mailSignal, pickAttachments, sha256, bizByName, bizById, assign, docKey, linkKey, fileName, driveTarget, row, digits, validDate, cleanInvNo };
+  mailSignal, pickAttachments, sha256, supplierKey, bizByName, bizById, assign, docKey, linkKey, fileName, driveTarget, row, digits, validDate, cleanInvNo };
