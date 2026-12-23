@@ -60,6 +60,10 @@ assert(!txt.includes('5. א3 – 0:43:15, 15 שיחות\n') || txt.split('א3 �
 assert(b.nudges[0].message.startsWith('היי דנה 🙂 עד עכשיו יש לך היום 0:05 בטלפון'));
 assert(b.group.includes('חצי יום מאחורינו'));
 
+assert.strictEqual(b.push, `יאללה חברים, עוד שעה וחצי לסיום 🔥 ממוצע הזמן בטלפון היום עומד על ${b.group.match(/עומד על (\d+:\d\d)/)[1]}. תנו הכל עד הסוף וסוגרים יום חזק!`);
+assert.strictEqual(R.slotNow(new Date('2026-12-06T14:05:00Z'), ['16:00'], 30), '16:00', 'push slot Sun 16:05');
+assert.strictEqual(R.slotNow(new Date('2026-12-06T14:31:00Z'), ['16:00'], 30), null, 'push slot missed by 31 min is skipped');
+assert.strictEqual(R.slotNow(new Date('2026-12-04T14:05:00Z'), ['16:00'], 30), null, 'never on Friday');
 const ev = R.build({ reps: all, calls, closings: [], now: new Date('2026-12-06T15:28:00Z'), slot: '17:28' });
 assert.strictEqual(ev.nudges.length, 0, 'no nudges in the evening');
 assert.strictEqual(ev.group, null);
