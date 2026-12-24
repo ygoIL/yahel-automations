@@ -676,6 +676,6 @@ async function tick() {
 }
 let timer = null;
 function start() { if (timer) return; setTimeout(tick, 60000); timer = setInterval(tick, 10 * 60000); }
-const status = () => ({ mode: mode(), falls: fallsMode(), bulk: bulkOn() ? 'on' : 'off', campaign: CAMPAIGN(), customerFlows: customerFlows(), pushed: Object.keys(st('pushed', {})).length, ...last, shadowDays: st('shadow', []) });
+const status = () => ({ mode: mode(), fallsMode: fallsMode(), bulk: bulkOn() ? 'on' : 'off', campaign: CAMPAIGN(), customerFlows: customerFlows(), pushed: Object.keys(st('pushed', {})).length, ...last, shadowDays: st('shadow', []) });
 
 module.exports = { syncFalls, newestYes, shadowCompare, markFallen, dropRevalid, dateKey, findDeal, monthCols, refreshNotes, saleSummaries, monthAge, push, onStatus, isRetention, mapStatus, summarize, writeSummary, tick, start, status, leadNote, _reset: () => { campId = null; } };
