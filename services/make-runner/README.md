@@ -147,3 +147,8 @@ file in the existing Drive archive and indexes it in the "Yahel Finance – Mast
   daily report), `INVOICES_MODEL` (claude-opus-5-5), `INVOICES_MAX_AI_PER_DAY` (400), `INVOICES_SCAN_ALL_PDFS=1` (also PDFs in mails with no invoice signal).
 - Admin: `GET /admin/invoices` status (sources, backfill checkpoints, AI calls and cost per document) · `POST /admin/invoices/run?kind=daily|backfill&limit=N`
   (dry unless `dry=0`; the dry plan lists every file with its target folder and business) · `GET /admin/invoices/ping` · `POST /admin/invoices/setup` (creates the sheet).
+
+## Recruiting leads (`src/recruit-leads/`)
+Every 3 minutes: new leads of the Meta recruiting form → a WhatsApp to each manager through wa-gateway (Green API). Each lead goes once to each phone; a failed send is retried. Only lead ids are stored.
+Railway variables: `FB_LEADS_TOKEN` (Meta token with `leads_retrieval`; without it the job stays off), `FB_LEADS_PHONES` (comma-separated), optional `FB_LEADS_FORM_ID`, `FB_LEADS_EVERY_MIN`, `FB_LEADS_MODE` = `live` (default) / `dry` / `off`.
+`GET /admin/recruit-leads` – status; `POST` – dry run, `?dry=0` sends, `?test=1` sends one test message to each phone. Three failed reads in a row → one alert a day to the first phone.
