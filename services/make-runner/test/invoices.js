@@ -88,6 +88,7 @@ assert.ok(!sch.due(S10, '2026-12-19T08:00:30Z', new Date('2026-12-19T12:00:00Z')
     b: ex({ doc_type: 'receipt', invoice_number: '110599' }),                         // receipt of the same transaction
     c: ex({ supplier_name: 'Anthropic', supplier_id: null, recipient_name: 'Yahel Global Outsourcing LTD', recipient_id: '517394259', invoice_number: 'SRTYZFII-0006', total: 579 }),
     d: ex({ doc_type: 'quote', is_accounting_document: false }),
+    g: ex({ invoice_number: 'LINK-1', total: 99 }),
   };
   let extracts = 0;
   I.EXTRACTOR.extract = async (f) => { extracts++; return { fields: fields[f.data.toString()[0]], usage: { input: 3000, output: 300, usd: 0.018 }, model: 'test' }; };
@@ -127,6 +128,22 @@ assert.ok(!sch.due(S10, '2026-12-19T08:00:30Z', new Date('2026-12-19T12:00:00Z')
   // quote -> skipped, nothing written, and not sent to AI again next time
   run = newRun(false); await I.processAttachment(run, src, msg, mk('d1')); await I.processAttachment(run, src, msg, mk('d1'));
   assert.strictEqual(run.stats.skip, 2); assert.strictEqual(calls.length, 4); assert.strictEqual(extracts, 5);
+  // a mail without attachment: the attachment pass leaves it to the link sweep; the sweep downloads the PDF
+  {
+    const n0 = calls.length;
+    run = newRun(false);
+    assert.strictEqual(await I.processMessage(run, src, { ...msg, id: 'L1', attachments: [] }), 'left');
+    assert.strictEqual(calls.length, n0);
+    I.EXTRACTOR.extract = async (f) => { extracts++; return { fields: fields[f.data.toString()[0]], usage: { usd: 0.02 }, model: 'test' }; };
+    I.LINKS.fetchDocs = async () => ({ docs: [mk('g1')], tried: ['https://app.greeninvoice.co.il/x'], errors: [] });
+    const lsrc = { key: 'ygo-links', base: 'ygo', links: true, mailbox: 'ygo.direct@gmail.com' };
+    assert.strictEqual(await I.processMessage(run, lsrc, { ...msg, id: 'L1', attachments: [] }), 'done');
+    assert.strictEqual(calls[n0].action, 'save'); assert.ok(calls[n0].name.includes('LINK-1'));
+    // nothing downloadable -> one review line saying why
+    I.LINKS.fetchDocs = async () => ({ docs: [], tried: ['https://app.icount.co.il/login'], errors: ['app.icount.co.il: אין PDF בדף (כנראה דורש כניסה)'] });
+    await I.processMessage(run, lsrc, { ...msg, id: 'L2', attachments: [] });
+    const last = calls[calls.length - 1]; assert.strictEqual(last.tab, 'מסמכים לבירור'); assert.ok(last.rows[0][2].includes('דורש כניסה'));
+  }
   // failures: retried later, after 3 attempts listed as Failed (one bad file never stops a run)
   I.EXTRACTOR.extract = async () => { throw new Error('boom'); };
   for (let i = 0; i < 3; i++) { run = newRun(false); const r = await I.processAttachment(run, src, msg, mk('e1')); assert.strictEqual(r, i < 2 ? 'later' : 'done'); }
@@ -157,9 +174,61 @@ assert.ok(!sch.due(S10, '2026-12-19T08:00:30Z', new Date('2026-12-19T12:00:00Z')
   assert.ok(full.link.includes('ygo.direct%40gmail.com/#all/19a'));
   process.env.INV_GMAIL_YGO_PASS = 'x'; assert.strictEqual(S.sources().find((x) => x.key === 'ygo').kind, 'gmail'); delete process.env.INV_GMAIL_YGO_PASS;
 
+  // owner rules: name alias, supplier rule -> personal, recipient rule wins, whole words only
+  {
+    const R = require('../src/invoices/rules');
+    const base = { is_accounting_document: true, doc_type: 'tax_invoice', supplier_id: '', recipient_id: '' };
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'X', recipient_name: 'Yarden Ben Shlush' }).business, 'tikshoret');
+    const v0 = R.RULES_VERSION();
+    R._setVendorRules([{ match: 'הוט מובייל', business: 'personal' }, { match: 'on e', business: 'personal' }, { recipient: 'שלום כהן', business: 'global' }]);
+    assert.notStrictEqual(R.RULES_VERSION(), v0);
+    const p = R.assign({ ...base, supplier_name: 'הוט מובייל בע"מ', recipient_name: '', recipient_id: '012345678' });
+    assert.strictEqual(p.status, 'personal'); assert.deepStrictEqual(R.driveTarget({}, p).path, ['מסמכים פרטיים']);
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'Solution Energy', recipient_name: '' }).status, 'review');
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'ON-E', recipient_name: '' }).status, 'personal');
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'הוט מובייל', recipient_name: 'ירדן בן שלוש' }).status, 'personal');
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'הוט מובייל', recipient_name: 'ירדן בן שלוש', recipient_id: '206984015' }).business, 'tikshoret');
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'הוט מובייל', recipient_name: 'שלום כהן' }).status, 'personal');
+    const g = R.assign({ ...base, supplier_name: 'Other', recipient_name: 'שלום כהן' });
+    assert.strictEqual(g.business, 'global'); assert.ok(g.reason.includes('נמען'));
+    R._setVendorRules([]);
+    const old = R.assign({ ...base, supplier_name: 'X', recipient_name: 'ירדן בן שלוש', recipient_id: '206984015', date: '2024-11-03' });
+    assert.ok(old.status === 'personal' && old.old); assert.deepStrictEqual(R.driveTarget({}, old).path, ['לא רלוונטי - לפני 2025']);
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'X', recipient_name: 'x', recipient_id: '517359451', date: '2024-11-03' }).business, 'global');
+    assert.strictEqual(R.assign({ ...base, supplier_name: 'X', recipient_name: 'ירדן בן שלוש', date: '2025-01-02' }).business, 'tikshoret');
+  }
+
+  // links in the body: allowed hosts only, private addresses refused, PDF or a PDF link on a viewer page
+  {
+    const K = require('../src/invoices/links');
+    const html = '<a href="https://app.greeninvoice.co.il/doc/abc?x=1&amp;y=2">חשבונית</a> <a href="https://evil.example.com/a.pdf">x</a> <a href="https://www.iec.co.il/bill/9">bill</a>';
+    assert.deepStrictEqual(K.findLinks({ html, text: 'see https://evil.example.com/b' }), ['https://app.greeninvoice.co.il/doc/abc?x=1&y=2', 'https://www.iec.co.il/bill/9']);
+    assert.ok(K.allowed('https://x.icount.co.il/p') && !K.allowed('https://icount.co.il.evil.com/p') && !K.allowed('notaurl'));
+    assert.ok(K.privateIp('10.1.2.3') && K.privateIp('127.0.0.1') && K.privateIp('192.168.1.1') && K.privateIp('::1') && !K.privateIp('8.8.8.8'));
+    const pdf = Buffer.from('%PDF-1.4 fake');
+    const pages = {
+      'https://app.greeninvoice.co.il/doc/abc?x=1&y=2': { url: 'https://app.greeninvoice.co.il/doc/abc?x=1&y=2', buf: pdf, type: 'application/pdf', disp: 'attachment; filename="inv-77.pdf"' },
+      'https://www.iec.co.il/bill/9': { url: 'https://www.iec.co.il/bill/9', buf: Buffer.from('<a href="/download/9.pdf">הורד</a>'), type: 'text/html', disp: '' },
+      'https://www.iec.co.il/download/9.pdf': { url: 'https://www.iec.co.il/download/9.pdf', buf: pdf, type: 'application/pdf', disp: '' },
+    };
+    const getter = async (u) => { if (!pages[u]) throw new Error('404'); return pages[u]; };
+    const r = await K.fetchDocs({ html }, { getter });
+    assert.deepStrictEqual(r.docs.map((d) => d.fileName), ['inv-77.pdf', '9.pdf']);
+    const r2 = await K.fetchDocs({ html: '<a href="https://app.icount.co.il/login">x</a>' }, { getter: async (u) => ({ url: u, buf: Buffer.from('<form>login</form>'), type: 'text/html', disp: '' }) });
+    assert.strictEqual(r2.docs.length, 0); assert.ok(r2.errors[0].includes('דורש כניסה'));
+    const S2 = require('../src/invoices/sources');
+    assert.deepStrictEqual(S2.sources().filter((x) => x.links).map((x) => x.base), ['ygo', 'outlook', 'tik', 'yordon']);
+  }
+
+  { const errs = []; await I.dedupeDocs({ stats: {} }, (e) => errs.push(e)); assert.deepStrictEqual(errs, []); }
+  // supplier name variants share one duplicate key
+  assert.strictEqual(R.supplierKey({ supplier_name: 'Celonis Inc. (Make)' }), R.supplierKey({ supplier_name: 'Celonis Inc.' }));
+  assert.strictEqual(R.supplierKey({ supplier_name: 'טוצ\'אט בע"מ' }), R.supplierKey({ supplier_name: 'טוצ\'אט' }));
+  assert.notStrictEqual(R.supplierKey({ supplier_name: 'Coca Cola' }), R.supplierKey({ supplier_name: 'Cola' }));
+
   // report text
   const txt = I.summaryText({ kind: 'daily', saved: [{ business: 'global', direction: 'expense', total: 499, currency: 'ILS' }, { business: 'global', direction: 'expense', total: 15, currency: 'USD' }], reviews: ['Anthropic: x'], failed: [], stats: { dup: 2 } });
   assert.ok(txt.includes('יהל גלובל · הוצאות: 2 (499 ILS, 15 USD)') && txt.includes('לבירור (1)') && txt.includes('כפולים שדולגו: 2'));
-  assert.strictEqual(I.status().documents, 3);
+  assert.strictEqual(I.status().documents, 4); // 3 + the one from a link
   console.log('invoices: all tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });

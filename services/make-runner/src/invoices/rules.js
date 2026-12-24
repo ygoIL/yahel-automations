@@ -7,9 +7,38 @@ const BUSINESSES = [
   { key: 'global', name: 'יהל גלובל מיקור חוץ בע"מ', short: 'יהל גלובל', id: '517359451', folder: '1KgX9XFmf5R323TfziH1DRj9FstZWihek',
     names: ['יהל גלובל מיקור חוץ', 'יהל גלובל', 'yahel global outsourcing', 'yahel global outsorcing', 'yahel global'] },
   { key: 'tikshoret', name: 'יהל תקשורת', short: 'יהל תקשורת', id: '206984015', folder: '1LmOV45OV44K1McIzWk9PMswHxiwJ5Gl6',
-    names: ['יהל תקשורת', 'yahel tikshoret', 'yahel communications', 'yahel communication'] },
+    // the dealer (עוסק מורשה) is ירדן בן שלוש himself: documents addressed to him by name belong here (user, 17/12/2026)
+    names: ['יהל תקשורת', 'yahel tikshoret', 'yahel communications', 'yahel communication',
+      'ירדן בן שלוש', 'בן שלוש ירדן', 'yarden ben shlush', 'yarden ben shlosh', 'yarden ben shalosh', 'yarden benshlush', 'ben shlush yarden'] },
 ];
 const REVIEW_FOLDER = '1VkIGk6bqDZ3sHZdG8Bk3mTEfYj5lCfR5'; // מסמכים לבירור
+const PERSONAL_PATH = ['מסמכים פרטיים']; // under the archive root: kept, never counted
+
+// Owner rules for documents that carry neither business's name nor number (vendor-rules.json;
+// INVOICES_VENDOR_RULES can add more as JSON). Each rule is {match, business} for the issuer (supplier) name or
+// number, or {recipient, business} for the billed-to name or number. business: global | tikshoret | personal.
+// Only used when the document itself names neither business by number; a supplier rule wins over a recipient rule.
+function loadVendorRules() {
+  let list = [];
+  try { list = require('./vendor-rules.json'); } catch (e) { list = []; }
+  try { if (process.env.INVOICES_VENDOR_RULES) list = list.concat(JSON.parse(process.env.INVOICES_VENDOR_RULES)); } catch (e) { /* bad JSON: ignore */ }
+  return list.filter((r) => r && (r.match || r.recipient) && ['global', 'tikshoret', 'personal'].includes(r.business));
+}
+let VENDOR_RULES = loadVendorRules();
+// Owner (2026-12-17): יהל תקשורת opened in January 2025; documents dated earlier are not relevant, except ones that
+// carry יהל גלובל's own number. They are kept (never deleted) in their own folder, not counted, not for review.
+const RELEVANT_FROM = process.env.INVOICES_RELEVANT_FROM || '2025-01-01';
+const OLD_PATH = ['לא רלוונטי - לפני 2025'];
+const RULES_VERSION = () => crypto.createHash('sha256').update(JSON.stringify([VENDOR_RULES, BUSINESSES.map((b) => b.names), RELEVANT_FROM])).digest('hex').slice(0, 12);
+const ruleHit = (pat, name, id) => (/^\d+$/.test(String(pat)) ? !!id && String(pat) === id : !!name && (' ' + name + ' ').includes(' ' + norm(pat) + ' ')); // whole words
+function vendorRule(ex) {
+  const rn = norm(ex.recipient_name), rid = digits(ex.recipient_id), sn = norm(ex.supplier_name), sid = digits(ex.supplier_id);
+  // A supplier rule wins: "this supplier is private" holds even when the bill carries the owner's name.
+  const sup = VENDOR_RULES.find((r) => r.match && ruleHit(r.match, sn, sid));
+  if (sup) return { ...sup, kind: 'ספק' };
+  const rec = VENDOR_RULES.find((r) => r.recipient && ruleHit(r.recipient, rn, rid));
+  return rec ? { ...rec, match: rec.recipient, kind: 'נמען' } : null;
+}
 const ROOT_FOLDER = '1Thv87jGjqpkJbi7Sv0zw8vFrvweKkEiX';
 
 // Accounting document types (spec §8). Quotes, orders and payment demands are recognised and skipped.
@@ -67,6 +96,13 @@ const bizById = (id) => BUSINESSES.find((b) => b.id === digits(id)) || null;
 // Rules (spec §9): expense = our business is the recipient; income = our business is the issuer; an ID match is
 // strong evidence; never decide by e-mail address; right name with a different ID -> review; nothing -> review.
 function assign(ex) {
+  const a = decide(ex);
+  if (a.status !== 'skip' && validDate(ex.date) && ex.date < RELEVANT_FROM && !(a.business === 'global' && a.confidence === 'high')) {
+    return { business: null, direction: null, status: 'personal', old: true, byRule: true, confidence: 'high', reason: `מסמך מלפני ${RELEVANT_FROM} (לפני פתיחת יהל תקשורת), לא רלוונטי` };
+  }
+  return a;
+}
+function decide(ex) {
   if (!ex || ex.is_accounting_document === false || !ACCOUNTING.includes(ex.doc_type)) {
     return { business: null, direction: null, status: 'skip', confidence: 'high', reason: `לא מסמך חשבונאי (${TYPES[ex && ex.doc_type] || 'לא ידוע'})` };
   }
@@ -82,6 +118,10 @@ function assign(ex) {
     if (recipName && recipName.key !== recip.key) return r(null, null, 'review', 'low', `שם הנמען ${recipName.short} אבל המספר ${recip.id} שייך ל${recip.short}`);
     return r(recip, credit ? 'credit' : 'expense', 'ok', 'high', `הנמען ${recip.short} (${recip.id})`);
   }
+  // Owner rules come right after the ID evidence: they beat a guess from the name alone.
+  const vr = vendorRule(ex);
+  if (vr && vr.business === 'personal') return { business: null, direction: null, status: 'personal', confidence: 'medium', byRule: true, reason: `מסמך פרטי לפי כלל ${vr.kind} (${vr.match})` };
+  if (vr) { const b = BUSINESSES.find((x) => x.key === vr.business); return { ...r(b, credit ? 'credit' : 'expense', 'ok', 'medium', `שויך לפי כלל ${vr.kind} שהוגדר (${vr.match} → ${b.short})`), byRule: true }; }
   const rid = digits(ex.recipient_id);
   if (recipName && rid) return r(null, null, 'review', 'low', `שם הנמען ${recipName.short} אבל מספר הנמען ${rid} לא תואם ל-${recipName.id}`);
   const sid = digits(ex.supplier_id);
@@ -93,7 +133,10 @@ function assign(ex) {
 }
 
 const cleanInvNo = (s) => String(s == null ? '' : s).replace(/\s+/g, '').replace(/^#/, '').toUpperCase();
-const supplierKey = (ex) => digits(ex.supplier_id) || norm(ex.supplier_name).replace(/\s+(ltd|inc|llc|בע מ|gmbh|pbc)$/,'').slice(0, 40);
+// Supplier part of the duplicate key: the company number, else the name without brackets and company-form words
+// ("Celonis Inc." and "Celonis Inc. (Make)" are the same supplier).
+const supplierKey = (ex) => digits(ex.supplier_id) || norm(String(ex.supplier_name || '').replace(/\([^)]*\)/g, ' '))
+  .replace(/(^| )(ltd|inc|llc|gmbh|pbc|limited|corp|corporation|co|בע מ|בעמ)(?= |$)/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
 // Same document arriving twice as different files (e.g. re-sent PDF): supplier + number + type + business.
 function docKey(ex, business) {
   const no = cleanInvNo(ex.invoice_number);
@@ -120,6 +163,7 @@ function fileName(ex, origName = '') {
 // Drive target: business folder / year / "<חודש> <שנה>" (the existing folder naming), income and credits in
 // sub-folders of the month. Review items go to "מסמכים לבירור". The month comes from the document date.
 function driveTarget(ex, a) {
+  if (a.status === 'personal') return { root: ROOT_FOLDER, path: (a.old ? OLD_PATH : PERSONAL_PATH).slice() };
   const b = BUSINESSES.find((x) => x.key === a.business);
   if (a.status !== 'ok' || !b || !validDate(ex.date)) return { root: REVIEW_FOLDER, path: [] };
   const [y, m] = ex.date.split('-').map(Number);
@@ -155,5 +199,5 @@ function row({ id, ex, a, mail, hash, linked, counted, collectedAt, status, note
   return COLUMNS.map((c) => o[c]);
 }
 
-module.exports = { BUSINESSES, REVIEW_FOLDER, ROOT_FOLDER, TYPES, ACCOUNTING, COUNTED, COLUMNS, HM, KEYWORDS,
-  mailSignal, pickAttachments, sha256, bizByName, bizById, assign, docKey, linkKey, fileName, driveTarget, row, digits, validDate, cleanInvNo };
+module.exports = { RULES_VERSION, vendorRule, _setVendorRules: (l) => { VENDOR_RULES = l; }, BUSINESSES, REVIEW_FOLDER, ROOT_FOLDER, TYPES, ACCOUNTING, COUNTED, COLUMNS, HM, KEYWORDS,
+  mailSignal, pickAttachments, sha256, supplierKey, bizByName, bizById, assign, docKey, linkKey, fileName, driveTarget, row, digits, validDate, cleanInvNo };
