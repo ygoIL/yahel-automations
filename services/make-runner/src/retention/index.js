@@ -60,7 +60,7 @@ const rowKey = (r) => norm(r[C.src]) || ('cust:' + norm(r[C.cust]));
 // ---- the month tabs of the sales report: a customer is found by customer number / phone, a column by its header ----
 // Owner 17/12/2026: the back office sorts the month tabs, groups the red rows and edits install dates, so a row number
 // or a fixed column is never a customer. Every read of a month tab goes through here.
-const HEADS = { name: 'שם לקוח', phone: 'נייד', inst: 'תאריך התקנה', cust: 'מספר לקוח', rep: 'נציג מוכר', product: 'מה נמכר', plan: '179/199', conv: 'ממירים', yes: 'תיעוד yes', notes: 'הערות', expl: 'הסבר נציג' };
+const HEADS = { sold: 'תאריך מכירה', name: 'שם לקוח', phone: 'נייד', inst: 'תאריך התקנה', cust: 'מספר לקוח', rep: 'נציג מוכר', product: 'מה נמכר', plan: '179/199', conv: 'ממירים', yes: 'תיעוד yes', notes: 'הערות', expl: 'הסבר נציג' };
 const DEF_COL = { name: 2, phone: 3, inst: 4, cust: 6, rep: 7 };
 const digits = (x) => String(x == null ? '' : x).replace(/\D/g, '');
 function monthCols(hd) {
@@ -391,7 +391,7 @@ async function syncFalls({ now = new Date(), cache = new Map(), rows = null, dry
   const final = new Set(); // 'tab|c:customer' / 'tab|p:phone' of rows already final in 'שימורים לטלי'
   rows.forEach((r, i) => { if (!i || !r || !/^(שומר|לא רלוונטי)/.test(norm(r[C.status]))) return; const t = rowTab(r); const c = digits(r[C.cust]); const ph = D.normPhone(r[C.phone]); if (c) final.add(t + '|c:' + c); if (ph) final.add(t + '|p:' + ph); });
   const sent = st('falls', {});
-  const out = { status: dry ? 'dry' : 'ok', tabs, fallen: 0, sent: 0, existing: 0, skippedFinal: 0, cancelled: 0, failed: [], toSend: [], toCancel: [] };
+  const out = { status: dry ? 'dry' : 'ok', tabs, fallen: 0, sent: 0, existing: 0, skippedFinal: 0, noDate: 0, cancelled: 0, failed: [], toSend: [], toCancel: [] };
   let calls = 0;
   for (const tab of tabs) {
     const mt = await monthTab(tab, cache); if (!mt) continue;
@@ -418,7 +418,11 @@ async function syncFalls({ now = new Date(), cache = new Map(), rows = null, dry
       if (was) continue;
       const c = digits(mt.at(r, 'cust'));
       if (/^✅/.test(mt.at(r, 'expl')) || (c && final.has(tab + '|c:' + c)) || final.has(tab + '|p:' + ph)) { out.skippedFinal++; continue; }
-      const body = { phone: ph, name: mt.at(r, 'name').replace(/^\.$/, '') || undefined, reason: fallReason(mt, r, red), note: fallNote(mt, r, tab), sendNow: true };
+      // The sale's day (24/12/2026: without it the dialer marked the NEW sale of two customers who had bought again).
+      // No readable day: not sent, the tab 'שימורים לטלי' still brings the customer in.
+      const sk = dateKey(mt.at(r, 'sold')); if (!sk) { out.noDate++; continue; }
+      const soldOn = `${Math.floor(sk / 10000)}-${String(Math.floor(sk / 100) % 100).padStart(2, '0')}-${String(sk % 100).padStart(2, '0')}`;
+      const body = { phone: ph, soldOn, name: mt.at(r, 'name').replace(/^\.$/, '') || undefined, reason: fallReason(mt, r, red), note: fallNote(mt, r, tab), sendNow: true };
       if (dry) { out.toSend.push({ tab, name: body.name, phone: ph, reason: body.reason }); continue; }
       if (calls >= FALLS_PER_RUN) continue;
       let x = null;
@@ -436,7 +440,7 @@ async function syncFalls({ now = new Date(), cache = new Map(), rows = null, dry
   }
   if (!dry) save('falls', sent);
   out.toSend = out.toSend.slice(0, 30); out.toCancel = out.toCancel.slice(0, 30);
-  log({ ev: 'retention_falls', dry, fallen: out.fallen, sent: out.sent, existing: out.existing, skippedFinal: out.skippedFinal, cancelled: out.cancelled, failed: out.failed.length });
+  log({ ev: 'retention_falls', dry, fallen: out.fallen, sent: out.sent, existing: out.existing, skippedFinal: out.skippedFinal, noDate: out.noDate, cancelled: out.cancelled, failed: out.failed.length });
   return out;
 }
 
