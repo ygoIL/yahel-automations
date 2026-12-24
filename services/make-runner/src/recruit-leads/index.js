@@ -1,0 +1,131 @@
+// Recruiting leads from the Meta instant form → WhatsApp to the managers (owner 2026-12-24, instead of a Make scenario).
+//
+// Every FB_LEADS_EVERY_MIN minutes: GET /<form>/leads (Graph API, last 14 days) → one message per lead to every
+// phone in FB_LEADS_PHONES through wa-gateway /send (Green API). Only this form; other forms are never read.
+// Per lead and phone the send is remembered, so a restart never repeats it and a failed one is retried on the next pass.
+// Only lead ids are stored and logged – no names, no phone numbers (they stay in Meta).
+// Off until FB_LEADS_TOKEN (leads_retrieval) and FB_LEADS_PHONES are set in Railway.
+const store = require('../store');
+
+const E = process.env;
+const STATE = 'jobs/recruit-leads';
+const WINDOW_DAYS = 14;
+const KEEP_DAYS = 60;
+const MAX_PAGES = 10;
+
+const mode = () => (E.FB_LEADS_MODE || 'live').toLowerCase(); // live | dry | off
+const FORM = () => String(E.FB_LEADS_FORM_ID || '1724461029230804').trim();
+const PHONES = () => [...new Set(String(E.FB_LEADS_PHONES || '').split(',').map((x) => x.replace(/\D/g, '')).filter((x) => x.length >= 9))];
+const EVERY = () => Math.max(1, Number(E.FB_LEADS_EVERY_MIN) || 3) * 60000;
+const GRAPH = () => (E.FB_GRAPH || 'https://graph.facebook.com/v23.0').replace(/\/$/, '');
+const GATEWAY = () => (E.WA_GATEWAY_URL || 'https://wa-gateway-production-3ddb70bf.up.railway.app').replace(/\/$/, '');
+const configured = () => !!(E.FB_LEADS_TOKEN && E.GATEWAY_KEY && PHONES().length);
+const state = () => ({ done: {}, ...store.load(STATE, {}) });
+
+// ---- Meta ----
+async function graph(path, params) {
+  const u = new URL(`${GRAPH()}/${path}`);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  const r = await fetch(u, { headers: { Authorization: `Bearer ${E.FB_LEADS_TOKEN}` }, signal: AbortSignal.timeout(30000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(`meta ${r.status}: ${String((j.error && j.error.message) || 'no answer').slice(0, 200)}`);
+  return j;
+}
+async function fetchQuestions() { return (await graph(FORM(), { fields: 'questions' })).questions || []; }
+async function fetchLeads(now) {
+  const filtering = JSON.stringify([{ field: 'time_created', operator: 'GREATER_THAN', value: Math.floor(now / 1000) - WINDOW_DAYS * 86400 }]);
+  const out = []; let after = '';
+  for (let i = 0; i < MAX_PAGES; i++) {
+    const j = await graph(`${FORM()}/leads`, { fields: 'id,created_time,field_data', limit: '100', filtering, ...(after ? { after } : {}) });
+    out.push(...(j.data || []));
+    after = j.paging && j.paging.next && j.paging.cursors && j.paging.cursors.after; if (!after) break;
+  }
+  return out.sort((a, b) => Date.parse(a.created_time) - Date.parse(b.created_time)); // oldest first
+}
+
+// ---- the message ----
+const localPhone = (s) => { const d = String(s || '').replace(/\D/g, ''); return d.startsWith('972') ? '0' + d.slice(3).replace(/^0/, '') : d || String(s || ''); };
+function message(lead, questions = []) {
+  const byKey = new Map(questions.map((q) => [q.key, q]));
+  let name = '', phone = ''; const answers = [];
+  for (const f of lead.field_data || []) {
+    const q = byKey.get(f.name) || {}; const raw = (f.values || []).join(', ').trim();
+    const type = String(q.type || f.name).toUpperCase();
+    if (type === 'FULL_NAME') { name = raw; continue; }
+    if (type === 'PHONE_NUMBER' || type === 'PHONE') { phone = localPhone(raw); continue; }
+    const opt = (q.options || []).find((o) => o.key === raw); // Meta may return the option's key instead of its text
+    const label = String(q.label || f.name).replace(/_/g, ' ').trim();
+    const short = /משרדים|נהריה/.test(label) ? 'עבודה במשרד בנהריה' : /משרה|9:30/.test(label) ? 'שעות 9:30-17:30' : label.replace(/\?$/, '');
+    answers.push(`${short}: ${(opt && opt.value) || raw || 'לא ענה'}`);
+  }
+  return ['ליד חדש לגיוס נציגים', `שם: ${name || 'לא מולא'}`, `טלפון: ${phone || 'לא מולא'}`, ...answers].join('\n');
+}
+
+// ---- sending ----
+async function sendOnce(body) {
+  try {
+    const r = await fetch(`${GATEWAY()}/send?key=${encodeURIComponent(E.GATEWAY_KEY || '')}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000) });
+    const j = await r.json().catch(() => null);
+    return r.status === 200 && j && j.idMessage ? { ok: true, idMessage: j.idMessage } : { ok: false, error: `wa-gateway ${r.status}` };
+  } catch (e) { return { ok: false, error: String(e.message || e).slice(0, 200) }; }
+}
+
+// dry (default from the admin route): read the form and count, send and mark nothing.
+let busy = false;
+async function run({ dry = true, now = Date.now(), deps = {} } = {}) {
+  if (busy) return { status: 'busy' };
+  busy = true;
+  try {
+    const [questions, leads] = await Promise.all([(deps.fetchQuestions || fetchQuestions)(), (deps.fetchLeads || fetchLeads)(now)]);
+    const st = state(); const phones = PHONES(); const send = deps.send || sendOnce;
+    const res = { status: 'done', dry: !!dry, at: new Date(now).toISOString(), leads: leads.length, pending: 0, sent: 0, failed: 0 };
+    for (const l of leads) {
+      const got = (st.done[l.id] || {}).to || {};
+      const missing = phones.filter((p) => !got[p.slice(-9)]); if (!missing.length) continue;
+      res.pending++; if (dry) continue;
+      for (const p of missing) {
+        const r = await send({ phone: p, message: message(l, questions) });
+        if (!r.ok) { res.failed++; res.error = r.error; continue; }
+        res.sent++; got[p.slice(-9)] = r.idMessage;
+        st.done[l.id] = { at: l.created_time, to: got }; store.save(STATE, st); // after every send: a restart never repeats it
+      }
+    }
+    if (!dry) {
+      for (const [id, d] of Object.entries(st.done)) if (Date.parse(d.at) < now - KEEP_DAYS * 86400000) delete st.done[id];
+      st.last = res; st.lastOk = res.at; store.save(STATE, st);
+    }
+    return res;
+  } finally { busy = false; }
+}
+
+// One message to every phone, to check the WhatsApp side without a lead.
+async function test({ deps = {} } = {}) {
+  const out = [];
+  for (const p of PHONES()) { const r = await (deps.send || sendOnce)({ phone: p, message: 'בדיקה: מעכשיו כל ליד מקמפיין הגיוס יגיע לכאן, עם שם, טלפון והתשובות מהטופס.' }); out.push({ to: '…' + p.slice(-4), ...r }); }
+  return out;
+}
+
+// Meta unreadable (usually an expired token): one alert a day, so leads don't pile up unseen.
+async function onError(e, { now = Date.now(), deps = {} } = {}) {
+  const st = state(); const err = String(e.message || e).slice(0, 200); const day = new Date(now).toISOString().slice(0, 10);
+  st.last = { status: 'error', at: new Date(now).toISOString(), error: err };
+  st.errors = (st.errors || 0) + 1;
+  const alert = st.errors >= 3 && st.alerted !== day; if (alert) st.alerted = day;
+  store.save(STATE, st);
+  if (alert && PHONES()[0]) await (deps.send || sendOnce)({ phone: PHONES()[0], message: 'לא מצליח לקרוא את הלידים של קמפיין הגיוס מפייסבוק. עד שזה יתוקן צריך לבדוק אותם ב-Meta.' });
+}
+
+let timer = null;
+function start(log = (o) => console.log(JSON.stringify(o))) {
+  if (timer) return;
+  const tick = () => {
+    if (mode() === 'off' || !configured() || busy) return;
+    run({ dry: mode() === 'dry' })
+      .then((r) => { const st = state(); if (st.errors) { st.errors = 0; store.save(STATE, st); } if (r.pending) log({ ev: 'recruit_leads', ...r }); })
+      .catch((e) => { log({ ev: 'recruit_leads_err', err: String(e.message || e).slice(0, 200) }); return onError(e).catch(() => {}); });
+  };
+  timer = setInterval(tick, EVERY()); setTimeout(tick, 20000);
+}
+const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, form: FORM(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, lastOk: st.lastOk || null, last: st.last || null }; };
+
+module.exports = { run, start, status, test, message, onError, fetchLeads };

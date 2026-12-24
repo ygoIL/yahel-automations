@@ -1,0 +1,54 @@
+// node test/recruit-leads.js — recruiting form leads → WhatsApp to the managers
+const assert = require('assert');
+const fs = require('fs'), http = require('http'), os = require('os'), path = require('path');
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'recruit-'));
+process.env.FB_LEADS_PHONES = '0500000001, 972500000002,0500000003';
+process.env.FB_LEADS_TOKEN = 'tok'; process.env.GATEWAY_KEY = 'gk';
+const R = require('../src/recruit-leads');
+const store = require('../src/store');
+
+const questions = [
+  { key: 'q1', label: 'משרה מלאה, א׳-ה׳ 9:30-17:30, מתאימה לכם?', type: 'CUSTOM', options: [{ key: 'k1', value: 'כן' }, { key: 'k2', value: 'לא' }] },
+  { key: 'q2', label: 'העבודה במשרדים שלנו בנהריה. מתאים לכם?', type: 'CUSTOM', options: [{ key: 'k1', value: 'כן' }, { key: 'k2', value: 'לא' }] },
+  { key: 'full_name', label: 'שם מלא', type: 'FULL_NAME' }, { key: 'phone_number', label: 'טלפון', type: 'PHONE' },
+];
+const now = Date.parse('2026-12-24T12:00:00Z');
+const lead = (id, at = '2026-12-24T10:00:00+0000') => ({ id, created_time: at, field_data: [{ name: 'q1', values: ['כן'] }, { name: 'q2', values: ['k2'] }, { name: 'full_name', values: ['דנה בדיקה'] }, { name: 'phone_number', values: ['+972500000009'] }] });
+const WANT = 'ליד חדש לגיוס נציגים\nשם: דנה בדיקה\nטלפון: 0500000009\nשעות 9:30-17:30: כן\nעבודה במשרד בנהריה: לא';
+
+(async () => {
+  assert.strictEqual(R.message(lead('a'), questions), WANT);
+  // without the questions list Meta's own field names are used
+  assert.ok(R.message({ field_data: [{ name: 'העבודה_במשרדים_שלנו_בנהריה._מתאים_לכם?', values: ['כן'] }] }).includes('עבודה במשרד בנהריה: כן'));
+
+  let sent = []; let fail = null;
+  const deps = { fetchQuestions: async () => questions, fetchLeads: async () => [lead('a'), lead('b')], send: async (b) => { if (b.phone === fail) return { ok: false, error: 'x' }; sent.push(b); return { ok: true, idMessage: 'm' + sent.length }; } };
+  let r = await R.run({ dry: true, now, deps });
+  assert.strictEqual(r.pending, 2); assert.strictEqual(sent.length, 0, 'dry sends nothing');
+
+  fail = '972500000002';
+  r = await R.run({ dry: false, now, deps });
+  assert.strictEqual(r.sent, 4); assert.strictEqual(r.failed, 2);
+  fail = null; sent = [];
+  r = await R.run({ dry: false, now, deps });
+  assert.deepStrictEqual(sent.map((x) => x.phone), ['972500000002', '972500000002'], 'only the failed ones are retried');
+  sent = []; await R.run({ dry: false, now, deps }); assert.strictEqual(sent.length, 0, 'never twice');
+  const saved = JSON.stringify(store.load('jobs/recruit-leads', {}));
+  assert.ok(!saved.includes('דנה') && !saved.includes('0500000009'), 'no personal details stored');
+
+  // three failures in a row → one alert a day, to the first phone
+  sent = []; for (let i = 0; i < 5; i++) await R.onError(new Error('meta 400'), { now, deps });
+  assert.strictEqual(sent.length, 1); assert.strictEqual(sent[0].phone, '0500000001');
+
+  // against a fake Graph API: header token, paging, oldest first
+  const seen = [];
+  const srv = http.createServer((q, s) => { const u = new URL(q.url, 'http://x'); seen.push({ url: q.url, auth: q.headers.authorization }); s.setHeader('Content-Type', 'application/json');
+    s.end(JSON.stringify(u.searchParams.get('after') ? { data: [lead('old', '2026-12-23T10:00:00+0000')], paging: { cursors: { after: 'z' } } } : { data: [lead('new')], paging: { cursors: { after: 'p2' }, next: 'x' } })); });
+  await new Promise((ok) => srv.listen(0, ok));
+  process.env.FB_GRAPH = `http://127.0.0.1:${srv.address().port}`;
+  assert.deepStrictEqual((await R.fetchLeads(now)).map((l) => l.id), ['old', 'new']);
+  assert.ok(seen.length === 2 && seen.every((x) => x.auth === 'Bearer tok' && !x.url.includes('tok') && x.url.startsWith('/1724461029230804/leads')));
+  srv.close();
+  delete process.env.FB_LEADS_TOKEN; assert.strictEqual(R.status().configured, false);
+  console.log('recruit-leads ok');
+})().catch((e) => { console.error(e); process.exit(1); });
