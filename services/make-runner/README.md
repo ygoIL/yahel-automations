@@ -148,3 +148,12 @@ file in the existing Drive archive and indexes it in the "Yahel Finance – Mast
   daily report), `INVOICES_MODEL` (claude-opus-5-5), `INVOICES_MAX_AI_PER_DAY` (400), `INVOICES_SCAN_ALL_PDFS=1` (also PDFs in mails with no invoice signal).
 - Admin: `GET /admin/invoices` status (sources, backfill checkpoints, AI calls and cost per document) · `POST /admin/invoices/run?kind=daily|backfill&limit=N`
   (dry unless `dry=0`; the dry plan lists every file with its target folder and business) · `GET /admin/invoices/ping` · `POST /admin/invoices/setup` (creates the sheet).
+
+## Advance hand-off follow-up (`src/advfollow/`)
+A customer who answered the advance offer must never be left hanging. When הקדמות 9 / 10 hand the customer to the selling rep
+(log tab `הקדמה מיידית`: column P `הועבר לנציג: …` + time in Q, or R `נשלחה …` = said yes but picked no window), the rep must mark it to the bot:
+`טופל <מספר לקוח / טלפון>` (or reply `טופל` on the alert; wa-gateway forwards it to `POST /adv/handled?key=$GATEWAY_KEY`) → column S.
+A bot advance request for that customer after the hand-off also counts. Not handled after 60 working minutes → reminder to the rep (T);
+120 working minutes after the reminder → message to the group הנהלה מצומצם (U), once. Working time Sun–Thu 08:00–19:00, Fri 08:00–14:00.
+Checked every 10 minutes; only hand-offs after the first scan (or `ADVFOLLOW_SINCE`, Israel time `YYYY-MM-DDTHH:mm`) are tracked.
+`ADVFOLLOW_MODE` live (default) / dry / off. `GET /admin/advfollow/runs`, `POST /admin/advfollow/run?dry=1` (`dry=0` for real).
