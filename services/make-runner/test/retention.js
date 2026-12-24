@@ -206,6 +206,37 @@ const sheetsRoutes = () => {
   assert.ok(!calls.some((c) => c.method && c.method !== 'GET'), 'the shadow run writes nothing: ' + JSON.stringify(calls.filter((c) => c.method !== 'GET')));
   assert.strictEqual(R.status().shadowDays.slice(-1)[0].day, '2026-12-17');
 
+  // the switch (owner 24/12/2026): fallen deals → POST /public/deal-falls once each; deals already final are never sent;
+  // a deal that is fine again → /public/deal-falls/cancel. Off by default; a dry look sends nothing.
+  assert.deepStrictEqual(await R.syncFalls({ now: new Date('2026-12-24T08:00:00Z'), rows: T3 }), { status: 'off' });
+  calls = [];
+  const dryF = await R.syncFalls({ now: new Date('2026-12-24T08:00:00Z'), rows: T3, dry: true });
+  assert.deepStrictEqual([dryF.status, dryF.toSend.length, dryF.skippedFinal], ['dry', 3, 1], JSON.stringify(dryF));
+  assert.ok(!calls.some((c) => c.method && c.method !== 'GET'), 'a dry look sends nothing');
+  process.env.RETENTION_FALLS = 'live';
+  let falls = [];
+  route(/\/public\/deal-falls$/, (u, b) => { if (/הסבר הנציג/.test(b.note)) return [400, { code: 'CARD_IN_NOTE' }]; falls.push(b); return [201, { fallId: 'f' + falls.length, state: 'SENT' }]; });
+  let fines = [];
+  route(/\/public\/deal-falls\/cancel/, (u, b) => { fines.push(b); return [200, { cancelled: true, fallId: 'f1', wasState: 'SENT' }]; });
+  const f1 = await R.syncFalls({ now: new Date('2026-12-24T08:00:00Z'), rows: T3 });
+  assert.deepStrictEqual([f1.sent, f1.skippedFinal, f1.failed.length], [3, 1, 0], JSON.stringify(f1));
+  assert.deepStrictEqual(falls.map((b) => [b.phone, b.reason, b.sendNow]), [['0502000001', 'ההתקנה נפלה', true], ['0502000002', 'ההתקנה נפלה', true], ['0502000005', 'בוטל ב-yes', true]]);
+  assert.ok(!/הסבר הנציג/.test(falls[2].note) && /חלק מההערות הוסתרו/.test(falls[2].note), 'refused note → the short one');
+  assert.ok(/חודש מכירה: דצמבר 2026/.test(falls[0].note) && /נציג מוכר: שרון/.test(falls[0].note));
+  falls = [];
+  const f2 = await R.syncFalls({ now: new Date('2026-12-24T09:00:00Z'), rows: T3 });
+  assert.deepStrictEqual([f2.sent, falls.length, fines.length], [0, 0, 0], 'each deal goes once');
+  // 050-2000001 is fine again: no longer red, installs on 30/12
+  dec[1][4] = '30/12/2026';
+  route(/spreadsheets\/[^/]+\?ranges=/, (u) => [200, { sheets: [{ data: [{ startRow: 0, rowData: /דצמבר/.test(u) ? [{}, {}, { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] }] : [] }] }] }]);
+  routes.unshift(routes.pop()); // the new colours first
+  const f3 = await R.syncFalls({ now: new Date('2026-12-24T10:00:00Z'), rows: T3 });
+  assert.deepStrictEqual([f3.cancelled, fines.map((b) => b.phone)], [1, ['0502000001']], JSON.stringify(f3));
+  assert.ok(/העסקה חזרה לתקינה 24.12 \(התקנה 30\/12\)/.test(fines[0].note));
+  const f4 = await R.syncFalls({ now: new Date('2026-12-24T11:00:00Z'), rows: T3 });
+  assert.deepStrictEqual([f4.cancelled, fines.length, falls.length], [0, 1, 0], 'a cancel goes once');
+  delete process.env.RETENTION_FALLS;
+
   // owner 21/12/2026: last month's fallen deals are marked too (nine November deals turned red and never went in)
   routes = []; writes = [];
   const NH = ['', '', 'שם לקוח', 'נייד', '', '', 'מספר לקוח', 'נציג מוכר', 'הערות', 'הסבר נציג'];
