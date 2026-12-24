@@ -190,10 +190,10 @@ const sheetsRoutes = () => {
 
   // shadow run (owner 17/12/2026): who the dialer's own flow would mark vs who the sheet flow keeps open; writes nothing
   routes = []; writes = []; calls = [];
-  const MH = ['', '', 'שם לקוח', 'נייד', 'תאריך התקנה', '', 'מספר לקוח', 'נציג מוכר', '', '', '', '', '', '', '', '', '', '', 'הערות', '', '', '', 'הסבר נציג', '', 'תיעוד yes'];
-  const mr = (name, phone, o = {}) => { const r = Array(25).fill(''); r[2] = name; r[3] = phone; r[7] = 'שרון'; r[18] = o.notes || ''; r[22] = o.expl || ''; r[24] = o.yes || ''; return r; };
+  const MH = ['', 'תאריך מכירה', 'שם לקוח', 'נייד', 'תאריך התקנה', '', 'מספר לקוח', 'נציג מוכר', '', '', '', '', '', '', '', '', '', '', 'הערות', '', '', '', 'הסבר נציג', '', 'תיעוד yes'];
+  const mr = (name, phone, o = {}) => { const r = Array(25).fill(''); r[1] = o.sold ?? '10/12/2026'; r[2] = name; r[3] = phone; r[7] = 'שרון'; r[18] = o.notes || ''; r[22] = o.expl || ''; r[24] = o.yes || ''; return r; };
   const dec = [MH, mr('אדום בשניהם', '050-2000001'), mr('אדום רק חדש', '050-2000002', { expl: '⏳ 17/12 | ישיר לטלי' }), mr('תקין', '050-2000003'), mr('בוטל בהערות', '050-2000004', { notes: 'הלקוח ביטל' })];
-  const nov = [MH, mr('נפל ב-yes', '050-2000005', { yes: '🔴 ביטול', expl: 'יקר לו (נציג 20/11)' })];
+  const nov = [MH, mr('נפל ב-yes', '050-2000005', { sold: 'יום חמישי 5 נובמבר 2026', yes: '🔴 ביטול', expl: 'יקר לו (נציג 20/11)' })];
   route(/values\/'דצמבר 2026'!A1:Z1500/, () => [200, { values: dec }]);
   route(/values\/'נובמבר 2026'!A1:Z1500/, () => [200, { values: nov }]);
   route(/spreadsheets\/[^/]+\?ranges=/, (u) => [200, { sheets: [{ data: [{ startRow: 0, rowData: /דצמבר/.test(u) ? [{}, { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] }, { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] }] : [] }] }] }]);
@@ -210,6 +210,7 @@ const sheetsRoutes = () => {
   // a deal that is fine again → /public/deal-falls/cancel. Off by default; a dry look sends nothing.
   assert.deepStrictEqual(await R.syncFalls({ now: new Date('2026-12-24T08:00:00Z'), rows: T3 }), { status: 'off' });
   calls = [];
+  nov.push(mr('בלי תאריך מכירה', '050-2000006', { sold: '', yes: '🔴 ביטול' })); // never sent without the sale's day
   const dryF = await R.syncFalls({ now: new Date('2026-12-24T08:00:00Z'), rows: T3, dry: true });
   assert.deepStrictEqual([dryF.status, dryF.toSend.length, dryF.skippedFinal], ['dry', 3, 1], JSON.stringify(dryF));
   assert.ok(!calls.some((c) => c.method && c.method !== 'GET'), 'a dry look sends nothing');
@@ -219,8 +220,8 @@ const sheetsRoutes = () => {
   let fines = [];
   route(/\/public\/deal-falls\/cancel/, (u, b) => { fines.push(b); return [200, { cancelled: true, fallId: 'f1', wasState: 'SENT' }]; });
   const f1 = await R.syncFalls({ now: new Date('2026-12-24T08:00:00Z'), rows: T3 });
-  assert.deepStrictEqual([f1.sent, f1.skippedFinal, f1.failed.length], [3, 1, 0], JSON.stringify(f1));
-  assert.deepStrictEqual(falls.map((b) => [b.phone, b.reason, b.sendNow]), [['0502000001', 'ההתקנה נפלה', true], ['0502000002', 'ההתקנה נפלה', true], ['0502000005', 'בוטל ב-yes', true]]);
+  assert.deepStrictEqual([f1.sent, f1.skippedFinal, f1.noDate, f1.failed.length], [3, 1, 1, 0], JSON.stringify(f1));
+  assert.deepStrictEqual(falls.map((b) => [b.phone, b.reason, b.sendNow, b.soldOn]), [['0502000001', 'ההתקנה נפלה', true, '2026-12-10'], ['0502000002', 'ההתקנה נפלה', true, '2026-12-10'], ['0502000005', 'בוטל ב-yes', true, '2026-11-05']]);
   assert.ok(!/הסבר הנציג/.test(falls[2].note) && /חלק מההערות הוסתרו/.test(falls[2].note), 'refused note → the short one');
   assert.ok(/חודש מכירה: דצמבר 2026/.test(falls[0].note) && /נציג מוכר: שרון/.test(falls[0].note));
   falls = [];
