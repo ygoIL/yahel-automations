@@ -132,6 +132,23 @@ http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'); let m;
   const ok = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
   if (u.pathname === '/health') return ok(200, { ok: true, wa: (({ active, last_state, last_check }) => ({ active, last_state, last_check }))(wa.state()) });
+  // RULE (17/12/2026): Green API mirror for the Bezeq sheet's Apps Script, which sent straight to Green and skipped the once-a-day reminder limit
+  // (Orel got the same customers every 2 hours). The script only swaps the Green host for <gateway>/gapi; auth is its own Green token in the path.
+  // sendMessage gets bezeqReminderDup; everything else is passed to Green unchanged. Do not remove.
+  if ((m = /^\/gapi\/waInstance(\d+)\/([A-Za-z]+)\/([^/?]+)$/.exec(u.pathname))) {
+    if (!E.GREEN_P_TOKEN || m[3] !== E.GREEN_P_TOKEN) return ok(401, { error: 'unauthorized' });
+    const raw = req.method === 'POST' ? await readBody(req) : '';
+    let b = {}; try { b = JSON.parse(raw || '{}'); } catch {}
+    if (m[2] === 'sendMessage') {
+      const chatId = wa.normChat(b.chatId, b.phone);
+      log({ ev: 'gapi_send', chatId, preview: String(b.message || '').slice(0, 40) });
+      if (wa.bezeqReminderDup(chatId, b.message)) return ok(200, { idMessage: 'DROPPED_DUP', dropped: 'bezeq reminder already sent today' });
+    }
+    const gu = new URL(`${String(E.GREEN_P_BASE).replace(/\/$/, '')}/${m[2]}/${E.GREEN_P_TOKEN}`);
+    for (const [k, v] of u.searchParams) gu.searchParams.set(k, v);
+    const r = await fetch(gu, { method: req.method, headers: { 'Content-Type': req.headers['content-type'] || 'application/json' }, body: req.method === 'POST' ? raw : undefined });
+    res.writeHead(r.status, { 'Content-Type': 'application/json' }); return res.end(await r.text());
+  }
   if (!GW_KEY || u.searchParams.get('key') !== GW_KEY) return ok(401, { error: 'unauthorized' });
   let body = {}; try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return ok(400, { error: 'bad json' }); }
   try {
