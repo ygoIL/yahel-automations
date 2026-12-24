@@ -18,6 +18,6 @@ assert.ok(decodeURIComponent(c7.colorUrl).includes(`'${tab}'!E1:E1500`), c7.colo
 const colors = JSON.stringify([{ properties: { title: tab }, data: [{ startRow: 0, rowData: [{}, {}, { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] }, {}] }] }]);
 const out = code(6)({ vr, tabs, colors, sharky: '[]' });
 const w = JSON.parse(out.writeBody).data.filter((x) => x.range.startsWith(`'${tab}'`));
-assert.deepStrictEqual(w.map((x) => x.range).sort(), [`'${tab}'!H2`, `'${tab}'!H3`], JSON.stringify(w));
-assert.ok(w.every((x) => /^⏳ \d\d\/\d\d \| ישיר לטלי$/.test(x.values[0][0])), JSON.stringify(w));
+// Owner 25/12/2026: only 24 hours after the deal turned red. make-runner's retention writes the '⏳' mark when they are over (test/retention.js), never this scenario.
+assert.deepStrictEqual(w.map((x) => x.range), [], JSON.stringify(w));
 console.log('goals-columns ok');

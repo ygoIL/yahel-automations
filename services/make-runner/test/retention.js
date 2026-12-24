@@ -1,6 +1,6 @@
 // Offline tests: שימורים → dialer campaign "שימורים", statuses back to the tab, summary.
 process.env.DATA_DIR = require('path').join(__dirname, '.data-retention'); require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
-Object.assign(process.env, { DIALER_API_KEY: 'k', MANYCHAT_API_KEY: 'mc', DIALER_HOOK_TOKEN: 'tok_abcdefghijklmnop', GOOGLE_SERVICE_ACCOUNT_JSON: '{}' });
+Object.assign(process.env, { DIALER_API_KEY: 'k', MANYCHAT_API_KEY: 'mc', DIALER_HOOK_TOKEN: 'tok_abcdefghijklmnop', RETENTION_WAIT_HOURS: '0' /* the 24 hours have their own part at the end */, GOOGLE_SERVICE_ACCOUNT_JSON: '{}' });
 const assert = require('assert');
 let calls = []; let routes = [];
 const route = (re, fn) => routes.push([re, fn]);
@@ -221,7 +221,7 @@ const sheetsRoutes = () => {
   route(/\/public\/deal-falls\/cancel/, (u, b) => { fines.push(b); return [200, { cancelled: true, fallId: 'f1', wasState: 'SENT' }]; });
   const f1 = await R.syncFalls({ now: new Date('2026-12-24T08:00:00Z'), rows: T3 });
   assert.deepStrictEqual([f1.sent, f1.skippedFinal, f1.noDate, f1.failed.length], [3, 1, 1, 0], JSON.stringify(f1));
-  assert.deepStrictEqual(falls.map((b) => [b.phone, b.reason, b.sendNow, b.soldOn]), [['0502000001', 'ההתקנה נפלה', true, '2026-12-10'], ['0502000002', 'ההתקנה נפלה', true, '2026-12-10'], ['0502000005', 'בוטל ב-yes', true, '2026-11-05']]);
+  assert.deepStrictEqual(falls.map((b) => [b.phone, b.reason, b.sendNow, b.soldOn]), [['0502000001', 'ההתקנה נפלה', undefined, '2026-12-10'], ['0502000002', 'ההתקנה נפלה', undefined, '2026-12-10'], ['0502000005', 'בוטל ב-yes', undefined, '2026-11-05']]);
   assert.ok(!/הסבר הנציג/.test(falls[2].note) && /חלק מההערות הוסתרו/.test(falls[2].note), 'refused note → the short one');
   assert.ok(/חודש מכירה: דצמבר 2026/.test(falls[0].note) && /נציג מוכר: שרון/.test(falls[0].note));
   falls = [];
@@ -259,6 +259,55 @@ const sheetsRoutes = () => {
   assert.strictEqual(R.newestYes(['א || yes 02/01/27 | x', '', 'ב || yes 30/12/26 | x'], [0, 2]), 'א || yes 02/01/27 | x');
   assert.strictEqual(R.newestYes(['א 06/12', '', 'ב 06/12'], [0, 2]), 'ב 06/12');
   assert.strictEqual(R.newestYes(['', ''], []), '');
+
+  // owner 25/12/2026: nobody enters retention before 24 hours passed since the deal turned red, by any way; then once,
+  // and when the dialer brought them in first, the same lead gets the reason for the cancellation (first line).
+  {
+    const RealDate = Date; let T = new RealDate('2026-12-25T08:00:00Z').getTime();
+    global.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [T])); } static now() { return T; } };
+    const hours = (h) => { T += h * 3600000; };
+    delete process.env.RETENTION_WAIT_HOURS; process.env.RETENTION_FALLS = 'live';
+    for (const n of ['since', 'falls', 'pushed', 'leads', 'late']) store.save('retention/' + n, {});
+    routes = []; R._reset(); require('../src/dialer/client')._resetCache();
+    const H4 = ['', 'תאריך מכירה', 'שם לקוח', 'נייד', 'תאריך התקנה', '', 'מספר לקוח', 'נציג מוכר', 'הערות', 'תיעוד yes', 'הסבר נציג'];
+    const d4 = (name, phone, cust, yes = '') => ['', '20/12/2026', name, phone, '', '', cust, 'שרון', '', yes, ''];
+    const month = [H4, d4('אדום', '050-4000001', '6000001', '🔴 נפל 25/12 – יקר לו || yes 25/12/26 | x'), d4('חזר לתקין', '050-4000002', '6000002'), d4('תקין', '050-4000003', '6000003')];
+    let red = [1, 2]; const talis = [HEAD, ['2026-12-25 09:00', '6000009', 'ידני', '050-4000009', 'שרון', 'בוטל (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!K90#6000009", '|']];
+    route(/values\/'שימורים לטלי'!A1:P3000/, () => [200, { values: talis }]);
+    route(/values\/'דצמבר 2026'!A1:Z1500/, () => [200, { values: month }]);
+    route(/values\/'נובמבר 2026'!A1:Z1500/, () => [200, { values: [H4] }]);
+    route(/לוג שיקופים/, () => [200, { values: [] }]);
+    route(/spreadsheets\/[^/]+\?ranges=/, (u) => (/דצמבר/.test(u) ? redAt(...red) : redAt()));
+    route(/values:batchUpdate/, (u, b) => { writes.push(...b.data); for (const w of b.data) { const m = w.range.match(/^'דצמבר 2026'!K(\d+)$/); if (m) month[m[1] - 1][10] = w.values[0][0]; } return [200, {}]; });
+    route(/public\/campaigns$/, () => [200, [{ id: 'RET', name: 'שימורים' }]]);
+    route(/\/public\/deal-falls$/, () => [201, { fallId: 'w' + T, state: 'WAITING' }]);
+    route(/\/public\/deal-falls\/cancel/, () => [200, { cancelled: true }]);
+    route(/campaigns\/RET\/leads\/bulk/, (u, b) => [200, { added: b.leads.filter((l) => l.phone === '0504000009').map((l) => ({ phone: l.phone, leadId: 'LH' })), skipped: b.leads.filter((l) => l.phone === '0504000001').map((l) => ({ phone: l.phone, reason: 'ALREADY_IN_CAMPAIGN', leadId: 'LD', state: 'OPEN' })) }]);
+    route(/public\/leads\/L[DH]$/, () => [200, {}]);
+    const round = async () => { writes = []; calls = []; const p = await R.push({ dry: false }); const f = await R.syncFalls(); return { p, f, marks: writes.filter((w) => /ישיר לטלי/.test(w.values[0][0])).length, bulk: calls.filter((c) => /leads\/bulk/.test(c.url)).flatMap((c) => c.body.leads) }; };
+    let x = await round();
+    assert.deepStrictEqual([x.f.sent, x.marks, x.bulk.length, x.p.held], [2, 0, 0, 1], 'the dialer is told at once (it waits), nobody moves');
+    assert.ok(calls.filter((c) => /deal-falls$/.test(c.url)).every((c) => c.body.sendNow === undefined));
+    hours(5); red = [1]; x = await round(); // one of them is not red any more, with no new date
+    assert.strictEqual(x.f.cancelled, 1, JSON.stringify(x.f));
+    hours(18.9); x = await round(); assert.deepStrictEqual([x.marks, x.bulk.length], [0, 0], '23:54 hours: still nobody');
+    hours(0.2); x = await round();
+    assert.deepStrictEqual([x.marks, month[1][10], month[2][10]], [1, '⏳ 26/12 | ישיר לטלי', ''], 'after 24 hours: only the one still red');
+    assert.deepStrictEqual(x.bulk.map((l) => l.phone), ['0504000009'], 'a row added by hand: 24 hours from when it was seen');
+    // the retention agent saved a status before the row was in the tab: written when it is
+    writes = []; const early = await R.onStatus({ leadId: 'LD', campaignName: 'שימורים', category: 'SALE', statusLabel: 'שומר', agentName: 'יובל', phones: ['0504000001'] });
+    assert.strictEqual(early.skipped, 'no-row');
+    talis.push(['2026-12-26 11:00', '6000001', 'אדום', '050-4000001', 'שרון', 'נפל (חודש דצמבר 2026)', '', '', '', '', '', '', '', "'דצמבר 2026'!K2#6000001", '|']);
+    hours(1); x = await round();
+    assert.deepStrictEqual(x.bulk.map((l) => l.phone), ['0504000001']); assert.strictEqual(x.p.added, 0, 'already in by the dialer: not twice');
+    const note = calls.find((c) => c.method === 'PATCH' && /LD$/.test(c.url) && c.body.note);
+    assert.ok(note && /^סיבת הביטול \(yes\): נפל 25\/12 – יקר לו/.test(note.body.note), JSON.stringify(note));
+    assert.ok(calls.some((c) => c.method === 'PATCH' && /LD$/.test(c.url) && c.body.priority === 10), 'and this month goes first');
+    writes = []; assert.strictEqual(await R.lateStatuses(), 1); assert.ok(writes.some((w) => /!G3$/.test(w.range) && w.values[0][0] === 'שומר ✅')); assert.strictEqual(await R.lateStatuses(), 0);
+    // red again after it was fine: the 24 hours start over
+    red = [1, 2]; x = await round(); assert.strictEqual(month[2][10], ''); hours(24.1); x = await round(); assert.ok(/ישיר לטלי/.test(month[2][10]));
+    global.Date = RealDate; delete process.env.RETENTION_FALLS;
+  }
 
   console.log('retention ok');
 })().catch((e) => { console.error(e); process.exit(1); });

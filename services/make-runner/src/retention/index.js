@@ -125,6 +125,45 @@ function dateKey(s) {
   return 0;
 }
 
+// ---- the wait (owner 25/12/2026: "רק אחרי 24 שעות שהוא סומן באדום בדוח מכר שיכנס לשימורים") ----
+// Nobody enters retention before RETENTION_WAIT_HOURS (24) passed since this runner first saw the deal fallen, by any
+// way: the mark that moves a deal to the tab, a deal the rep explained, and the list load into the campaign. The dialer
+// keeps the same hours for the falls it gets (its setting "זמן המתנה לפני שימורים"). store 'since': 'month tab|phone' → when first seen.
+const waitMs = () => { const h = Number(E.RETENTION_WAIT_HOURS); return (E.RETENTION_WAIT_HOURS && h >= 0 ? h : 24) * 3600000; };
+const isFallen = (mt, r, color) => isRed(color) || CANCELLED.test(mt.at(r, 'notes')) || YES_FALLEN(mt.at(r, 'yes'));
+const recentTabs = (now) => { const p = ilParts(now); return [0, 1].map((k) => { const d = new Date(+p.year, +p.month - 1 - k, 1); return MONTHS[d.getMonth()] + ' ' + d.getFullYear(); }); };
+// ripe(tab, phone): the wait is over; a deal seen for the first time starts its wait now. save() keeps the new ones.
+function waits(now = new Date()) {
+  const since = st('since', {}); let changed = false;
+  return {
+    // seen: the row was not found fallen in its month tab (added by hand, or only explained): 24 hours from when it was seen.
+    ripe(tab, phone, seen = false) {
+      let k = tab + '|' + (D.normPhone(phone) || norm(phone)); if (seen && !since[k]) k = 'seen|' + k;
+      if (!since[k]) { since[k] = now.toISOString(); changed = true; }
+      return now - new Date(since[k]) >= waitMs();
+    },
+    clear(tab, phone) { const k = tab + '|' + D.normPhone(phone); if (since[k]) { delete since[k]; changed = true; } },
+    save() { if (changed) save('since', since); changed = false; },
+  };
+}
+// Every round, before anything moves: the wait of each fallen deal starts, and of one that is fine again is dropped
+// (so a deal that falls again later waits again). Colours that could not be read drop nothing.
+async function startWaits({ now = new Date(), cache = new Map() } = {}) {
+  const w = waits(now);
+  for (const tab of recentTabs(now)) {
+    const mt = await monthTab(tab, cache); if (!mt) continue;
+    const colors = await nameColors(mt); const fallen = new Set(); const fine = new Set();
+    mt.v.forEach((r, i) => {
+      if (!i || !r || !mt.at(r, 'rep') || !mt.at(r, 'name')) return;
+      const ph = D.normPhone(mt.at(r, 'phone')); if (!ph) return;
+      (isFallen(mt, r, colors[i]) ? fallen : fine).add(ph);
+    });
+    for (const ph of fallen) w.ripe(tab, ph);
+    if (colors.length) for (const ph of fine) if (!fallen.has(ph)) w.clear(tab, ph);
+  }
+  w.save();
+}
+
 // ---- 1) open rows → the dialer campaign ----
 // The cancellation reason from the daily yes report and the deal details, from the month tab the row came from (the customer, not the row).
 async function yesReasons(rows, cache = new Map()) {
@@ -171,10 +210,12 @@ function leadNote(r, why2 = {}, sale = null) {
   const saleTxt = sale && sale.summary ? `סיכום שיחת הסגירה (${callDate(sale.at)} ${firstName(sale.agent)}): ${sale.summary.slice(0, 1800)}` : '';
   const why = norm(r[C.why]).replace(/\s*\(חודש.*\)$/, '');
   const month = (norm(r[C.why]).match(/\(חודש ([^)]+)\)/) || [])[1];
+  // Owner 25/12/2026: the reason for the cancellation comes over to retention, and first: one line each.
   return [
-    'שימור', why && 'מה קרה: ' + why, why2.repWhy && 'הסבר הנציג: ' + why2.repWhy, yes && 'סיבת הביטול (yes): ' + yes.slice(0, 1500), notes && 'הערות מהדוח: ' + notes.slice(0, 600), sold, saleTxt, month && 'חודש מכירה: ' + month, norm(r[C.rep]) && 'נציג מוכר: ' + norm(r[C.rep]),
-    norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust]), norm(r[C.status]) && 'סטטוס אצל טלי: ' + norm(r[C.status]), norm(r[C.note]) && 'הערות טלי: ' + norm(r[C.note]),
-  ].filter(Boolean).join(' | ').replace(CARD_RE, maskCard).slice(0, 4000);
+    yes && 'סיבת הביטול (yes): ' + yes.slice(0, 1500), notes && 'הערות מהדוח: ' + notes.slice(0, 600), why2.repWhy && 'הסבר הנציג: ' + why2.repWhy, why && 'מה קרה: ' + why, sold,
+    [month && 'חודש מכירה: ' + month, norm(r[C.rep]) && 'נציג מוכר: ' + norm(r[C.rep]), norm(r[C.cust]) && 'מספר לקוח: ' + norm(r[C.cust])].filter(Boolean).join(' | '),
+    norm(r[C.status]) && 'סטטוס אצל טלי: ' + norm(r[C.status]), norm(r[C.note]) && 'הערות טלי: ' + norm(r[C.note]), saleTxt,
+  ].filter(Boolean).join('\n').replace(CARD_RE, maskCard).slice(0, 4000);
 }
 // The dialer refuses a note with payment data in any form (a card number, and also an expiry, a code or a PIN in
 // words: CARD_IN_NOTE). Such a customer is sent again with this short note: only the sheet's structured fields.
@@ -202,6 +243,7 @@ function openCustomers(rows) {
 // Owner 14/12/2026: everyone who fell this month and last month. A deal the rep explained ('… (נציג DD/MM)' in
 // 'הסבר נציג') never reached the tab: add it, so it is called, counted and credited like the rest.
 async function adoptFallen(rows, { dry, cache = new Map() }) {
+  const w8 = waits();
   const have = new Set(rows.slice(1).map((r) => norm((r || [])[C.src])).filter(Boolean));
   // a customer already open in the tab is not added again (owner 15/12/2026: 052-3585585 was in it 5 times)
   const open = openCustomers(rows);
@@ -219,11 +261,13 @@ async function adoptFallen(rows, { dry, cache = new Map() }) {
       const cell = `'${tab}'!${colL(hW)}${i + 1}`; const src = cust || ph ? cell + '#' + (cust || ph) : cell; // '#customer': rowKey is never shared
       if (cust || ph ? inMonth.has(tab + '|c:' + cust) || inMonth.has(tab + '|p:' + ph) : have.has(cell)) return;
       if ((cust && open.has('c:' + cust)) || (ph && open.has('p:' + ph))) return;
+      if (!w8.ripe(tab, ph || cust, true)) return; // explained or not, the full wait
       if (cust) open.add('c:' + cust); if (ph) open.add('p:' + ph);
       const nowS = stamp(new Date());
       add.push([nowS, cust, mt.at(r, 'name'), mt.at(r, 'phone'), mt.at(r, 'rep'), w.replace(/\s*\(נציג [^)]*\)\s*$/, '') + ' (חודש ' + tab + ')', '', '', nowS, 0, nowS, '', '', src, '|']);
     });
   }
+  if (!dry) w8.save();
   if (!add.length || dry) return { adopted: add.length, dry: !!dry };
   const start = rows.length + 1;
   await writeCells([{ range: q(TAB) + '!A' + start + ':O' + (start + add.length - 1), values: add }]);
@@ -250,7 +294,7 @@ async function reprioritize(rows, pushed) {
 // ---- 0) mark the fallen / cancelled deals of this month and last month (owner 17/12/2026, last month added 21/12/2026) ----
 // Scenario 9903495 marks them only Sun–Thu at 09:00, together with the reps' goal messages. Here the same rule runs
 // every 10 minutes: a deal whose name cell (C) is red, or whose 'הערות' says it was cancelled, and
-// whose 'הסבר נציג' is empty gets '⏳ DD/MM | ישיר לטלי'. Scenario 10132298 moves it to the tab at its next hourly run.
+// whose 'הסבר נציג' is empty gets '⏳ DD/MM | ישיר לטלי' once the 24 hours passed (owner 25/12/2026; before: at once). Scenario 10132298 moves it to the tab at its next hourly run.
 const isRed = (c) => { if (!c) return false; const r = c.red || 0, g = c.green || 0, b = c.blue || 0; return r > 0.8 && g < 0.6 && b < 0.6; };
 const CANCELLED = /בוטל|ביטול|ביטל|לא מעוניין/;
 const markOn = () => (E.RETENTION_MARK || 'on').toLowerCase() !== 'off';
@@ -260,7 +304,7 @@ async function markFallen({ dry, now = new Date(), cache = new Map() } = {}) {
   const mark = '⏳ ' + p.day + '/' + p.month + ' | ישיר לטלי';
   // a customer who already has a row in 'שימורים לטלי' (the column was lost on 16/12/2026, rows also move) is not sent again
   const inTab = new Set(); (await readTab()).slice(1).forEach((r) => { const c = digits((r || [])[C.cust]); const ph = D.normPhone((r || [])[C.phone]); if (c) inTab.add('c:' + c); if (ph) inTab.add('p:' + ph); });
-  const out = { marked: 0, already: 0, dry: !!dry };
+  const out = { marked: 0, already: 0, waiting: 0, dry: !!dry }; const w8 = waits(now);
   // Last month too (owner 21/12/2026: nine November deals turned red on 20/12 and never went in).
   for (const k of [0, 1]) {
     const d = new Date(+p.year, +p.month - 1 - k, 1); const tab = MONTHS[d.getMonth()] + ' ' + d.getFullYear();
@@ -270,15 +314,17 @@ async function markFallen({ dry, now = new Date(), cache = new Map() } = {}) {
     const writes = []; let already = 0;
     mt.v.forEach((r, i) => {
       if (!i || !r || !mt.at(r, 'rep') || !mt.at(r, 'name') || mt.at(r, 'expl')) return;
-      if (!(CANCELLED.test(mt.at(r, 'notes')) || isRed(colors[i]))) return;
+      if (!isFallen(mt, r, colors[i])) return;
       const c = digits(mt.at(r, 'cust')); const ph = D.normPhone(mt.at(r, 'phone'));
       const known = (c && inTab.has('c:' + c)) || (ph && inTab.has('p:' + ph));
+      if (!known && !w8.ripe(tab, ph || c)) { out.waiting++; return; }
       if (known) already++;
       writes.push({ range: q(tab) + '!' + colL(mt.c.expl) + (i + 1), values: [[known ? '➡️ כבר בשימורים' : mark]] });
     });
     if (writes.length && !dry) { await writeCells(writes); log({ ev: 'retention_marked', tab, count: writes.length - already, already }); }
     out.marked += writes.length - already; out.already += already;
   }
+  if (!dry) w8.save();
   return out;
 }
 
@@ -360,8 +406,8 @@ async function shadowCompare({ now = new Date(), cache = new Map(), rows = null 
 
 // ---- the switch (owner 24/12/2026, "כן, מתחילים בשלבים"): fallen deals go to the dialer's own flow (yahel-dialer docs/77) ----
 // RETENTION_FALLS = off (default) | dry | live. Live: every deal of this month and last month that fell (red name cell,
-// cancelled in 'הערות', fallen in 'תיעוד yes') goes once to POST /public/deal-falls with sendNow (the center's explain
-// window is 0); the dialer moves the customer's open leads and opens the retention lead itself.
+// cancelled in 'הערות', fallen in 'תיעוד yes') goes once to POST /public/deal-falls, as soon as it is seen: the dialer
+// waits the center's hours (24, owner 25/12/2026), then moves the customer's open leads and opens the retention lead itself.
 // Never sent: a deal already final ('שומר' / 'לא רלוונטי' in 'שימורים לטלי' for that sale month, or '✅' in 'הסבר נציג'):
 // a new fall would reopen a closed retention lead (shadow run 17/12/2026: 14 such deals).
 // A deal that was sent and is fine again (not red, not cancelled, not fallen in yes, install date from today on) goes to
@@ -378,8 +424,8 @@ function fallReason(mt, r, red) {
 function fallNote(mt, r, tab) {
   const w = mt.at(r, 'expl'); const yes = mt.at(r, 'yes').replace(/🔴\s*/g, '');
   const sold = [mt.at(r, 'product') && 'מה נמכר: ' + mt.at(r, 'product'), mt.at(r, 'plan') && 'מסלול: ' + mt.at(r, 'plan'), mt.at(r, 'conv') && 'ממירים: ' + mt.at(r, 'conv')].filter(Boolean).join(', ');
-  return ['שימור מדוח המכר', !/^[➡✅⏳]/.test(w) && w && 'הסבר הנציג: ' + w, yes && 'סיבת הביטול (yes): ' + yes.slice(0, 700), mt.at(r, 'notes') && 'הערות מהדוח: ' + mt.at(r, 'notes').slice(0, 400), sold,
-    'חודש מכירה: ' + tab, mt.at(r, 'rep') && 'נציג מוכר: ' + mt.at(r, 'rep'), mt.at(r, 'cust') && 'מספר לקוח: ' + mt.at(r, 'cust')].filter(Boolean).join(' | ').replace(CARD_RE, maskCard).slice(0, 2000);
+  return [yes && 'סיבת הביטול (yes): ' + yes.slice(0, 700), mt.at(r, 'notes') && 'הערות מהדוח: ' + mt.at(r, 'notes').slice(0, 400), !/^[➡✅⏳]/.test(w) && w && 'הסבר הנציג: ' + w, sold,
+    ['חודש מכירה: ' + tab, mt.at(r, 'rep') && 'נציג מוכר: ' + mt.at(r, 'rep'), mt.at(r, 'cust') && 'מספר לקוח: ' + mt.at(r, 'cust')].filter(Boolean).join(' | ')].filter(Boolean).join('\n').replace(CARD_RE, maskCard).slice(0, 2000);
 }
 const shortFallNote = (mt, r, tab) => ['שימור מדוח המכר', 'חודש מכירה: ' + tab, mt.at(r, 'rep') && 'נציג מוכר: ' + mt.at(r, 'rep'), 'חלק מההערות הוסתרו. הפרטים המלאים בדוח המכר.'].filter(Boolean).join(' | ');
 async function syncFalls({ now = new Date(), cache = new Map(), rows = null, dry = null } = {}) {
@@ -400,14 +446,16 @@ async function syncFalls({ now = new Date(), cache = new Map(), rows = null, dry
       const r = mt.v[i]; if (!r || !mt.at(r, 'rep') || !mt.at(r, 'name')) continue;
       const ph = D.normPhone(mt.at(r, 'phone')); if (!ph) continue;
       const key = tab + '|' + ph; const red = isRed(colors[i]);
-      const fell = red || CANCELLED.test(mt.at(r, 'notes')) || YES_FALLEN(mt.at(r, 'yes'));
+      const fell = isFallen(mt, r, colors[i]);
       const was = sent[key];
       if (!fell) {
         // fine again: take the fall back (once)
-        if (!was || !was.fallId || was.fine) continue;
-        const inst = dateKey(mt.at(r, 'inst')); if (!inst || inst < today) continue;
-        const instTxt = (inst % 100) + '/' + (Math.floor(inst / 100) % 100);
-        const note = 'העסקה חזרה לתקינה ' + dm(now) + ' (התקנה ' + instTxt + ')';
+        if (!was || !was.fallId || was.fine || !colors.length) continue; // colours not read: nothing is taken back
+        // still in its 24 hours: no longer red is enough, they never entered; later also a new installation date
+        const waiting = was.state === 'WAITING' && now - new Date(was.at) < waitMs();
+        const inst = dateKey(mt.at(r, 'inst')); if (!waiting && (!inst || inst < today)) continue;
+        const instTxt = inst ? (inst % 100) + '/' + (Math.floor(inst / 100) % 100) : '';
+        const note = 'העסקה חזרה לתקינה ' + dm(now) + (instTxt ? ' (התקנה ' + instTxt + ')' : '');
         if (dry) { out.toCancel.push({ tab, name: mt.at(r, 'name'), phone: ph, inst: instTxt }); continue; }
         if (calls >= FALLS_PER_RUN) continue;
         try { calls++; const x = await D.ok('/public/deal-falls/cancel', { method: 'POST', body: { phone: ph, note } }); was.fine = { at: now.toISOString(), cancelled: !!x.cancelled, reason: x.reason || null }; if (x.cancelled) out.cancelled++; }
@@ -422,7 +470,7 @@ async function syncFalls({ now = new Date(), cache = new Map(), rows = null, dry
       // No readable day: not sent, the tab 'שימורים לטלי' still brings the customer in.
       const sk = dateKey(mt.at(r, 'sold')); if (!sk) { out.noDate++; continue; }
       const soldOn = `${Math.floor(sk / 10000)}-${String(Math.floor(sk / 100) % 100).padStart(2, '0')}-${String(sk % 100).padStart(2, '0')}`;
-      const body = { phone: ph, soldOn, name: mt.at(r, 'name').replace(/^\.$/, '') || undefined, reason: fallReason(mt, r, red), note: fallNote(mt, r, tab), sendNow: true };
+      const body = { phone: ph, soldOn, name: mt.at(r, 'name').replace(/^\.$/, '') || undefined, reason: fallReason(mt, r, red), note: fallNote(mt, r, tab) };
       if (dry) { out.toSend.push({ tab, name: body.name, phone: ph, reason: body.reason }); continue; }
       if (calls >= FALLS_PER_RUN) continue;
       let x = null;
@@ -447,6 +495,8 @@ async function syncFalls({ now = new Date(), cache = new Map(), rows = null, dry
 async function push({ dry = mode() === 'dry' } = {}) {
   if (mode() === 'off') return { status: 'off' };
   const cache = new Map(); // the month tabs, read once per run
+  if (!dry) await startWaits({ cache });
+  const w8 = waits(); let held = 0;
   const marked = await markFallen({ dry, cache }).catch((e) => ({ error: String(e.message || e).slice(0, 200) }));
   let rows = await readTab();
   const adopted = await adoptFallen(rows, { dry, cache });
@@ -477,8 +527,10 @@ async function push({ dry = mode() === 'dry' } = {}) {
     const name = norm(r[C.name]).replace(/^\.$/, '');
     const [firstName, ...rest] = name.split(' ');
     const age = monthAge(r); if (age < 0 || age > 1) return; // this month and last month only
+    if (!w8.ripe(rowTab(r), phone, true)) { held++; return; } // a row that came to the tab by any other way
     todo.push({ row: i + 1, key: k, age, untouched, oldNote: norm(r[C.note]), at: norm(r[C.date]), r, lead: { phone, priority: PRIO(age), firstName: firstName || undefined, lastName: rest.join(' ') || undefined, externalId: 'retention-' + (norm(r[C.cust]) || phone) } });
   });
+  if (!dry) w8.save();
   // this month first (priority 10, see PRIO), newest first in each month (upload order)
   todo.sort((a, b) => a.age - b.age || b.at.localeCompare(a.at));
   // One row per phone is sent (owner 15/12/2026): the dialer refuses the second of a request as
@@ -494,8 +546,8 @@ async function push({ dry = mode() === 'dry' } = {}) {
   if (!bulkOn()) return { status: 'bulk-off', revalid, adopted, waiting: todo.length, badPhones: bad };
   const camp = await campaign();
   if (!camp) { log({ ev: 'retention_no_campaign', campaign: CAMPAIGN(), waiting: todo.length }); return { status: 'no-campaign', campaign: CAMPAIGN(), waiting: todo.length, badPhones: bad, adopted }; }
-  if (!dry && !todo.length) { const pr = await reprioritize(rows, pushed); if (pr.reprioritized || pr.gone) save('pushed', pushed); return { status: 'ok', revalid, adopted, campaign: camp.name, toAdd: 0, ...pr, badPhones: bad }; }
-  if (dry || !todo.length) return { status: dry ? 'dry' : 'ok', revalid, adopted, campaign: camp.name, toAdd: todo.length, sample: todo.slice(0, 5).map((t) => ({ row: t.row, phone: t.lead.phone, note: t.lead.note })), badPhones: bad };
+  if (!dry && !todo.length) { const pr = await reprioritize(rows, pushed); if (pr.reprioritized || pr.gone) save('pushed', pushed); return { status: 'ok', revalid, adopted, held, campaign: camp.name, toAdd: 0, ...pr, badPhones: bad }; }
+  if (dry || !todo.length) return { status: dry ? 'dry' : 'ok', revalid, adopted, held, campaign: camp.name, toAdd: todo.length, sample: todo.slice(0, 5).map((t) => ({ row: t.row, phone: t.lead.phone, note: t.lead.note })), badPhones: bad };
   const added = []; const skipped = []; const writes = []; const now = new Date();
   const leads = st('leads', {});
   // small batches: the notes carry call summaries and the dialer refuses big bodies (413); a 413 halves the batch
@@ -531,7 +583,11 @@ async function push({ dry = mode() === 'dry' } = {}) {
       skipped.push({ phone: s.phone, reason: s.reason, detail: s.detail });
       // already in this campaign = it is there; anything else (DUPLICATE_IN_REQUEST included: the
       // same phone twice in one request, owner 15/12/2026) is retried next time
-      if (t && /^(ALREADY_IN_CAMPAIGN|OPEN_IN_CAMPAIGN)$/i.test(String(s.reason))) { pushed[t.key] = { phone: t.lead.phone, leadId: null, at: now.toISOString(), note: s.reason }; writes.push({ range: q(TAB) + '!' + colL(C.dialer) + t.row, values: [['בקמפיין ' + dm(now)]] });
+      if (t && /^(ALREADY_IN_CAMPAIGN|OPEN_IN_CAMPAIGN)$/i.test(String(s.reason))) {
+        // The dialer's own flow brought them in first: never twice. Their lead gets the full note and this month's priority.
+        const own = s.leadId && s.state === 'OPEN' ? s.leadId : null;
+        if (own) { leads[own] = t.key; for (const note of [t.lead.note, t.safe]) { try { await D.ok('/public/leads/' + encodeURIComponent(own), { method: 'PATCH', body: { note } }); break; } catch (e) { if (!(e.body && e.body.code === 'CARD_IN_NOTE')) { log({ ev: 'retention_note_failed', leadId: own, status: e.status }); break; } } } }
+        pushed[t.key] = { phone: t.lead.phone, leadId: own, at: now.toISOString(), note: s.reason }; writes.push({ range: q(TAB) + '!' + colL(C.dialer) + t.row, values: [['בקמפיין ' + dm(now)]] });
         for (const w of twins.get(t.lead.phone) || []) { pushed[w.key] = { ...pushed[t.key], twinOf: t.key }; writes.push({ range: q(TAB) + '!' + colL(C.dialer) + w.row, values: [['בקמפיין ' + dm(now)]] }); } }
     }
     if (bi === batches.length - 1 && cardRetry.length && batches.length < 64) { batches.push(cardRetry.splice(0)); log({ ev: 'retention_card_note_retry', count: batches[batches.length - 1].length }); }
@@ -541,7 +597,7 @@ async function push({ dry = mode() === 'dry' } = {}) {
   if (!norm((rows[0] || [])[C.dialer])) writes.push({ range: q(TAB) + '!' + colL(C.dialer) + '1', values: [['בחייגן']] });
   await writeCells(writes);
   log({ ev: 'retention_pushed', added: added.length, skipped: skipped.length, bad: bad.length });
-  return { status: 'ok', marked, revalid, adopted, campaign: camp.name, added: added.length, skipped, ...pr, badPhones: bad };
+  return { status: 'ok', marked, revalid, adopted, held, campaign: camp.name, added: added.length, skipped, ...pr, badPhones: bad };
 }
 
 // Rewrite the note of leads already in the campaign (one POST /public/leads each: the dialer returns the
@@ -556,7 +612,8 @@ async function refreshNotes({ dry = true } = {}) {
     const phone = D.normPhone(r[C.phone]); const name = norm(r[C.name]).replace(/^\.$/, ''); const [f, ...rest] = name.split(' ');
     const body = { campaignId: camp.id, phone, firstName: f || 'לקוח', lastName: rest.join(' ') || undefined, note: leadNote(r, yes[rowKey(r)], sales[phone]) };
     if (dry) { done.push({ row, phone, note: body.note }); continue; }
-    try { const x = await D.ok('/public/leads', { method: 'POST', body, retries: 2 }); done.push({ row, phone, leadId: x.leadId }); }
+    const own = pushed[rowKey(r)].leadId;
+    try { const x = own ? await D.ok('/public/leads/' + encodeURIComponent(own), { method: 'PATCH', body: { note: body.note } }) : await D.ok('/public/leads', { method: 'POST', body, retries: 2 }); done.push({ row, phone, leadId: x.leadId }); }
     catch (e) { failed.push({ row, phone, err: String(e.message || e).slice(0, 200) }); }
   }
   return { dry, refreshed: done.length, failed, sample: done.slice(0, 3) };
@@ -580,7 +637,7 @@ function mapStatus(d) {
   return 'בטיפול';
 }
 // Returns { retention: true, ... } when the event belongs to the campaign (then events.js sends no customer flow unless RETENTION_CUSTOMER_FLOWS=on).
-async function onStatus(d) {
+async function onStatus(d, { again = false } = {}) {
   if (!(await isRetention(d))) return { retention: false };
   const out = { retention: true, customerFlows: customerFlows() };
   if (mode() === 'off') return { ...out, skipped: 'off' };
@@ -592,7 +649,12 @@ async function onStatus(d) {
   // the row the lead came from; else the newest open row with this phone
   let idx = key ? rows.findIndex((r, i) => i > 0 && r && rowKey(r) === key) : -1;
   if (idx < 0) for (let i = rows.length - 1; i > 0; i--) { const r = rows[i] || []; if (phones.includes(D.normPhone(r[C.phone])) && (!FINAL.test(norm(r[C.status])) || idx < 0)) { idx = i; if (!FINAL.test(norm(r[C.status]))) break; } }
-  if (idx < 0) { log({ ev: 'retention_status_no_row', leadId: d.leadId }); return { ...out, skipped: 'no-row' }; }
+  if (idx < 0) {
+    // The dialer may bring a customer in up to an hour before the row reaches the tab: kept, and written when it does.
+    log({ ev: 'retention_status_no_row', leadId: d.leadId });
+    if (!again) { const late = st('late', {}); for (const ph of phones.slice(0, 1)) late[ph] = { at: new Date().toISOString(), d }; save('late', late); }
+    return { ...out, skipped: 'no-row' };
+  }
   const r = rows[idx]; const rn = idx + 1;
   const line = `${dm(new Date())} ${agent || 'חייגן'}: ${norm(d.statusLabel) || status}`;
   const prevNote = norm(r[C.note]);
@@ -608,6 +670,17 @@ async function onStatus(d) {
   log({ ev: 'retention_status', row: rn, status, agent, leadId: d.leadId });
   summaryDue = true;
   return { ...out, row: rn, status, agent };
+}
+
+// Statuses that came before their row: written once the row is there, dropped after 3 days.
+async function lateStatuses(now = new Date()) {
+  const late = st('late', {}); const list = Object.entries(late); if (!list.length) return 0;
+  let done = 0;
+  for (const [ph, x] of list) {
+    const r = await onStatus(x.d, { again: true });
+    if (r.skipped !== 'no-row') { delete late[ph]; done++; } else if (now - new Date(x.at) > 3 * 86400000) delete late[ph];
+  }
+  save('late', late); return done;
 }
 
 // ---- 3) the summary tab ----
@@ -670,6 +743,7 @@ async function tick() {
   if (busy || mode() === 'off') return; busy = true;
   try {
     last.push = { at: new Date().toISOString(), ...(await push()) };
+    await lateStatuses();
     if (last.push.added) summaryDue = true;
     if (summaryDue || Date.now() - lastSum > 3600000) { last.summary = { at: new Date().toISOString(), ...(await writeSummary()) }; lastSum = Date.now(); }
     if (fallsMode() !== 'off') last.falls = await syncFalls().catch((e) => ({ error: String(e.message || e).slice(0, 200) }));
@@ -682,4 +756,4 @@ let timer = null;
 function start() { if (timer) return; setTimeout(tick, 60000); timer = setInterval(tick, 10 * 60000); }
 const status = () => ({ mode: mode(), fallsMode: fallsMode(), bulk: bulkOn() ? 'on' : 'off', campaign: CAMPAIGN(), customerFlows: customerFlows(), pushed: Object.keys(st('pushed', {})).length, ...last, shadowDays: st('shadow', []) });
 
-module.exports = { syncFalls, newestYes, shadowCompare, markFallen, dropRevalid, dateKey, findDeal, monthCols, refreshNotes, saleSummaries, monthAge, push, onStatus, isRetention, mapStatus, summarize, writeSummary, tick, start, status, leadNote, _reset: () => { campId = null; } };
+module.exports = { startWaits, lateStatuses, syncFalls, newestYes, shadowCompare, markFallen, dropRevalid, dateKey, findDeal, monthCols, refreshNotes, saleSummaries, monthAge, push, onStatus, isRetention, mapStatus, summarize, writeSummary, tick, start, status, leadNote, _reset: () => { campId = null; } };
