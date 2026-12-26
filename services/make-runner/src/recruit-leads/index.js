@@ -1,7 +1,8 @@
 // Recruiting leads from the Meta instant form → WhatsApp to the managers (owner 2026-12-24, instead of a Make scenario).
 //
 // Every FB_LEADS_EVERY_MIN minutes: GET /<form>/leads (Graph API, last 14 days) → one message per lead to every
-// phone in FB_LEADS_PHONES through wa-gateway /send (Green API). Only this form; other forms are never read.
+// phone in FB_LEADS_PHONES through wa-gateway /send (Green API). Only the forms in FB_LEADS_FORM_ID (comma-separated:
+// a published Meta form can't be edited, so a changed form is a new id next to the old one); other forms are never read.
 // Per lead and phone the send is remembered, so a restart never repeats it and a failed one is retried on the next pass.
 // Only lead ids are stored and logged – no names, no phone numbers (they stay in Meta).
 // Off until FB_LEADS_TOKEN (leads_retrieval) and FB_LEADS_PHONES are set in Railway.
@@ -14,7 +15,7 @@ const KEEP_DAYS = 60;
 const MAX_PAGES = 10;
 
 const mode = () => (E.FB_LEADS_MODE || 'live').toLowerCase(); // live | dry | off
-const FORM = () => String(E.FB_LEADS_FORM_ID || '1724461029230804').trim();
+const FORMS = () => [...new Set(String(E.FB_LEADS_FORM_ID || '1724461029230804').split(',').map((x) => x.trim()).filter(Boolean))];
 const PHONES = () => [...new Set(String(E.FB_LEADS_PHONES || '').split(',').map((x) => x.replace(/\D/g, '')).filter((x) => x.length >= 9))];
 const EVERY = () => Math.max(1, Number(E.FB_LEADS_EVERY_MIN) || 3) * 60000;
 const GRAPH = () => (E.FB_GRAPH || 'https://graph.facebook.com/v23.0').replace(/\/$/, '');
@@ -31,12 +32,12 @@ async function graph(path, params) {
   if (!r.ok || j.error) throw new Error(`meta ${r.status}: ${String((j.error && j.error.message) || 'no answer').slice(0, 200)}`);
   return j;
 }
-async function fetchQuestions() { return (await graph(FORM(), { fields: 'questions' })).questions || []; }
-async function fetchLeads(now) {
+async function fetchQuestions(form) { return (await graph(form, { fields: 'questions' })).questions || []; }
+async function fetchLeads(now, form) {
   const filtering = JSON.stringify([{ field: 'time_created', operator: 'GREATER_THAN', value: Math.floor(now / 1000) - WINDOW_DAYS * 86400 }]);
   const out = []; let after = '';
   for (let i = 0; i < MAX_PAGES; i++) {
-    const j = await graph(`${FORM()}/leads`, { fields: 'id,created_time,field_data', limit: '100', filtering, ...(after ? { after } : {}) });
+    const j = await graph(`${form}/leads`, { fields: 'id,created_time,field_data', limit: '100', filtering, ...(after ? { after } : {}) });
     out.push(...(j.data || []));
     after = j.paging && j.paging.next && j.paging.cursors && j.paging.cursors.after; if (!after) break;
   }
@@ -55,7 +56,7 @@ function message(lead, questions = []) {
     if (type === 'PHONE_NUMBER' || type === 'PHONE') { phone = localPhone(raw); continue; }
     const opt = (q.options || []).find((o) => o.key === raw); // Meta may return the option's key instead of its text
     const label = String(q.label || f.name).replace(/_/g, ' ').trim();
-    const short = /משרדים|נהריה/.test(label) ? 'עבודה במשרד בנהריה' : /משרה|9:30/.test(label) ? 'שעות 9:30-17:30' : label.replace(/\?$/, '');
+    const short = /משרדים|נהריה/.test(label) ? 'עבודה במשרד בנהריה' : /18/.test(label) ? 'גיל 18 ומעלה' : /משרה|9:30/.test(label) ? 'שעות 9:30-17:30' : label.replace(/\?$/, '');
     answers.push(`${short}: ${(opt && opt.value) || raw || 'לא ענה'}`);
   }
   return ['ליד חדש לגיוס נציגים', `שם: ${name || 'לא מולא'}`, `טלפון: ${phone || 'לא מולא'}`, ...answers].join('\n');
@@ -76,10 +77,16 @@ async function run({ dry = true, now = Date.now(), deps = {} } = {}) {
   if (busy) return { status: 'busy' };
   busy = true;
   try {
-    const [questions, leads] = await Promise.all([(deps.fetchQuestions || fetchQuestions)(), (deps.fetchLeads || fetchLeads)(now)]);
+    // a form that can't be read must not hold back the leads of the others; its error is thrown at the end
+    const forms = await Promise.all(FORMS().map(async (form) => {
+      try { const [questions, leads] = await Promise.all([(deps.fetchQuestions || fetchQuestions)(form), (deps.fetchLeads || fetchLeads)(now, form)]); return leads.map((lead) => ({ lead, questions })); }
+      catch (e) { return { error: new Error(`form ${form}: ${String(e.message || e)}`) }; }
+    }));
+    const broken = forms.find((f) => f.error);
+    const leads = forms.filter((f) => !f.error).flat();
     const st = state(); const phones = PHONES(); const send = deps.send || sendOnce;
     const res = { status: 'done', dry: !!dry, at: new Date(now).toISOString(), leads: leads.length, pending: 0, sent: 0, failed: 0 };
-    for (const l of leads) {
+    for (const { lead: l, questions } of leads) {
       const got = (st.done[l.id] || {}).to || {};
       const missing = phones.filter((p) => !got[p.slice(-9)]); if (!missing.length) continue;
       res.pending++; if (dry) continue;
@@ -92,8 +99,9 @@ async function run({ dry = true, now = Date.now(), deps = {} } = {}) {
     }
     if (!dry) {
       for (const [id, d] of Object.entries(st.done)) if (Date.parse(d.at) < now - KEEP_DAYS * 86400000) delete st.done[id];
-      st.last = res; st.lastOk = res.at; store.save(STATE, st);
+      st.last = res; if (!broken) st.lastOk = res.at; store.save(STATE, st);
     }
+    if (broken) throw broken.error;
     return res;
   } finally { busy = false; }
 }
@@ -126,6 +134,6 @@ function start(log = (o) => console.log(JSON.stringify(o))) {
   };
   timer = setInterval(tick, EVERY()); setTimeout(tick, 20000);
 }
-const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, form: FORM(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, lastOk: st.lastOk || null, last: st.last || null }; };
+const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, forms: FORMS(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, lastOk: st.lastOk || null, last: st.last || null }; };
 
 module.exports = { run, start, status, test, message, onError, fetchLeads };

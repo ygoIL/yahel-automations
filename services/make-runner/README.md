@@ -150,6 +150,6 @@ file in the existing Drive archive and indexes it in the "Yahel Finance – Mast
   (dry unless `dry=0`; the dry plan lists every file with its target folder and business) · `GET /admin/invoices/ping` · `POST /admin/invoices/setup` (creates the sheet).
 
 ## Recruiting leads (`src/recruit-leads/`)
-Every 3 minutes: new leads of the Meta recruiting form → a WhatsApp to each manager through wa-gateway (Green API). Each lead goes once to each phone; a failed send is retried. Only lead ids are stored.
-Railway variables: `FB_LEADS_TOKEN` (Meta token with `leads_retrieval`; without it the job stays off), `FB_LEADS_PHONES` (comma-separated), optional `FB_LEADS_FORM_ID`, `FB_LEADS_EVERY_MIN`, `FB_LEADS_MODE` = `live` (default) / `dry` / `off`.
+Every 3 minutes: new leads of the Meta recruiting form(s) → a WhatsApp to each manager through wa-gateway (Green API). Each lead goes once to each phone; a failed send is retried. Only lead ids are stored.
+Railway variables: `FB_LEADS_TOKEN` (Meta token with `leads_retrieval`; without it the job stays off), `FB_LEADS_PHONES` (comma-separated), optional `FB_LEADS_FORM_ID` (one or more form ids, comma-separated), `FB_LEADS_EVERY_MIN`, `FB_LEADS_MODE` = `live` (default) / `dry` / `off`.
 `GET /admin/recruit-leads` – status; `POST` – dry run, `?dry=0` sends, `?test=1` sends one test message to each phone. Three failed reads in a row → one alert a day to the first phone.
