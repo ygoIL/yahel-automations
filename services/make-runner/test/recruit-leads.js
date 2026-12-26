@@ -36,6 +36,18 @@ const WANT = 'ליד חדש לגיוס נציגים\nשם: דנה בדיקה\nט
   const saved = JSON.stringify(store.load('jobs/recruit-leads', {}));
   assert.ok(!saved.includes('דנה') && !saved.includes('0500000009'), 'no personal details stored');
 
+  // the 18+ answer is shown in short
+  assert.ok(R.message({ field_data: [{ name: 'q3', values: ['לא'] }] }, [{ key: 'q3', label: 'האם מלאו לכם 18?', type: 'CUSTOM' }]).endsWith('גיל 18 ומעלה: לא'));
+
+  // two forms: both are read, and one that fails doesn't hold back the other
+  process.env.FB_LEADS_FORM_ID = '111, 222'; sent = [];
+  const two = { ...deps, fetchLeads: async (_, f) => [lead('form' + f)] };
+  r = await R.run({ dry: false, now, deps: two }); assert.strictEqual(r.leads, 2); assert.strictEqual(sent.length, 6);
+  sent = [];
+  await assert.rejects(R.run({ dry: false, now, deps: { ...two, fetchLeads: async (_, f) => { if (f === '111') throw new Error('meta 400'); return [lead('late')]; } } }), /form 111: meta 400/);
+  assert.strictEqual(sent.length, 3, 'the readable form is still sent');
+  delete process.env.FB_LEADS_FORM_ID;
+
   // three failures in a row → one alert a day, to the first phone
   sent = []; for (let i = 0; i < 5; i++) await R.onError(new Error('meta 400'), { now, deps });
   assert.strictEqual(sent.length, 1); assert.strictEqual(sent[0].phone, '0500000001');
@@ -46,7 +58,7 @@ const WANT = 'ליד חדש לגיוס נציגים\nשם: דנה בדיקה\nט
     s.end(JSON.stringify(u.searchParams.get('after') ? { data: [lead('old', '2026-12-23T10:00:00+0000')], paging: { cursors: { after: 'z' } } } : { data: [lead('new')], paging: { cursors: { after: 'p2' }, next: 'x' } })); });
   await new Promise((ok) => srv.listen(0, ok));
   process.env.FB_GRAPH = `http://127.0.0.1:${srv.address().port}`;
-  assert.deepStrictEqual((await R.fetchLeads(now)).map((l) => l.id), ['old', 'new']);
+  assert.deepStrictEqual((await R.fetchLeads(now, '1724461029230804')).map((l) => l.id), ['old', 'new']);
   assert.ok(seen.length === 2 && seen.every((x) => x.auth === 'Bearer tok' && !x.url.includes('tok') && x.url.startsWith('/1724461029230804/leads')));
   srv.close();
   delete process.env.FB_LEADS_TOKEN; assert.strictEqual(R.status().configured, false);
