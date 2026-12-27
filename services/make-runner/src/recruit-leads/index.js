@@ -6,7 +6,9 @@
 // Per lead and phone the send is remembered, so a restart never repeats it and a failed one is retried on the next pass.
 // Only lead ids are stored and logged – no names, no phone numbers (they stay in Meta).
 // Off until FB_LEADS_TOKEN (leads_retrieval) and FB_LEADS_PHONES are set in Railway.
+// Every lead is also added to the managers' Google Sheet (sheet.js), after the sends, so a sheet problem never holds back a WhatsApp.
 const store = require('../store');
+const sheet = require('./sheet');
 
 const E = process.env;
 const STATE = 'jobs/recruit-leads';
@@ -20,14 +22,15 @@ const PHONES = () => [...new Set(String(E.FB_LEADS_PHONES || '').split(',').map(
 const EVERY = () => Math.max(1, Number(E.FB_LEADS_EVERY_MIN) || 3) * 60000;
 const GRAPH = () => (E.FB_GRAPH || 'https://graph.facebook.com/v23.0').replace(/\/$/, '');
 const GATEWAY = () => (E.WA_GATEWAY_URL || 'https://wa-gateway-production-3ddb70bf.up.railway.app').replace(/\/$/, '');
+const sheetOn = () => (E.RECRUIT_SHEET_MODE || 'live').toLowerCase() !== 'off' && !!E.GOOGLE_SERVICE_ACCOUNT_JSON;
 const configured = () => !!(E.FB_LEADS_TOKEN && E.GATEWAY_KEY && PHONES().length);
-const state = () => ({ done: {}, ...store.load(STATE, {}) });
+const state = () => ({ done: {}, rows: {}, crm: {}, ...store.load(STATE, {}) });
 
 // ---- Meta ----
-async function graph(path, params) {
+async function graph(path, params, body) {
   const u = new URL(`${GRAPH()}/${path}`);
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
-  const r = await fetch(u, { headers: { Authorization: `Bearer ${E.FB_LEADS_TOKEN}` }, signal: AbortSignal.timeout(30000) });
+  const r = await fetch(u, { ...(body ? { method: 'POST', body } : {}), headers: { Authorization: `Bearer ${(body && E.FB_CRM_TOKEN) || E.FB_LEADS_TOKEN}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, signal: AbortSignal.timeout(30000) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.error) throw new Error(`meta ${r.status}: ${String((j.error && j.error.message) || 'no answer').slice(0, 200)}`);
   return j;
@@ -37,7 +40,7 @@ async function fetchLeads(now, form) {
   const filtering = JSON.stringify([{ field: 'time_created', operator: 'GREATER_THAN', value: Math.floor(now / 1000) - WINDOW_DAYS * 86400 }]);
   const out = []; let after = '';
   for (let i = 0; i < MAX_PAGES; i++) {
-    const j = await graph(`${form}/leads`, { fields: 'id,created_time,field_data', limit: '100', filtering, ...(after ? { after } : {}) });
+    const j = await graph(`${form}/leads`, { fields: 'id,created_time,ad_name,field_data', limit: '100', filtering, ...(after ? { after } : {}) });
     out.push(...(j.data || []));
     after = j.paging && j.paging.next && j.paging.cursors && j.paging.cursors.after; if (!after) break;
   }
@@ -46,9 +49,9 @@ async function fetchLeads(now, form) {
 
 // ---- the message ----
 const localPhone = (s) => { const d = String(s || '').replace(/\D/g, ''); return d.startsWith('972') ? '0' + d.slice(3).replace(/^0/, '') : d || String(s || ''); };
-function message(lead, questions = []) {
+function parse(lead, questions = []) {
   const byKey = new Map(questions.map((q) => [q.key, q]));
-  let name = '', phone = ''; const answers = [];
+  let name = '', phone = ''; const answers = {};
   for (const f of lead.field_data || []) {
     const q = byKey.get(f.name) || {}; const raw = (f.values || []).join(', ').trim();
     const type = String(q.type || f.name).toUpperCase();
@@ -57,9 +60,13 @@ function message(lead, questions = []) {
     const opt = (q.options || []).find((o) => o.key === raw); // Meta may return the option's key instead of its text
     const label = String(q.label || f.name).replace(/_/g, ' ').trim();
     const short = /משרדים|נהריה/.test(label) ? 'עבודה במשרד בנהריה' : /18/.test(label) ? 'גיל 18 ומעלה' : /משרה|9:30/.test(label) ? 'שעות 9:30-17:30' : label.replace(/\?$/, '');
-    answers.push(`${short}: ${(opt && opt.value) || raw || 'לא ענה'}`);
+    answers[short] = (opt && opt.value) || raw || 'לא ענה';
   }
-  return ['ליד חדש לגיוס נציגים', `שם: ${name || 'לא מולא'}`, `טלפון: ${phone || 'לא מולא'}`, ...answers].join('\n');
+  return { name, phone, answers };
+}
+function message(lead, questions) {
+  const { name, phone, answers } = parse(lead, questions);
+  return ['ליד חדש לגיוס נציגים', `שם: ${name || 'לא מולא'}`, `טלפון: ${phone || 'לא מולא'}`, ...Object.entries(answers).map(([k, v]) => `${k}: ${v}`)].join('\n');
 }
 
 // ---- sending ----
@@ -97,8 +104,19 @@ async function run({ dry = true, now = Date.now(), deps = {} } = {}) {
         st.done[l.id] = { at: l.created_time, to: got }; store.save(STATE, st); // after every send: a restart never repeats it
       }
     }
+    if (!dry && sheetOn()) {
+      try {
+        const io = { sheets: deps.sheets, post: deps.post || ((path, body) => graph(path, {}, body)), now };
+        const list = leads.map(({ lead: l, questions }) => ({ id: l.id, at: l.created_time, ad: l.ad_name, ...parse(l, questions) }));
+        const { added, rows } = await sheet.sync(list, st.rows, io);
+        store.save(STATE, st); // before the events: an error there must not lose what was written
+        st.sheet = { ok: true, at: res.at, added }; res.added = added;
+        const f = await sheet.feedback(rows, st.rows, st.crm, io); st.sheet.meta = f.off ? 'off' : f.sent; res.meta = f.sent;
+      } catch (e) { st.sheet = { ...st.sheet, ok: false, failedAt: res.at, error: String(e.message || e).slice(0, 200) }; res.sheetError = st.sheet.error; }
+    }
     if (!dry) {
       for (const [id, d] of Object.entries(st.done)) if (Date.parse(d.at) < now - KEEP_DAYS * 86400000) delete st.done[id];
+      for (const [id, at] of Object.entries(st.rows)) if (Date.parse(at) < now - KEEP_DAYS * 86400000) { delete st.rows[id]; delete st.crm[id]; }
       st.last = res; if (!broken) st.lastOk = res.at; store.save(STATE, st);
     }
     if (broken) throw broken.error;
@@ -129,11 +147,11 @@ function start(log = (o) => console.log(JSON.stringify(o))) {
   const tick = () => {
     if (mode() === 'off' || !configured() || busy) return;
     run({ dry: mode() === 'dry' })
-      .then((r) => { const st = state(); if (st.errors) { st.errors = 0; store.save(STATE, st); } if (r.pending) log({ ev: 'recruit_leads', ...r }); })
+      .then((r) => { const st = state(); if (st.errors) { st.errors = 0; store.save(STATE, st); } if (r.pending || r.added || r.meta || r.sheetError) log({ ev: 'recruit_leads', ...r }); })
       .catch((e) => { log({ ev: 'recruit_leads_err', err: String(e.message || e).slice(0, 200) }); return onError(e).catch(() => {}); });
   };
   timer = setInterval(tick, EVERY()); setTimeout(tick, 20000);
 }
-const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, forms: FORMS(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, lastOk: st.lastOk || null, last: st.last || null }; };
+const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, forms: FORMS(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, sheet: st.sheet || (sheetOn() ? null : 'off'), lastOk: st.lastOk || null, last: st.last || null }; };
 
 module.exports = { run, start, status, test, message, onError, fetchLeads };
