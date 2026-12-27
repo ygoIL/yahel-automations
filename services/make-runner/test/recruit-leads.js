@@ -48,6 +48,47 @@ const WANT = 'ליד חדש לגיוס נציגים\nשם: דנה בדיקה\nט
   assert.strictEqual(sent.length, 3, 'the readable form is still sent');
   delete process.env.FB_LEADS_FORM_ID;
 
+  // ---- the sheet ----
+  process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '{}';
+  const S = require('../src/recruit-leads/sheet');
+  assert.strictEqual(S.serial('2026-12-24T22:30:00+0000'), (Date.UTC(2026, 11, 25, 0, 30) - Date.UTC(1899, 11, 30)) / 86400000, 'Israel time');
+  // columns were moved by hand: values still land under their header
+  const grid = [['מזהה ליד', 'סטטוס', 'טלפון', 'שם', 'נכנס', 'שעות 9:30-17:30', 'מודעה', 'הערות'], ['1001', 'תואם', '', '', '', '', '', 'שלי']];
+  const calls = []; let broken = false;
+  const sheets = async (o) => { if (broken) throw new Error('Google API 403'); calls.push(o); if (o.method === 'POST') { grid.push(...o.body.values); return { body: {} }; } return { body: { values: grid.map((x) => [...x]) } }; };
+  const nums = { ...deps, sheets, fetchLeads: async () => [{ ...lead('1001'), ad_name: 'א' }, { ...lead('12345678901234567'), ad_name: '=1+1' }] };
+  const before = grid[1].join();
+  r = await R.run({ dry: true, now, deps: nums }); assert.strictEqual(calls.length, 0, 'dry never touches the sheet');
+  r = await R.run({ dry: false, now, deps: nums });
+  assert.strictEqual(r.added, 1); assert.strictEqual(grid[1].join(), before, 'a marked row is left alone');
+  assert.deepStrictEqual(grid[2], ['12345678901234567', '', '0500000009', 'דנה בדיקה', S.serial('2026-12-24T10:00:00Z'), 'כן', '=1+1', '']);
+  assert.ok(calls.find((c) => c.method === 'POST').qs.some((q) => q.value === 'RAW'), 'nothing is run as a formula');
+  r = await R.run({ dry: false, now, deps: nums }); assert.strictEqual(r.added, 0);
+  grid.pop(); r = await R.run({ dry: false, now, deps: nums }); assert.strictEqual(r.added, 0, 'a row deleted by hand stays deleted');
+  // the sheet is down: WhatsApp still goes out, and the row is added on a later pass
+  broken = true; sent = []; const later = { ...nums, fetchLeads: async () => [lead('1002')] };
+  r = await R.run({ dry: false, now, deps: later }); assert.strictEqual(sent.length, 3); assert.ok(r.sheetError); assert.strictEqual(R.status().sheet.ok, false);
+  broken = false; r = await R.run({ dry: false, now, deps: later }); assert.strictEqual(r.added, 1); assert.strictEqual(R.status().sheet.ok, true);
+
+  // marks → Meta: off without a dataset; then each stage once, by lead id only
+  const posts = []; const post = async (path, body) => posts.push({ path, body });
+  assert.strictEqual(R.status().sheet.meta, 'off');
+  process.env.FB_CRM_DATASET_ID = '77';
+  grid.push(['12345678901234567', 'לא רלוונטי מלכתחילה']);
+  await R.run({ dry: false, now, deps: { ...nums, post } });
+  assert.strictEqual(posts.length, 1); assert.strictEqual(posts[0].path, '77/events');
+  assert.ok(posts[0].body.includes('"lead_id":12345678901234567}'), 'the long id stays exact');
+  assert.ok(!/דנה|0500000009|רלוונטי|שלי/.test(posts[0].body), 'no personal details and no rejections');
+  const names = JSON.parse(posts[0].body).data.map((e) => e.event_name);
+  assert.strictEqual(names.filter((n) => n === 'Interview scheduled').length, 1); assert.strictEqual(names.filter((n) => n === 'Lead').length, 3);
+  grid.find((x) => x[0] === '1002')[1] = 'תואם ולא הגיע';
+  await R.run({ dry: false, now, deps: { ...nums, post } });
+  assert.strictEqual(posts.length, 2); assert.strictEqual(JSON.parse(posts[1].body).data.length, 1);
+  await R.run({ dry: false, now, deps: { ...nums, post } }); assert.strictEqual(posts.length, 2, 'never twice');
+  assert.deepStrictEqual(S.events([{ id: '9', status: 'תואם' }], { 9: '2026-11-01T00:00:00Z' }, {}, now), [], 'too old for Meta');
+  const kept = JSON.stringify(store.load('jobs/recruit-leads', {})); assert.ok(!kept.includes('דנה') && !kept.includes('0500000009'));
+  delete process.env.FB_CRM_DATASET_ID; delete process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
+
   // three failures in a row → one alert a day, to the first phone
   sent = []; for (let i = 0; i < 5; i++) await R.onError(new Error('meta 400'), { now, deps });
   assert.strictEqual(sent.length, 1); assert.strictEqual(sent[0].phone, '0500000001');
