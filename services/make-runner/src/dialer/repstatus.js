@@ -16,6 +16,8 @@ const dates = require('../dates');
 const E = process.env;
 const TZ = 'Asia/Jerusalem';
 const SLOTS = () => String(E.REPSTATUS_TIMES || '12:28,17:28').split(',').map((s) => s.trim()).filter(Boolean);
+const PUSH = () => String(E.REPSTATUS_PUSH_TIMES === undefined ? '16:00' : E.REPSTATUS_PUSH_TIMES).split(',').map((s) => s.trim()).filter(Boolean); // group-only push (owner 23/12/2026)
+const PUSH_LATE_MIN = 30;
 const DAYS = [0, 1, 2, 3, 4];
 const LATE_MIN = 90; // a slot missed by more than this (e.g. the server was down) is skipped, not sent late
 const mode = () => (E.REPSTATUS_MODE || 'live').toLowerCase(); // live | dry | off
@@ -156,7 +158,8 @@ function build({ reps, calls, closings, now = new Date(), slot, aliases }) {
 
   const nudges = midday ? lowest.map((x) => ({ rep: x.r, message: `היי ${first(x.r.name)} 🙂 עד עכשיו יש לך היום ${hm(x.talk)} בטלפון, ממוצע הצוות ${hm(avg)}. יאללה, נעלה הילוך אחרי הצהריים ונסגור יום טוב 💪` })) : [];
   const group = midday && worked.length ? `יאללה חברים, חצי יום מאחורינו 💪 ממוצע הזמן בטלפון עומד על ${hm(avg)}, ויש לנו עוד מלא זמן להעלות אותו. מעלים הילוך אחרי הצהריים וסוגרים יום טוב!` : null;
-  return { lines: L, nudges, group, worked: worked.length, avg, totalCalls, totalClosings, unmatched, matched: Object.fromEntries(map) };
+  const push = worked.length ? `יאללה חברים, עוד שעה וחצי לסיום 🔥 ממוצע הזמן בטלפון היום עומד על ${hm(avg)}. תנו הכל עד הסוף וסוגרים יום חזק!` : null;
+  return { lines: L, nudges, group, push, worked: worked.length, avg, totalCalls, totalClosings, unmatched, matched: Object.fromEntries(map) };
 }
 
 // ---- sending ----
@@ -166,10 +169,10 @@ async function gw(path, body) {
   return t;
 }
 
-function slotNow(now) {
+function slotNow(now, slots = SLOTS(), late = LATE_MIN) {
   const p = dates.parts(now, TZ); if (!DAYS.includes(p.wd)) return null;
   const mins = p.h * 60 + p.m;
-  const passed = SLOTS().filter((s) => { const [h, m] = s.split(':').map(Number); const d = mins - (h * 60 + m); return d >= 0 && d < LATE_MIN; });
+  const passed = slots.filter((s) => { const [h, m] = s.split(':').map(Number); const d = mins - (h * 60 + m); return d >= 0 && d < late; });
   return passed.length ? passed[passed.length - 1] : null;
 }
 
@@ -212,12 +215,41 @@ async function run({ slot, dry, now = new Date(), force } = {}) {
   return res;
 }
 
+// "עוד שעה וחצי לסיום" – one message to the reps' group only (no report, no nudges), at REPSTATUS_PUSH_TIMES.
+async function runPush({ slot, dry, now = new Date(), force } = {}) {
+  slot = slot || slotNow(now, PUSH(), PUSH_LATE_MIN) || PUSH()[0];
+  const key = `${dayKey(now)} push ${slot}`;
+  const sent = store.load('jobs/repstatus-sent', {});
+  if (!dry && !force && sent[key]) return { status: 'already-sent', key };
+  const [reps, calls] = await Promise.all([loadReps(), require('./shikuf').allCalls()]);
+  let aliases = {}; try { aliases = JSON.parse(E.REPSTATUS_ALIASES || '{}'); } catch { /* ignore */ }
+  const b = build({ reps, calls, closings: salesFromEvents(), now, slot, aliases });
+  const res = { status: 'done', kind: 'push', slot, dry: !!dry, message: b.push, group: null, errors: [], at: new Date().toISOString() };
+  if (!dry) {
+    sent[key] = new Date().toISOString(); store.save('jobs/repstatus-sent', sent); // marked first: a restart never sends twice
+    if (!b.push) res.group = 'אין נתונים – לא נשלחה';
+    else if (!GROUP()) res.group = 'אין קבוצה (REPSTATUS_GROUP ריק)';
+    else { try { await gw('/send', { chatId: GROUP(), message: b.push }); res.group = 'נשלחה'; } catch (e) { res.group = 'נכשלה'; res.errors.push(String(e.message)); } }
+    const log = store.load('jobs/repstatus-log', []); log.unshift(res); log.length = Math.min(log.length, 30); store.save('jobs/repstatus-log', log);
+  }
+  return res;
+}
+
 let busy = false; let timer = null;
 function start(logFn = (o) => console.log(JSON.stringify(o))) {
   if (timer) return;
   timer = setInterval(() => {
     if (busy || mode() === 'off' || !E.DIALER_API_KEY) return;
-    const now = new Date(); const slot = slotNow(now); if (!slot) return;
+    const now = new Date();
+    const push = slotNow(now, PUSH(), PUSH_LATE_MIN);
+    if (push && mode() === 'live' && !store.load('jobs/repstatus-sent', {})[`${dayKey(now)} push ${push}`]) {
+      busy = true;
+      runPush({ slot: push, now }).then((r) => logFn({ ev: 'repstatus_push', slot: push, status: r.status, group: r.group, errors: r.errors }))
+        .catch((e) => logFn({ ev: 'repstatus_push_err', err: String(e.message || e).slice(0, 300) }))
+        .finally(() => { busy = false; });
+      return;
+    }
+    const slot = slotNow(now); if (!slot) return;
     if (store.load('jobs/repstatus-sent', {})[`${dayKey(now)} ${slot}`]) return;
     busy = true;
     const dry = mode() === 'dry';
@@ -226,6 +258,6 @@ function start(logFn = (o) => console.log(JSON.stringify(o))) {
       .finally(() => { busy = false; });
   }, 60000);
 }
-const status = () => ({ mode: mode(), times: SLOTS(), to: TO().map((p) => '…' + p.slice(-4)), group: !!GROUP(), sent: store.load('jobs/repstatus-sent', {}), log: store.load('jobs/repstatus-log', []).slice(0, 5).map((x) => ({ at: x.at, slot: x.slot, dry: x.dry, errors: x.errors, nudged: x.nudged })) });
+const status = () => ({ mode: mode(), times: SLOTS(), push: PUSH(), to: TO().map((p) => '…' + p.slice(-4)), group: !!GROUP(), sent: store.load('jobs/repstatus-sent', {}), log: store.load('jobs/repstatus-log', []).slice(0, 5).map((x) => ({ at: x.at, slot: x.slot, dry: x.dry, errors: x.errors, nudged: x.nudged })) });
 
-module.exports = { run, start, status, build, parseReps, matchAgents, displayNames, slotNow, aggregate, BUILTIN_ALIASES };
+module.exports = { run, runPush, start, status, build, parseReps, matchAgents, displayNames, slotNow, aggregate, BUILTIN_ALIASES };
