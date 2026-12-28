@@ -57,6 +57,8 @@ http.createServer(async (req, res) => {
       if (!rp) return send(res, r && r.status === 'error' ? 500 : 200, r && r.status === 'error' ? 'Scenario failed' : 'Accepted');
       return send(res, rp.status, typeof rp.body === 'string' ? rp.body : JSON.stringify(rp.body), rp.headers);
     }
+    // ---- sales contest: management page (/contest/<CONTEST_KEY>) and the pictures WhatsApp fetches ----
+    if (u.pathname.startsWith('/contest/')) return await require('./contest/page').handle(req, res, u, readBody);
     // ---- Yahel Dialer events (its "הודעות למערכות אחרות"): /dialer/events/<DIALER_HOOK_TOKEN> ----
     const dm = /^\/dialer\/events\/([A-Za-z0-9_-]{16,})$/.exec(u.pathname);
     if (dm && req.method === 'POST') {

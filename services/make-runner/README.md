@@ -161,3 +161,5 @@ Points per rep, computed every 30 minutes from the sales report (green = install
 `CONTEST_MODE` = `off` (default) / `dry` / `board` (writes the tab `תחרות`) / `live` (board + a message to the reps' group Sun–Thu at `CONTEST_TIME`, default 10:00, and problems to the owner). `CONTEST_MONTH` (2027-01), `CONTEST_FINAL` (2027-02-07, installs join the points), `CONTEST_ALIASES` (JSON `{"short name":"name in יעדים"}`).
 Tab `תחרות – חריגים`: date, rep, `לא לספור` (half day, training) or points to add / take off.
 `GET /admin/contest` – status; `POST /admin/contest` – dry run (`&write=1`, `&send=1`, `&month=2026-12`, `&final=1`).
+Morning picture (`card.js`): the top 20 as a PNG (`@resvg/resvg-js`, fonts and art in `assets/`), served from a random link under `/contest/img/` and sent through the gateway's `sendFileByUrl`. If WhatsApp refuses it, the text goes out instead.
+Management page: `/contest/<CONTEST_KEY>` (variable, 20+ characters; without it the page does not exist): live table, the picture, exceptions, points, send time and on/off. What is saved there is kept on the volume (`contest/settings`) and wins over the variables.

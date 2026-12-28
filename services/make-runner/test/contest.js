@@ -67,5 +67,29 @@ const B = 'יס וסיב יס';
   const d = await K.run({ deps, now }); assert.strictEqual(d.table[0].total, 14); assert.deepStrictEqual(Object.keys(require('../src/store').load('jobs/contest-green', {})['2027-01']), ['1|bundle']); assert.ok(!calls.some((c) => c.method)); assert.strictEqual(out.length, 0);
   await K.run({ deps, now, write: true, send: true }); assert.strictEqual(calls.filter((c) => c.method).length, 3); assert.strictEqual(out.filter((m) => m.chatId).length, 1);
   await K.run({ deps, now, send: true }); assert.strictEqual(out.filter((m) => m.chatId).length, 1);
+  { // the picture: sent once with the places, text instead of it when WhatsApp refuses, nothing twice when there is no answer
+    const { png } = require('../src/contest/card'); const t = Array.from({ length: 25 }, (_, i) => ({ place: i + 1, name: `נציג${i} כהן`, total: 100 - i }));
+    const c = K.cardData(t, '2027-01', false, now, { 'נציג0 כהן': 3 }); assert.strictEqual(c.rows.length, 20); assert.strictEqual(c.rows[0].move, 2); assert.ok(c.foot.includes('81')); assert.ok(!/%/.test(JSON.stringify(c))); assert.strictEqual(K.cardData(t.map((x) => ({ ...x, total: 0 })), '2027-01', false, now), null);
+    for (const n of [1, 4, 20]) assert.strictEqual(png({ ...c, rows: c.rows.slice(0, n) }).subarray(1, 4).toString(), 'PNG');
+    const day = (d, picture) => { out.length = 0; return K.run({ deps: { ...deps, picture }, now: new Date(`2027-01-${d}T08:05:00Z`), send: true }); };
+    let pics = 0; const r1 = await day('06', async (_, b) => { pics++; assert.ok(b.length > 10000); return { ok: true }; }); assert.strictEqual(r1.group, 'sent'); assert.strictEqual(pics, 1); assert.ok(!out.some((m) => m.chatId));
+    await day('07', async () => ({ ok: false, sure: true, error: 'x' })); assert.strictEqual(out.filter((m) => m.chatId).length, 1);
+    const r3 = await day('10', async () => ({ ok: false, sure: false, error: 'timeout' })); assert.strictEqual(out.filter((m) => m.chatId).length, 0); assert.ok(/^failed/.test(r3.group));
+  }
+  { // the management page
+    const Pg = require('../src/contest/page'); process.env.CONTEST_KEY = 'k'.repeat(32); process.env.CONTEST_MODE = 'live';
+    const hit = async (method, p, body) => { const r = {}; await Pg.handle({ method }, { writeHead: (c, h) => { r.code = c; r.h = h; }, end: (b) => { r.body = b; } }, new URL(p, 'http://x'), async () => Buffer.from(JSON.stringify(body || {})), deps); try { r.json = JSON.parse(r.body); } catch { /* html */ } return r; };
+    const base = '/contest/' + process.env.CONTEST_KEY;
+    for (const bad of ['/contest/' + 'z'.repeat(32), '/contest/', '/contest/img/../../ds/1.json', '/contest/img/other.png']) assert.strictEqual((await hit('GET', bad)).code, 404, bad);
+    assert.ok(String((await hit('GET', base)).body).includes('<!doctype html>'));
+    assert.strictEqual((await hit('GET', base + '/data')).json.result.table[0].total, 14);
+    assert.strictEqual((await hit('GET', base + '/picture.png')).h['Content-Type'], 'image/png');
+    const s1 = await hit('POST', base + '/settings', { rules: { line: 3, late: -1, lateAfter: '10:00' }, time: '09:30', send: false }); assert.strictEqual(s1.code, 200); assert.strictEqual(s1.json.result.table[0].total, 16); assert.strictEqual(s1.json.time, '09:30'); assert.strictEqual(K.mode(), 'board');
+    for (const b of [{ rules: { line: 'x' } }, { rules: { nope: 1 } }, { rules: { lowMin: 200 } }, { rules: { late: 5 } }, { time: '03:00' }, { alias: { from: 'א', to: 'זר' } }]) assert.strictEqual((await hit('POST', base + '/settings', b)).code, 400, JSON.stringify(b));
+    assert.strictEqual((await hit('POST', base + '/settings', { rules: { line: 2 }, send: true, alias: { from: 'קיצור', to: names[1] } })).json.aliases['קיצור'], names[1]); assert.strictEqual(K.mode(), 'live');
+    calls.length = 0; assert.strictEqual((await hit('POST', base + '/exception', { date: '2027-01-04', rep: names[1], kind: 'points', points: -5 })).code, 200); assert.ok(calls.some((c) => c.url.includes(':append') && c.body.values[0][3] === -5));
+    assert.strictEqual((await hit('POST', base + '/exception', { date: '2027-01-04', rep: 'זר', kind: 'skip' })).code, 400);
+    assert.strictEqual((await hit('POST', base + '/exception-remove', { row: 2, cells: ['a', 'b', 'c', 'd', 'e'] })).code, 400, 'the row changed in the sheet');
+  }
   console.log('contest: ok');
 })().catch((e) => { console.error(e); process.exit(1); });
