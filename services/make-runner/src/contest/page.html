@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>תחרות ינואר</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Karantina:wght@700&family=Rubik:wght@400;500;700;900&display=swap">
+<style>
+:root{--or:#ff5a1f;--ink:#17130f;--cream:#fff6e8;--co:#2138ff;--ye:#ffc21a;--line:#e9dcc6;--mut:#6d6255;--bad:#b3260a;--ok:#0f7a39}
+*{box-sizing:border-box;margin:0}body{font:500 16px/1.45 Rubik,Arial,sans-serif;background:var(--cream);color:var(--ink);padding-bottom:60px}
+header{background:var(--or);padding:22px 16px 0}.in{max-width:940px;margin:auto}
+h1{font:700 68px/.8 Karantina,Rubik;color:var(--cream)}#state{margin:12px 0 16px;font-weight:700}
+nav{display:flex;gap:6px}nav button{flex:1;max-width:190px;border:0;background:#0000001f;color:var(--ink);font:700 16px Rubik;padding:12px 6px;border-radius:12px 12px 0 0;cursor:pointer}nav button[aria-selected=true]{background:var(--cream)}
+main{padding:18px 14px}section{display:none}section.on{display:block}
+h2{font-size:20px;font-weight:900;margin:26px 0 10px}h2:first-child{margin-top:4px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.b{border:2px solid var(--ink);background:#fff;color:var(--ink);font:700 15px Rubik;border-radius:10px;padding:10px 16px;cursor:pointer;min-height:44px}.b.p{background:var(--ink);color:#fff}.b:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--co);outline-offset:2px}
+.note{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}.warn{border-color:var(--ye);background:#fff7dc}.note ul{padding-inline-start:18px;margin-top:4px}
+details.r{background:#fff;border:1px solid var(--line);border-radius:12px;margin-bottom:6px}details.r summary{list-style:none;display:flex;align-items:center;gap:12px;padding:8px 10px;cursor:pointer;min-height:52px}summary::-webkit-details-marker{display:none}
+.pl{flex:none;width:40px;height:36px;border-radius:9px;background:var(--line);display:grid;place-items:center;font-weight:900}.top .pl{background:var(--or);color:#fff}.first .pl{background:var(--ye);color:var(--ink)}
+.nm{flex:1;font-weight:700}.mini{color:var(--mut);font-size:14px}.pt{font-weight:900;font-size:20px;color:var(--co);min-width:48px;text-align:left;direction:ltr}
+.cut{border-top:3px dashed var(--or);margin:12px 0;padding-top:6px;font-weight:700;color:var(--bad);font-size:14px}
+.d{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:2px 24px;padding:4px 14px 14px}.d div{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:6px 0;font-size:15px}.d b{direction:ltr}
+.f{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px}.f label{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+input,select{font:700 16px Rubik;padding:9px;border:1.5px solid #a89a86;border-radius:9px;background:#fff;color:var(--ink);min-height:42px;max-width:100%}.f input{width:96px;text-align:center}.f input[type=time]{width:122px}
+input[type=checkbox]{width:26px!important;height:26px;min-height:0;accent-color:var(--co)}
+.ex{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:14px}.ex label{display:grid;gap:4px;font-size:14px}.ex .w{flex:1;min-width:160px}
+.li{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin-bottom:6px}.li span{flex:1}
+#pic{display:block;width:100%;max-width:440px;border-radius:14px;border:1px solid var(--line)}
+#msg{position:fixed;bottom:14px;right:14px;left:14px;max-width:520px;margin:auto;background:var(--ink);color:#fff;padding:14px 18px;border-radius:12px;font-weight:700;display:none}#msg.bad{background:var(--bad)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><div class="in"><h1 id="h">תחרות ינואר</h1><p id="state" aria-live="polite">טוען…</p>
+<nav role="tablist"><button role="tab" data-t="now" aria-selected="true">מצב התחרות</button><button role="tab" data-t="pic" aria-selected="false">תמונת הבוקר</button><button role="tab" data-t="ex" aria-selected="false">חריגים</button><button role="tab" data-t="set" aria-selected="false">הגדרות</button></nav></div></header>
+<main class="in">
+<section id="now" class="on"><div class="bar"><button class="b p" id="ref">עדכון עכשיו</button><button class="b" id="try"></button></div><div id="tryn" class="note warn" hidden>ככה זה היה נראה בדצמבר. זה רק לניסיון, זו לא התחרות.</div><div id="prob"></div><div id="tbl"></div></section>
+<section id="pic-s"><div class="note" id="sendn"></div><img id="pic" alt="תמונת הטופ 20 שנשלחת לקבוצה" hidden><p id="nopic" class="note" hidden>עוד אין לאף אחד נקודות, אז אין מה לשלוח.</p></section>
+<section id="ex"><h2>להוסיף חריג</h2><form class="ex" id="exf"><label>תאריך<input type="date" name="date" required></label><label class="w">נציג<select name="rep" required></select></label><label>מה<select name="kind"><option value="skip">לא לספור את היום</option><option value="points">להוסיף או להוריד נקודות</option></select></label><label id="ptl" hidden>נקודות<input type="number" name="points" step="1" placeholder="-5" style="width:100px"></label><label class="w">הערה<input name="note" maxlength="200" placeholder="חצי יום, הדרכה…"></label><button class="b p">הוספה</button></form><h2>מה כבר רשום</h2><div id="exl"></div></section>
+<section id="set"><form id="sf"><h2>הודעת הבוקר</h2><div class="f"><label>לשלוח לקבוצה כל בוקר<input type="checkbox" name="send"></label><label>שעת שליחה<input type="time" name="time" min="08:00" max="19:00" required></label></div>
+<h2>נקודות על מכירות</h2><div class="f" data-g="a"></div><h2>שיחות ואיחורים</h2><div class="f" data-g="b"></div><h2>תוספת התקנות בסוף</h2><div class="f" data-g="c"></div>
+<p class="note warn" style="margin-top:16px">שינוי בניקוד משנה את הטבלה של כל החודש. אם כבר שלחת לנציגים את תמונת הנקודות, היא לא תתאים.</p><button class="b p">שמירה</button></form><div id="al"></div></section>
+</main>
+<div id="msg" role="status"></div>
+<script>
+const $=(s)=>document.querySelector(s),base=location.pathname.replace(/\/$/,'');let D=null,trial=false;
+const esc=(s)=>String(s??'').replace(/[&<>"']/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let mt;const say=(t,bad)=>{const m=$('#msg');m.textContent=t;m.className=bad?'bad':'';m.style.display='block';clearTimeout(mt);mt=setTimeout(()=>m.style.display='none',bad?7000:3000)};
+async function api(p,body){const r=await fetch(base+p,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});let j;try{j=await r.json()}catch{throw new Error('השרת לא ענה, לנסות שוב בעוד רגע')}if(!r.ok)throw new Error(j.error||'משהו השתבש');return j}
+async function busy(btn,fn,ok){if(btn)btn.disabled=true;try{await fn();if(ok)say(ok)}catch(e){say(e.message,true)}finally{if(btn)btn.disabled=false}}
+const dm=(k)=>{const[,m,d]=k.split('-');return`${+d}.${+m}`};
+// [group, field, text, scale, step] : minus rules are typed as "how much comes off", percents as whole numbers
+const F=[['a','bundle','באנדל שהותקן',1,1],['a','single','אינטרנט בלבד או טלוויזיה בלבד',1,1],['a','line','קו סלולר פעיל',1,.5],['b','highMin','יעד שיחות ביום (דקות)',1,1],['b','talkHigh','נקודות למי שעבר את היעד',1,1],['b','lowMin','מינימום שיחות ביום (דקות)',1,1],['b','talkLow','כמה יורד מתחת למינימום',-1,1],['b','lateAfter','איחור: שיחה ראשונה אחרי',0,0],['b','late','כמה יורד על איחור',-1,1],['c','pctHigh','תוספת מעל כמה % התקנות',100,1],['c','pctLow','ירידה מתחת לכמה % התקנות',100,1],['c','adj','גודל התוספת או הירידה ב-%',100,1],['c','minBundles','מינימום באנדלים לתוספת',1,1]];
+for(const[g,k,t,m,st]of F)$(`[data-g=${g}]`).insertAdjacentHTML('beforeend',`<label>${t}<input name="${k}" ${m?`type="number" min="0" step="${st}"`:'type="time"'} required></label>`);
+function draw(forms=true){
+  const r=D.result,today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Jerusalem'});
+  $('#state').textContent=(today<D.month+'-01'?`מתחילה ב-${dm(D.month+'-01')}`:today<=D.final?`פעילה, ההגרלה ב-${dm(D.final)}`:'הסתיימה')+` · עודכן ${r.at}`;
+  $('#try').textContent=trial?'חזרה לתחרות':'ניסיון על דצמבר';$('#tryn').hidden=!trial;$('#ref').hidden=trial;
+  $('#prob').innerHTML=r.problems.length?`<details class="note warn"><summary><b>${r.problems.length} דברים לבדיקה</b></summary><ul>${r.problems.map(p=>`<li>${esc(p)}</li>`).join('')}</ul></details>`:'';
+  $('#tbl').innerHTML=r.table.map((x,i)=>{const det=[['באנדלים שהותקנו',x.bundles],['אינטרנט / טלוויזיה בלבד',x.singles],['מחכים להתקנה',x.waiting],['בוטלו',x.cancelled],['קווים פעילים',x.lines],['קווים שנמכרו',x.linesSold],['נקודות ממכירות',x.sales],['ימים מעל היעד',x.high],['ימים מתחת למינימום',x.low],['איחורים',x.late],['נקודות משיחות ואיחורים',x.daily],['חריגים',x.manual],['אחוז התקנות',x.pct===null?'אין':Math.round(x.pct*100)+'%'],['תוספת התקנות',x.adj]];
+    return(i===20?'<p class="cut">מכאן ומטה לא נכנסים להגרלה כרגע</p>':'')+`<details class="r ${i<20?'top':''} ${i?'':'first'}"><summary><span class="pl">${x.place}</span><span class="nm">${esc(x.name)}<br><span class="mini">${x.bundles+x.singles} התקנות, ${x.lines} קווים</span></span><span class="pt">${x.total}</span></summary><div class="d">${det.map(([a,b])=>`<div><span>${a}</span><b>${esc(b)}</b></div>`).join('')}</div></details>`}).join('');
+  const on=D.mode==='live';$('#sendn').innerHTML=(on?`התמונה נשלחת לקבוצה בימים ראשון עד חמישי ב-${esc(D.time)}.`:'השליחה לקבוצה כבויה.')+(D.sent.length?` <br><span class="mini">שליחה אחרונה: ${esc(dm(D.sent[0][0]))}, ${/^sent/.test(D.sent[0][1])?'נשלח':'לא נשלח, לבדוק'}</span>`:'');
+  const has=r.table.some(x=>x.total>0);$('#pic').hidden=!has;$('#nopic').hidden=has;if(has&&$('#pic-s').classList.contains('on'))pic();
+  if(trial||!forms)return;
+  const opt='<option value="">בחירה…</option>'+[...r.reps].sort((a,b)=>a.localeCompare(b,'he')).map(n=>`<option>${esc(n)}</option>`).join('');$('#exf').rep.innerHTML=opt;
+  $('#exl').innerHTML=r.exceptions.length?r.exceptions.map((e,i)=>`<div class="li"><span><b>${esc(e.cells[1])}</b> · ${esc(e.cells[0])} · ${esc(e.cells[2])} ${esc(e.cells[3])}<br><span class="mini">${esc(e.cells[4])}</span></span><button class="b" data-x="${i}">מחיקה</button></div>`).join(''):'<p class="note">אין חריגים.</p>';
+  const f=$('#sf');f.send.checked=on;f.send.disabled=!D.canSend;f.time.value=D.time;for(const[,k,,m]of F)f[k].value=m?Math.round(D.rules[k]*m*100)/100:D.rules[k];
+  $('#al').innerHTML='<h2>שמות שהמערכת לא זיהתה</h2>'+(r.unknown.length?r.unknown.map((n,i)=>`<div class="li"><span><b>${esc(n)}</b></span><select data-a="${i}" aria-label="מי זה ${esc(n)}">${opt}</select></div>`).join(''):'<p class="note">כל השמות זוהו.</p>');
+}
+const pic=()=>{$('#pic').src=`${base}/picture.png?${trial?'month='+prev()+'&':''}t=${Date.now()}`};
+const prev=()=>{const[y,m]=D.month.split('-').map(Number);return m===1?`${y-1}-12`:`${y}-${String(m-1).padStart(2,'0')}`};
+const load=async(forms)=>{D=await api('/data'+(trial?'?month='+prev():''));draw(forms)};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.setAttribute('aria-selected',x===b));document.querySelectorAll('section').forEach(s=>s.classList.remove('on'));$(b.dataset.t==='pic'?'#pic-s':'#'+b.dataset.t).classList.add('on');if(b.dataset.t==='pic'&&D&&!$('#pic').hidden)pic()});
+$('#ref').onclick=(e)=>busy(e.target,async()=>{D=await api('/refresh',{});draw()},'עודכן');
+$('#try').onclick=(e)=>busy(e.target,async()=>{trial=!trial;try{await load()}catch(x){trial=!trial;throw x}});
+$('#exf').kind.onchange=(e)=>{$('#ptl').hidden=e.target.value==='skip'};
+$('#exf').onsubmit=(e)=>{e.preventDefault();const f=e.target;busy(f.querySelector('button'),async()=>{D=await api('/exception',{date:f.date.value,rep:f.rep.value,kind:f.kind.value,points:Number(f.points.value),note:f.note.value});trial=false;f.reset();$('#ptl').hidden=true;draw()},'נוסף')};
+$('#exl').onclick=(e)=>{const i=e.target.dataset.x;if(i===undefined)return;const x=D.result.exceptions[i];if(confirm(`למחוק את החריג של ${x.cells[1]}?`))busy(e.target,async()=>{D=await api('/exception-remove',x);draw()},'נמחק')};
+$('#sf').onsubmit=(e)=>{e.preventDefault();const f=e.target,rules={};for(const[,k,,m]of F)rules[k]=m?Math.round(Number(f[k].value)/m*10000)/10000||0:f[k].value;const b={rules,time:f.time.value};if(D.canSend)b.send=f.send.checked;busy(f.querySelector('button'),async()=>{D=await api('/settings',b);trial=false;draw()},'נשמר')};
+$('#al').onchange=(e)=>{const i=e.target.dataset.a;if(i===undefined||!e.target.value)return;busy(e.target,async()=>{D=await api('/settings',{alias:{from:D.result.unknown[i],to:e.target.value}});draw()},'נשמר')};
+busy(null,load);setInterval(()=>{if(!document.hidden&&!trial&&D)load(false).catch(()=>{})},120000);
+</script>
+</body>
+</html>

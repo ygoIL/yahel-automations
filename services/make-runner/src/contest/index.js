@@ -13,23 +13,27 @@
 //   Sun–Thu: talk over 2:30 +2, under 1:45 −2, first call after 9:50 −2. A day with no calls is a day off.
 //   From FINAL day: over 90% of the month's sales installed (5+ bundles) +10% of the sales points, under 75% −10%.
 // CONTEST_MODE: off (default) | dry (computes, writes nothing) | board (writes the sheet tab)
-//             | live (board + the morning message to the reps' group + problems to the owner).
+//             | live (board + the morning picture of the top 20 to the reps' group + problems to the owner).
+// Settings changed on the management page (page.js) are kept in SETTINGS and win over the defaults and the env.
 const store = require('../store');
 const dates = require('../dates');
 
 const E = process.env;
 const TZ = 'Asia/Jerusalem';
 const MN = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+const WD = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const P = { bundle: 10, single: 5, line: 2, talkHigh: 2, talkLow: -2, late: -2, highMin: 150, lowMin: 105, lateAfter: '09:50', pctHigh: 0.9, pctLow: 0.75, adj: 0.1, minBundles: 5 };
 const TOP = 20;
 const MIN_REPS = 10; // fewer reps with calls than this = holiday or the dialer was down: the day is not scored
 const LATE_MIN = 60;
-const GREEN = 'jobs/contest-green', SENT = 'jobs/contest-sent', LOG = 'jobs/contest-log';
+const SETTINGS = 'contest/settings', LAST = 'contest/last', PLACES = 'contest/places', GREEN = 'jobs/contest-green', SENT = 'jobs/contest-sent', LOG = 'jobs/contest-log';
 
-const mode = () => (E.CONTEST_MODE || 'off').toLowerCase();
+const settings = () => store.load(SETTINGS, {});
+const rules = () => ({ ...P, ...(settings().rules || {}) });
+const mode = () => { const m = (E.CONTEST_MODE || 'off').toLowerCase(); return m === 'live' && settings().send === false ? 'board' : m; };
 const MONTH = () => E.CONTEST_MONTH || '2027-01';
 const FINAL = () => E.CONTEST_FINAL || '2027-02-07';
-const TIME = () => E.CONTEST_TIME || '10:00';
+const TIME = () => settings().time || E.CONTEST_TIME || '10:00';
 const SHEET = () => E.CONTEST_SHEET_ID || E.REPSTATUS_SHEET_ID || '12NkSDD2emzTYb4n5Zt5P9aLdEcgtrIGelZCKRoU7dZI';
 const CELL = () => E.CONTEST_CELL_SHEET_ID || '1Y_qRBGCrUhOBH6iVbUFKaKhQ_WebXWX9ClVB7WLWtUg';
 const TAB = () => E.CONTEST_TAB || 'תחרות';
@@ -160,7 +164,7 @@ function parseExceptions(rows, resolve, month) {
 }
 
 // ---- points (pure) ----
-function score({ reps, deals, lines, days, exceptions, aliases = {}, agentAliases = {}, month, final }) {
+function score({ reps, deals, lines, days, exceptions, aliases = {}, agentAliases = {}, month, final, rules: R = P }) {
   const problems = []; const unknown = new Set();
   const row = new Map(reps.map((r) => [r.name, { name: r.name, bundles: 0, singles: 0, waiting: 0, bundlesSold: 0, cancelled: 0, sold: 0, installed: 0, lines: 0, linesSold: 0, high: 0, low: 0, late: 0, manual: 0 }]));
   const res = resolver(reps, aliases);
@@ -181,27 +185,27 @@ function score({ reps, deals, lines, days, exceptions, aliases = {}, agentAliase
     for (const r of reps) {
       const a = (d.agents || {})[map.get(r.name)]; if (!a || exceptions.ignore.has(`${d.date}|${r.name}`)) continue;
       const x = row.get(r.name);
-      if (a.talkMinutes > P.highMin) x.high++; else if (a.talkMinutes < P.lowMin) x.low++;
-      if (a.first > P.lateAfter) x.late++;
+      if (a.talkMinutes > R.highMin) x.high++; else if (a.talkMinutes < R.lowMin) x.low++;
+      if (a.first > R.lateAfter) x.late++;
     }
   }
   for (const x of row.values()) {
     x.manual = exceptions.points[x.name] || 0;
-    x.sales = x.bundles * P.bundle + x.singles * P.single + x.lines * P.line;
-    x.daily = x.high * P.talkHigh + x.low * P.talkLow + x.late * P.late;
+    x.sales = x.bundles * R.bundle + x.singles * R.single + x.lines * R.line;
+    x.daily = x.high * R.talkHigh + x.low * R.talkLow + x.late * R.late;
     x.pct = x.sold ? x.installed / x.sold : null;
     x.adj = 0;
-    if (final && x.pct !== null) { if (x.pct > P.pctHigh && x.bundlesSold >= P.minBundles) x.adj = Math.round(x.sales * P.adj); else if (x.pct < P.pctLow) x.adj = -Math.round(x.sales * P.adj); }
+    if (final && x.pct !== null) { if (x.pct > R.pctHigh && x.bundlesSold >= R.minBundles) x.adj = Math.round(x.sales * R.adj); else if (x.pct < R.pctLow) x.adj = -Math.round(x.sales * R.adj); }
     x.total = x.sales + x.daily + x.adj + x.manual;
   }
   const table = [...row.values()].sort((a, b) => b.total - a.total || b.bundles - a.bundles || (b.pct || 0) - (a.pct || 0) || a.name.localeCompare(b.name)).map((x, i) => ({ place: i + 1, ...x }));
   if (unknown.size) problems.push(`שמות שלא זוהו (לא קיבלו נקודות): ${[...unknown].join(', ')}`);
   if (days.length && noCalls.length) problems.push(`לא נמצאו בחייגן: ${noCalls.join(', ')}`);
-  return { table, problems };
+  return { table, problems, unknown: [...unknown] };
 }
 
 function boardRows(table, problems, at, final) {
-  const head = ['מקום', 'נציג', 'נקודות', 'באנדלים שהותקנו', 'רק אינטרנט / טלוויזיה שהותקנו', 'מחכים להתקנה', 'קווים פעילים', 'קווים שנמכרו', 'נקודות מכירה', 'ימים מעל 2:30', 'ימים מתחת ל-1:45', 'איחורים', 'נקודות יומיות', 'חריגים', 'בוטלו', 'אחוז הותקנו', 'תוספת התקנות'];
+  const head = ['מקום', 'נציג', 'נקודות', 'באנדלים שהותקנו', 'רק אינטרנט / טלוויזיה שהותקנו', 'מחכים להתקנה', 'קווים פעילים', 'קווים שנמכרו', 'נקודות מכירה', 'ימים עם שיחות מעל היעד', 'ימים מתחת למינימום', 'איחורים', 'נקודות יומיות', 'חריגים', 'בוטלו', 'אחוז הותקנו', 'תוספת התקנות'];
   const L = [[`עודכן ${at}${final ? ' | סופי, כולל תוספת התקנות' : ' | תוספת ההתקנות תיכנס בסוף'}`], head];
   for (const x of table) L.push([x.place, x.name, x.total, x.bundles, x.singles, x.waiting, x.lines, x.linesSold, x.sales, x.high, x.low, x.late, x.daily, x.manual, x.cancelled, x.pct === null ? '' : `${Math.round(x.pct * 100)}%`, x.adj]);
   if (problems.length) L.push([], ['לבדיקה:'], ...problems.map((p) => [p]));
@@ -213,6 +217,17 @@ function message(table, month, final) {
   const L = [`${final ? 'הטבלה הסופית של' : 'בוקר טוב, הטבלה של'} תחרות ${MN[Number(month.slice(5)) - 1]}:`, '', ...top.map((x) => `${x.place}. ${disp[x.name]} ${x.total}`)];
   if (!final && top.length === TOP) L.push('', `כדי להיכנס לטופ ${TOP} צריך כרגע יותר מ-${top[TOP - 1].total} נקודות. יאללה 💪`);
   return L.join('\n');
+}
+
+// What the morning picture shows (null = nobody has points yet). prev = { name: place } of the last picture that was sent.
+function cardData(table, month, final, now, prev) {
+  const top = table.filter((x) => x.total > 0).slice(0, TOP); if (!top.length) return null;
+  const disp = require('../dialer/talkpace').firstNames(top.map((x) => x.name)); const p = dates.parts(now, TZ);
+  return {
+    title: ['תחרות', MN[Number(month.slice(5)) - 1]], sub: `${final ? 'הטבלה הסופית' : 'הטופ 20'}, יום ${WD[p.wd]} ${p.D}.${p.M}`,
+    rows: top.map((x) => ({ place: x.place, name: disp[x.name], points: x.total, move: prev && prev[x.name] ? prev[x.name] - x.place : null })),
+    foot: !final && top.length === TOP ? `כדי להיכנס לטופ ${TOP} צריך יותר מ-${top[TOP - 1].total} נקודות` : '',
+  };
 }
 
 // ---- reading and writing ----
@@ -251,22 +266,37 @@ async function callDays(fetchDays, from, to) {
   throw new Error('חייגן: לא כל הימים חושבו, ננסה שוב בריצה הבאה');
 }
 
+// The picture goes by link through the gateway's Green API passthrough. The link is random and only the last files are kept.
+async function sendPicture(chatId, png, caption) {
+  if (!E.RAILWAY_PUBLIC_DOMAIN) return { ok: false, sure: true, error: 'אין כתובת ציבורית' };
+  const name = `contest-${require('crypto').randomBytes(16).toString('hex')}.png`; store.saveFile(name, png);
+  store.listFiles().filter((f) => /^contest-[0-9a-f]{32}\.png$/.test(f.name)).slice(5).forEach((f) => { try { require('fs').unlinkSync(require('path').join(store.DIR, 'files', f.name)); } catch { /* next time */ } });
+  const gw = (E.WA_GATEWAY_URL || 'https://wa-gateway-production-3ddb70bf.up.railway.app').replace(/\/$/, '');
+  try {
+    const r = await fetch(`${gw}/green/sendFileByUrl?key=${encodeURIComponent(E.GATEWAY_KEY || '')}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chatId, urlFile: `https://${E.RAILWAY_PUBLIC_DOMAIN}/contest/img/${name}`, fileName: 'contest.png', caption }), signal: AbortSignal.timeout(90000) });
+    const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch { /* not json */ }
+    return r.status === 200 && j && j.idMessage ? { ok: true, idMessage: j.idMessage } : { ok: false, sure: true, error: `wa-gateway ${r.status}: ${t.slice(0, 200)}` };
+  } catch (e) { return { ok: false, sure: false, error: String(e.message || e).slice(0, 200) }; } // no answer: it may have gone out
+}
+
 // write = the sheet tab, send = WhatsApp. Both off = dry.
 async function run({ write = false, send = false, month = MONTH(), final, now = new Date(), deps = {} } = {}) {
   const sheets = deps.sheets || require('../google').sheets; const today = dayKey(now);
   if (final === undefined) final = today >= FINAL();
   const data = await readAll(sheets, month); const reps = parseReps(data.targets); const problems = [];
   let aliases = {}; try { aliases = JSON.parse(E.CONTEST_ALIASES || '{}'); } catch { problems.push('CONTEST_ALIASES לא תקין'); }
+  aliases = { ...aliases, ...(settings().aliases || {}) };
   let ag = {}; try { ag = JSON.parse(E.REPSTATUS_ALIASES || '{}'); } catch { /* ignore */ }
   const p = parseDeals(data.tabs, month); const li = parseLines(data.cell, month); const ex = parseExceptions(data.exc, resolver(reps, aliases), month);
   const green = store.load(GREEN, {}); const was = (green[month] = green[month] || {});
   for (const d of p.deals) { if (d.installed) was[d.key] = 1; d.wasGreen = !!was[d.key]; }
   store.save(GREEN, green);
   const days = await callDays(deps.days || require('../dialer/attendance').days, `${month}-01`, minKey(addDays(today, -1), monthEnd(month)));
-  const s = score({ reps, deals: p.deals, lines: li.lines, days, exceptions: ex, aliases, agentAliases: { ...require('../dialer/repstatus').BUILTIN_ALIASES, ...ag }, month, final });
+  const s = score({ reps, deals: p.deals, lines: li.lines, days, exceptions: ex, aliases, agentAliases: { ...require('../dialer/repstatus').BUILTIN_ALIASES, ...ag }, month, final, rules: rules() });
   problems.push(...p.problems, ...li.problems, ...ex.problems, ...s.problems);
   const pt = dates.parts(now, TZ); const at = `${pad(pt.D)}/${pad(pt.M)} ${pad(pt.h)}:${pad(pt.m)}`;
-  const res = { status: 'done', month, final, at, table: s.table, problems, message: message(s.table, month, final), wrote: false, group: null };
+  const res = { status: 'done', month, final, at, table: s.table, problems, unknown: s.unknown, reps: reps.map((x) => x.name), exceptions: data.exc.map((x, i) => ({ row: i + 1, cells: Array.from({ length: 5 }, (_, j) => norm(x[j])) })).slice(1).filter((x) => x.cells.some(Boolean)), message: message(s.table, month, final), wrote: false, group: null };
+  if (month === MONTH()) store.save(LAST, res);
   if (write) { await writeBoard(sheets, data.titles, boardRows(s.table, problems, at, final)); res.wrote = true; }
   if (send && res.message) {
     const sent = store.load(SENT, {});
@@ -274,7 +304,12 @@ async function run({ write = false, send = false, month = MONTH(), final, now = 
     else {
       sent[today] = `sending ${at}`; store.save(SENT, sent); // before the try: a restart never sends twice
       const wa = deps.send || require('../dialer/talkpace').sendWithRetry;
-      const g = await wa({ chatId: E.CONTEST_GROUP || E.TALKPACE_GROUP || '120363403845988381@g.us', message: res.message });
+      const chatId = E.CONTEST_GROUP || E.TALKPACE_GROUP || '120363403845988381@g.us';
+      const places = store.load(PLACES, {}); let g = { ok: false, sure: true };
+      try { const png = require('./card').png(cardData(s.table, month, final, now, places.month === month ? places.of : null)); g = await (deps.picture || sendPicture)(chatId, png, final ? 'זו הטבלה הסופית של התחרות 👇' : 'בוקר טוב, זה מצב התחרות הבוקר. יאללה 💪'); } catch (e) { g.error = String(e.message || e).slice(0, 200); }
+      if (!g.ok) problems.push(`התמונה לא נשלחה (${g.error})${g.sure ? ', נשלח טקסט במקומה' : ', לבדוק בקבוצה אם הגיעה'}`);
+      if (!g.ok && g.sure) g = await wa({ chatId, message: res.message });
+      if (g.ok) store.save(PLACES, { month, day: today, of: Object.fromEntries(s.table.map((x) => [x.name, x.place])) });
       res.group = g.ok ? 'sent' : `failed: ${g.error}`; sent[today] = `${res.group} ${at}`; store.save(SENT, sent);
       const owner = E.CONTEST_OWNER || E.TALKPACE_OWNER || E.DEDUPE_ALERT_PHONE;
       if (owner && (problems.length || !g.ok)) await wa({ phone: owner, message: [`תחרות, לבדיקה:`, ...(g.ok ? [] : ['ההודעה לקבוצה לא נשלחה']), ...problems].join('\n') });
@@ -307,4 +342,4 @@ function start(logFn = (o) => console.log(JSON.stringify(o))) {
 }
 const status = () => ({ mode: mode(), month: MONTH(), final: FINAL(), time: TIME(), tab: TAB(), sent: store.load(SENT, {}), log: store.load(LOG, []).slice(0, 5) });
 
-module.exports = { run, start, status, score, parseDeals, parseLines, parseShortDay, parseExceptions, parseReps, resolver, product, parseDay, message, boardRows, sendDue, callDays, P };
+module.exports = { cardData, settings, rules, mode, MONTH, FINAL, TIME, SHEET, EXC_TAB, EXC_HEAD, SETTINGS, LAST, PLACES, run, start, status, score, parseDeals, parseLines, parseShortDay, parseExceptions, parseReps, resolver, product, parseDay, message, boardRows, sendDue, callDays, P };
