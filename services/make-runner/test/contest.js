@@ -38,7 +38,7 @@ const B = 'יס וסיב יס';
   const names = Array.from({ length: 12 }, (_, i) => `נציג${i} כהן${i}`); const reps = names.map((name) => ({ name }));
   const ag = (o = {}) => Object.fromEntries(names.map((n) => [n, { first: '09:10', talkMinutes: 120, ...(o[n] || {}) }]));
   const [a, b, c] = names; const D = (rep, kind, installed, n) => Array.from({ length: n }, () => ({ rep, kind, installed, cancelled: false }));
-  const deals = [...D(a, 'bundle', true, 10), ...D(b, 'bundle', false, 2), ...D(c, 'single', true, 1), { rep: a, kind: 'bundle', cancelled: true }];
+  const deals = [...D(a, 'bundle', true, 10), ...D(b, 'bundle', false, 2), ...D(b, 'bundle', true, 2), ...D(c, 'single', true, 1), { rep: a, kind: 'bundle', cancelled: true, wasGreen: true }, { rep: a, kind: 'bundle', cancelled: true }, { rep: c, kind: 'bundle', cancelled: true }];
   const days = [
     { date: '2027-01-03', agents: ag({ [a]: { talkMinutes: 151 }, [b]: { talkMinutes: 104, first: '09:51' }, [c]: { talkMinutes: 150, first: '09:50' } }) },
     { date: '2027-01-04', agents: { [a]: { first: '12:00', talkMinutes: 10 } } }, // the dialer was down: not scored
@@ -49,7 +49,7 @@ const B = 'יס וסיב יס';
   assert.strictEqual(ex.problems.length, 1);
   const go = (final) => { const s = K.score({ reps, deals, lines: [{ rep: a, active: 3, sold: 5 }], days, exceptions: ex, month: '2027-01', final }); return { s, of: (n) => s.table.find((x) => x.name === n) }; };
   const x = go(false); assert.strictEqual(x.of(a).total, 100 + 6 + 2); assert.strictEqual(x.of(b).total, 20 - 4); assert.strictEqual(x.of(c).total, 5 + 3); assert.strictEqual(x.s.table[0].name, a);
-  const f = go(true); assert.strictEqual(f.of(a).adj, 11, '10 of 11 sold = 91%'); assert.strictEqual(f.of(b).adj, -2); assert.strictEqual(f.of(c).adj, 0, 'fewer than 5 bundles');
+  const f = go(true); assert.strictEqual(f.of(a).adj, 11, '10 of 11 = 91%: a cancelled deal that was never installed is not counted'); assert.strictEqual(f.of(b).adj, -2); assert.strictEqual(f.of(c).adj, 0, 'fewer than 5 bundles');
   const msg = K.message(x.s.table, '2027-01', false); assert.ok(msg.includes('1. נציג0 108')); assert.ok(!/%|כדור/.test(msg));
 }
 { // when it talks: Sun–Thu in the month, then only the final day
@@ -64,7 +64,7 @@ const B = 'יס וסיב יס';
     return { body: { sheets: ['יעדים', 'ינואר 2027'].map((title) => ({ properties: { title } })) } };
   };
   const out = []; const deps = { sheets, days: async () => ({ ok: true, days: [], incomplete: [] }), send: async (m) => { out.push(m); return { ok: true }; } }; const now = new Date('2027-01-05T08:05:00Z');
-  const d = await K.run({ deps, now }); assert.strictEqual(d.table[0].total, 14); assert.ok(!calls.some((c) => c.method)); assert.strictEqual(out.length, 0);
+  const d = await K.run({ deps, now }); assert.strictEqual(d.table[0].total, 14); assert.deepStrictEqual(Object.keys(require('../src/store').load('jobs/contest-green', {})['2027-01']), ['1|bundle']); assert.ok(!calls.some((c) => c.method)); assert.strictEqual(out.length, 0);
   await K.run({ deps, now, write: true, send: true }); assert.strictEqual(calls.filter((c) => c.method).length, 3); assert.strictEqual(out.filter((m) => m.chatId).length, 1);
   await K.run({ deps, now, send: true }); assert.strictEqual(out.filter((m) => m.chatId).length, 1);
   console.log('contest: ok');

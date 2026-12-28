@@ -157,7 +157,7 @@ Each lead is also added to the managers' Google Sheet (`sheet.js`), where they p
 Marks → Meta (Conversions API for CRM): off until `FB_CRM_DATASET_ID` is set (optional `FB_CRM_TOKEN`, otherwise `FB_LEADS_TOKEN`). Two events by lead id only: `Lead`, and `Interview scheduled` for the statuses `תואם` / `תואם ולא הגיע`. Rejections, reasons and personal details are never sent.
 
 ## Sales contest (`src/contest/`)
-Points per rep, computed every 30 minutes from the sales report (green = installed, red = cancelled), the cellular report (column `פעיל`) and the dialer (talk time, first call). Rules: head of `src/contest/index.js`.
+Points per rep, computed every 30 minutes from the sales report (green = installed and only then it scores, red = cancelled: takes back the points of a deal that was green), the cellular report (column `פעיל`) and the dialer (talk time, first call). Rules: head of `src/contest/index.js`.
 `CONTEST_MODE` = `off` (default) / `dry` / `board` (writes the tab `תחרות`) / `live` (board + a message to the reps' group Sun–Thu at `CONTEST_TIME`, default 10:00, and problems to the owner). `CONTEST_MONTH` (2027-01), `CONTEST_FINAL` (2027-02-07, installs join the points), `CONTEST_ALIASES` (JSON `{"short name":"name in יעדים"}`).
 Tab `תחרות – חריגים`: date, rep, `לא לספור` (half day, training) or points to add / take off.
 `GET /admin/contest` – status; `POST /admin/contest` – dry run (`&write=1`, `&send=1`, `&month=2026-12`, `&final=1`).
