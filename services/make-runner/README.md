@@ -155,3 +155,9 @@ Railway variables: `FB_LEADS_TOKEN` (Meta token with `leads_retrieval`; without 
 `GET /admin/recruit-leads` – status; `POST` – dry run, `?dry=0` sends, `?test=1` sends one test message to each phone. Three failed reads in a row → one alert a day to the first phone.
 Each lead is also added to the managers' Google Sheet (`sheet.js`), where they pick a status. The sheet is shared with the service account; columns are found by header and rows by `מזהה ליד`, and nothing the managers typed is written over. Optional: `RECRUIT_SHEET_ID`, `RECRUIT_SHEET_TAB`, `RECRUIT_SHEET_MODE=off`. A sheet error shows in the status (`sheet`) and never holds back a WhatsApp.
 Marks → Meta (Conversions API for CRM): off until `FB_CRM_DATASET_ID` is set (optional `FB_CRM_TOKEN`, otherwise `FB_LEADS_TOKEN`). Two events by lead id only: `Lead`, and `Interview scheduled` for the statuses `תואם` / `תואם ולא הגיע`. Rejections, reasons and personal details are never sent.
+
+## Sales contest (`src/contest/`)
+Points per rep, computed every 30 minutes from the sales report (green = installed, red = cancelled), the cellular report (column `פעיל`) and the dialer (talk time, first call). Rules: head of `src/contest/index.js`.
+`CONTEST_MODE` = `off` (default) / `dry` / `board` (writes the tab `תחרות`) / `live` (board + a message to the reps' group Sun–Thu at `CONTEST_TIME`, default 10:00, and problems to the owner). `CONTEST_MONTH` (2027-01), `CONTEST_FINAL` (2027-02-07, installs join the points), `CONTEST_ALIASES` (JSON `{"short name":"name in יעדים"}`).
+Tab `תחרות – חריגים`: date, rep, `לא לספור` (half day, training) or points to add / take off.
+`GET /admin/contest` – status; `POST /admin/contest` – dry run (`&write=1`, `&send=1`, `&month=2026-12`, `&final=1`).
