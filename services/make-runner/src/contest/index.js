@@ -7,7 +7,9 @@
 //             Only activated lines score, by SALE date; the number grows as the managers update that sheet.
 //  * calls  – dialer/attendance: talk time and first call per rep per day.
 //  * manual – tab EXC_TAB (date, rep, what, points, note): a day to ignore, or points to add / take off.
-// Points: internet + TV 10, one of them 5, activated cellular line 2, a cancelled deal 0.
+// Points: an INSTALLED (green) internet + TV deal 10, one of them 5, an activated cellular line 2.
+//   Red = cancelled: a deal that was green before loses its points; one that was never installed changes nothing,
+//   not even the installed share. What was once green is remembered in GREEN.
 //   Sun–Thu: talk over 2:30 +2, under 1:45 −2, first call after 9:50 −2. A day with no calls is a day off.
 //   From FINAL day: over 90% of the month's sales installed (5+ bundles) +10% of the sales points, under 75% −10%.
 // CONTEST_MODE: off (default) | dry (computes, writes nothing) | board (writes the sheet tab)
@@ -22,7 +24,7 @@ const P = { bundle: 10, single: 5, line: 2, talkHigh: 2, talkLow: -2, late: -2, 
 const TOP = 20;
 const MIN_REPS = 10; // fewer reps with calls than this = holiday or the dialer was down: the day is not scored
 const LATE_MIN = 60;
-const SENT = 'jobs/contest-sent', LOG = 'jobs/contest-log';
+const GREEN = 'jobs/contest-green', SENT = 'jobs/contest-sent', LOG = 'jobs/contest-log';
 
 const mode = () => (E.CONTEST_MODE || 'off').toLowerCase();
 const MONTH = () => E.CONTEST_MONTH || '2027-01';
@@ -102,11 +104,11 @@ function parseDeals(tabs, month) {
       const where = `${t.title} שורה ${i + 1}`;
       if (!rep) { problems.push(`אין נציג: ${where}`); return; }
       const kind = product(r[cK]); if (!kind) { problems.push(`לא ברור מה נמכר: ${where}`); return; }
-      const d = { rep, kind, sale, num, cancelled: isRed((t.colors || [])[i]) || cancelledNote(r[cV]), installed: isGreen((t.colors || [])[i]), where };
-      const key = num ? `${num}|${kind}` : `${t.title}|${i}`; const ex = by.get(key);
+      const key = num ? `${num}|${kind}` : `${t.title}|${norm(r[cN])}|${sale}`; const c = (t.colors || [])[i]; const installed = isGreen(c);
+      const d = { key, rep, kind, sale, num, cancelled: isRed(c) || (!installed && cancelledNote(r[cV])), installed, where }; const ex = by.get(key);
       if (!ex) { by.set(key, d); return; }
       if (clean(ex.rep) !== clean(d.rep)) problems.push(`אותה עסקה אצל שני נציגים: ${ex.where}, ${where}`);
-      if (d.installed && !ex.installed) by.set(key, d); // the same deal in two month tabs counts once
+      if ((d.installed && !ex.installed) || (ex.cancelled && !d.cancelled)) by.set(key, d); // the same deal in two month tabs counts once
     });
   }
   return { deals: [...by.values()], problems };
@@ -160,13 +162,14 @@ function parseExceptions(rows, resolve, month) {
 // ---- points (pure) ----
 function score({ reps, deals, lines, days, exceptions, aliases = {}, agentAliases = {}, month, final }) {
   const problems = []; const unknown = new Set();
-  const row = new Map(reps.map((r) => [r.name, { name: r.name, bundles: 0, singles: 0, cancelled: 0, sold: 0, installed: 0, lines: 0, linesSold: 0, high: 0, low: 0, late: 0, manual: 0 }]));
+  const row = new Map(reps.map((r) => [r.name, { name: r.name, bundles: 0, singles: 0, waiting: 0, bundlesSold: 0, cancelled: 0, sold: 0, installed: 0, lines: 0, linesSold: 0, high: 0, low: 0, late: 0, manual: 0 }]));
   const res = resolver(reps, aliases);
   for (const d of deals) {
     const x = row.get(res(d.rep)); if (!x) { unknown.add(d.rep); continue; }
-    x.sold++; if (d.cancelled) { x.cancelled++; continue; }
-    if (d.kind === 'bundle') x.bundles++; else x.singles++;
-    if (d.installed) x.installed++;
+    if (d.cancelled) { x.cancelled++; if (d.wasGreen) x.sold++; continue; }
+    x.sold++; if (d.kind === 'bundle') x.bundlesSold++;
+    if (!d.installed) { x.waiting++; continue; }
+    x.installed++; if (d.kind === 'bundle') x.bundles++; else x.singles++;
   }
   for (const l of lines) { const x = row.get(res(l.rep)); if (x) { x.lines += l.active; x.linesSold += l.sold; } else unknown.add(l.rep); }
   const agentNames = [...new Set(days.flatMap((d) => Object.keys(d.agents || {})))];
@@ -188,7 +191,7 @@ function score({ reps, deals, lines, days, exceptions, aliases = {}, agentAliase
     x.daily = x.high * P.talkHigh + x.low * P.talkLow + x.late * P.late;
     x.pct = x.sold ? x.installed / x.sold : null;
     x.adj = 0;
-    if (final && x.pct !== null) { if (x.pct > P.pctHigh && x.bundles >= P.minBundles) x.adj = Math.round(x.sales * P.adj); else if (x.pct < P.pctLow) x.adj = -Math.round(x.sales * P.adj); }
+    if (final && x.pct !== null) { if (x.pct > P.pctHigh && x.bundlesSold >= P.minBundles) x.adj = Math.round(x.sales * P.adj); else if (x.pct < P.pctLow) x.adj = -Math.round(x.sales * P.adj); }
     x.total = x.sales + x.daily + x.adj + x.manual;
   }
   const table = [...row.values()].sort((a, b) => b.total - a.total || b.bundles - a.bundles || (b.pct || 0) - (a.pct || 0) || a.name.localeCompare(b.name)).map((x, i) => ({ place: i + 1, ...x }));
@@ -198,9 +201,9 @@ function score({ reps, deals, lines, days, exceptions, aliases = {}, agentAliase
 }
 
 function boardRows(table, problems, at, final) {
-  const head = ['מקום', 'נציג', 'נקודות', 'באנדלים', 'רק אינטרנט / טלוויזיה', 'קווים פעילים', 'קווים שנמכרו', 'נקודות מכירה', 'ימים מעל 2:30', 'ימים מתחת ל-1:45', 'איחורים', 'נקודות יומיות', 'חריגים', 'בוטלו', 'אחוז הותקנו', 'תוספת התקנות'];
-  const L = [[`עודכן ${at}${final ? ' | סופי, כולל התקנות' : ' | התקנות ייכנסו לניקוד בסוף'}`], head];
-  for (const x of table) L.push([x.place, x.name, x.total, x.bundles, x.singles, x.lines, x.linesSold, x.sales, x.high, x.low, x.late, x.daily, x.manual, x.cancelled, x.pct === null ? '' : `${Math.round(x.pct * 100)}%`, x.adj]);
+  const head = ['מקום', 'נציג', 'נקודות', 'באנדלים שהותקנו', 'רק אינטרנט / טלוויזיה שהותקנו', 'מחכים להתקנה', 'קווים פעילים', 'קווים שנמכרו', 'נקודות מכירה', 'ימים מעל 2:30', 'ימים מתחת ל-1:45', 'איחורים', 'נקודות יומיות', 'חריגים', 'בוטלו', 'אחוז הותקנו', 'תוספת התקנות'];
+  const L = [[`עודכן ${at}${final ? ' | סופי, כולל תוספת התקנות' : ' | תוספת ההתקנות תיכנס בסוף'}`], head];
+  for (const x of table) L.push([x.place, x.name, x.total, x.bundles, x.singles, x.waiting, x.lines, x.linesSold, x.sales, x.high, x.low, x.late, x.daily, x.manual, x.cancelled, x.pct === null ? '' : `${Math.round(x.pct * 100)}%`, x.adj]);
   if (problems.length) L.push([], ['לבדיקה:'], ...problems.map((p) => [p]));
   return L;
 }
@@ -237,7 +240,7 @@ async function writeBoard(sheets, titles, rows) {
   const id = SHEET(); const add = [TAB(), EXC_TAB()].filter((t) => !titles.includes(t));
   if (add.length) await sheets({ url: `/spreadsheets/${id}:batchUpdate`, method: 'POST', body: { requests: add.map((title) => ({ addSheet: { properties: { title, rightToLeft: true, gridProperties: { frozenRowCount: title === TAB() ? 2 : 1 } } } })) } });
   if (add.includes(EXC_TAB())) await sheets({ url: `/spreadsheets/${id}/values/${encodeURIComponent(rng(EXC_TAB(), 'A1'))}?valueInputOption=RAW`, method: 'PUT', body: { values: [EXC_HEAD] } });
-  const w = 16, h = 150; // one write, blanks included: the tab is never empty in between
+  const w = 17, h = 150; // one write, blanks included: the tab is never empty in between
   const values = Array.from({ length: Math.max(h, rows.length) }, (_, i) => Array.from({ length: w }, (_, j) => ((rows[i] || [])[j] ?? '')));
   await sheets({ url: `/spreadsheets/${id}/values/${encodeURIComponent(rng(TAB(), 'A1'))}?valueInputOption=RAW`, method: 'PUT', body: { values } });
 }
@@ -256,6 +259,9 @@ async function run({ write = false, send = false, month = MONTH(), final, now = 
   let aliases = {}; try { aliases = JSON.parse(E.CONTEST_ALIASES || '{}'); } catch { problems.push('CONTEST_ALIASES לא תקין'); }
   let ag = {}; try { ag = JSON.parse(E.REPSTATUS_ALIASES || '{}'); } catch { /* ignore */ }
   const p = parseDeals(data.tabs, month); const li = parseLines(data.cell, month); const ex = parseExceptions(data.exc, resolver(reps, aliases), month);
+  const green = store.load(GREEN, {}); const was = (green[month] = green[month] || {});
+  for (const d of p.deals) { if (d.installed) was[d.key] = 1; d.wasGreen = !!was[d.key]; }
+  store.save(GREEN, green);
   const days = await callDays(deps.days || require('../dialer/attendance').days, `${month}-01`, minKey(addDays(today, -1), monthEnd(month)));
   const s = score({ reps, deals: p.deals, lines: li.lines, days, exceptions: ex, aliases, agentAliases: { ...require('../dialer/repstatus').BUILTIN_ALIASES, ...ag }, month, final });
   problems.push(...p.problems, ...li.problems, ...ex.problems, ...s.problems);
