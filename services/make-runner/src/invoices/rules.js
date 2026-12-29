@@ -29,7 +29,7 @@ let VENDOR_RULES = loadVendorRules();
 // carry יהל גלובל's own number. They are kept (never deleted) in their own folder, not counted, not for review.
 const RELEVANT_FROM = process.env.INVOICES_RELEVANT_FROM || '2025-01-01';
 const OLD_PATH = ['לא רלוונטי - לפני 2025'];
-const RULES_VERSION = () => crypto.createHash('sha256').update(JSON.stringify([VENDOR_RULES, BUSINESSES.map((b) => b.names), RELEVANT_FROM])).digest('hex').slice(0, 12);
+const RULES_VERSION = () => crypto.createHash('sha256').update(JSON.stringify([VENDOR_RULES, BUSINESSES.map((b) => b.names), RELEVANT_FROM, 'notes-id-1'])).digest('hex').slice(0, 12);
 const ruleHit = (pat, name, id) => (/^\d+$/.test(String(pat)) ? !!id && String(pat) === id : !!name && (' ' + name + ' ').includes(' ' + norm(pat) + ' ')); // whole words
 function vendorRule(ex) {
   const rn = norm(ex.recipient_name), rid = digits(ex.recipient_id), sn = norm(ex.supplier_name), sid = digits(ex.supplier_id);
@@ -114,6 +114,18 @@ function decide(ex) {
   const r = (business, direction, status, confidence, reason) => ({ business: business && business.key, direction, status, confidence, reason });
   if (issuer && recip) return r(null, null, 'review', 'low', `מסמך בין שני העסקים (${issuer.short} → ${recip.short})`);
   if (issuer) return r(issuer, credit ? 'credit' : 'income', 'ok', 'high', `הונפק ע"י ${issuer.short} (${issuer.id})`);
+  // The extractor sometimes leaves recipient_id empty when the number is printed unusually ("51735945-1") and only
+  // mentions it in its notes: take one of our numbers from there when exactly one business matches.
+  if (!recip && !digits(ex.recipient_id)) {
+    const inNotes = [...new Set((String(ex.notes || '').match(/\d[\d\- ]{7,12}\d/g) || []).map(digits))]
+      .map((n) => bizById(n)).filter(Boolean);
+    const one = [...new Set(inNotes.map((b) => b.key))];
+    if (one.length === 1) {
+      const b = inNotes[0];
+      if (recipName && recipName.key !== b.key) return { ...r(null, null, 'review', 'low', `שם הנמען ${recipName.short} אבל במסמך מודפס המספר ${b.id} של ${b.short}`), byRule: true };
+      return { ...r(b, credit ? 'credit' : 'expense', 'ok', 'high', `הנמען ${b.short} (${b.id}, מספר מודפס בפורמט חריג)`), byRule: true };
+    }
+  }
   if (recip) {
     if (recipName && recipName.key !== recip.key) return r(null, null, 'review', 'low', `שם הנמען ${recipName.short} אבל המספר ${recip.id} שייך ל${recip.short}`);
     return r(recip, credit ? 'credit' : 'expense', 'ok', 'high', `הנמען ${recip.short} (${recip.id})`);
