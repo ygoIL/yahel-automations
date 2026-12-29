@@ -164,11 +164,13 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/noanswer/runs') return send(res, 200, store.load('jobs/noanswer-runs', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/noanswer/log') return send(res, 200, store.load('jobs/noanswer-log', []).slice(0, Number(u.searchParams.get('n')) || 200));
     if (u.pathname === '/admin/advance-report/run' && req.method === 'POST') return send(res, 200, await runAdvanceReport({ dry: u.searchParams.get('dry') !== '0', today: u.searchParams.get('today') === '1' })); // ?dry=1 (default) / dry=0; &today=1 = morning (today) report
+    if (u.pathname === '/admin/advance-nudge/run' && req.method === 'POST') return send(res, 200, await runAdvanceNudge({ dry: u.searchParams.get('dry') !== '0' })); // yes not passed on → rep reminder (dry by default)
+    if (u.pathname === '/admin/advance-nudge/runs') return send(res, 200, store.load('jobs/advance-nudge-runs', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/advance-report/runs') return send(res, 200, store.load('jobs/advance-report', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/dedupe/runs') return send(res, 200, store.load('jobs/dedupe', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/dialer/shikuf') return send(res, 200, await require('./dialer/shikuf').lookup({ phones: u.searchParams.get('phones'), names: u.searchParams.get('names'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only call lookup for the שיקופים bot (TASK_KEY)
     if (u.pathname === '/admin/dialer/attendance') return send(res, 200, await require('./dialer/attendance').days({ date: u.searchParams.get('date'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only first/last call per rep per day for the attendance tasks (TASK_KEY)
-    if (u.pathname === '/admin/repstatus') return send(res, 200, req.method === 'POST' ? await require('./dialer/repstatus').run({ slot: u.searchParams.get('slot') || undefined, dry: u.searchParams.get('dry') !== '0', force: u.searchParams.get('force') === '1' }).catch((e) => ({ status: 'error', error: String(e.message || e) })) : require('./dialer/repstatus').status()); // סטטוס נציגים (POST: dry by default, dry=0 sends)
+    if (u.pathname === '/admin/repstatus') return send(res, 200, req.method === 'POST' ? await require('./dialer/repstatus')[u.searchParams.get('push') === '1' ? 'runPush' : 'run']({ slot: u.searchParams.get('slot') || undefined, dry: u.searchParams.get('dry') !== '0', force: u.searchParams.get('force') === '1' }).catch((e) => ({ status: 'error', error: String(e.message || e) })) : require('./dialer/repstatus').status()); // סטטוס נציגים (POST: dry by default, dry=0 sends; push=1 = the 16:00 group-only message)
     if (u.pathname === '/admin/talkpace') return send(res, 200, req.method === 'POST' ? await require('./dialer/talkpace').run({ dry: u.searchParams.get('dry') !== '0', force: u.searchParams.get('force') === '1' }).catch((e) => ({ status: 'error', error: String(e.message || e) })) : require('./dialer/talkpace').status()); // קצב שיחה 12:30 to the reps group (POST: dry by default, dry=0 sends)
     if (u.pathname.startsWith('/admin/invoices')) { // invoice collector (Yahel Finance): GET status, POST run (dry by default), POST setup / ping
       const I = require('./invoices');
@@ -177,6 +179,7 @@ http.createServer(async (req, res) => {
       if (u.pathname === '/admin/invoices/ping') return send(res, 200, await require('./invoices/hook').ping().catch((e) => ({ error: String(e.message || e) })));
       if (u.pathname === '/admin/invoices/setup' && req.method === 'POST') return send(res, 200, await require('./invoices/hook').setup(require('./invoices/rules').COLUMNS).catch((e) => ({ error: String(e.message || e) })));
     }
+    if (u.pathname === '/admin/retention/falls' && req.method === 'POST') return send(res, 200, await require('./retention').syncFalls({ dry: u.searchParams.get('dry') !== '0' ? true : null }).catch((e) => ({ error: String(e.message) }))); // fallen deals → the dialer's own flow (dry by default; dry=0 sends only when RETENTION_FALLS=live)
     if (u.pathname === '/admin/retention/shadow' && req.method === 'POST') return send(res, 200, await require('./retention').shadowCompare().catch((e) => ({ error: String(e.message) }))); // the compare-only run now (sends nothing)
     if (u.pathname === '/admin/retention/refresh-notes' && req.method === 'POST') return send(res, 200, await require('./retention').refreshNotes({ dry: u.searchParams.get('dry') !== '0' }).catch((e) => ({ error: String(e.message) }))); // rewrite notes of leads already in the campaign (dry by default)
     if (u.pathname === '/admin/retention') { const R = require('./retention'); if (req.method !== 'POST') return send(res, 200, R.status()); const dry = u.searchParams.get('dry') !== '0'; return send(res, 200, { push: await R.push({ dry }).catch((e) => ({ error: String(e.message) })), summary: await R.writeSummary({ dry }).catch((e) => ({ error: String(e.message) })) }); } // POST: dry by default, dry=0 runs
@@ -263,6 +266,21 @@ setInterval(() => {
   advFollowBusy = true; store.save('jobs/advfollow-last', new Date().toISOString());
   require('./advfollow').scan({ log }).catch((e) => log({ ev: 'advfollow_err', err: String(e.message) })).finally(() => { advFollowBusy = false; });
 }, 60000);
+// ---- advance yes that the rep did not pass on → rep reminder after 2h / next morning 09:00 (+ ירדן), every 10 min ----
+let nudgeBusy = false;
+async function runAdvanceNudge({ dry }) {
+  if (nudgeBusy) return { status: 'busy' };
+  nudgeBusy = true;
+  try { const r = await require('./advance-nudge').run({ dry, log }); if (r.due || (r.failed || []).length) log({ ev: 'advance_nudge', dry, due: r.due, sent: (r.sent || []).length, failed: (r.failed || []).length }); return r; }
+  catch (e) { log({ ev: 'advance_nudge_err', err: String(e && e.stack || e) }); return { status: 'error', error: String(e.message || e) }; }
+  finally { nudgeBusy = false; }
+}
+setInterval(() => {
+  const A = require('./advance-nudge'); const m = A.mode(); if (m === 'off' || nudgeBusy) return;
+  const now = new Date(); if (!scheduler.due(A.SCHEDULE, scheduler.lastRun('job_advance_nudge'), now)) return;
+  scheduler.markRun('job_advance_nudge', now.toISOString());
+  runAdvanceNudge({ dry: m === 'dry' });
+}, 30000);
 
 // ---- scheduler tick ----
 setInterval(() => {
