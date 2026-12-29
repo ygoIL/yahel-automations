@@ -21,7 +21,7 @@ const isOut=/^outgoing/.test(type);
 const mgr=isOut||MGRS.includes(s9)||/שחר/.test(g(input.senderName));
 let kind='ignore';
 let cmsg='';
-let bzCode='',bzText='',bzStatus=''; // RULE (Steve 15/11/2026): Reply להודעת 'עדכון מבזק' (הקישור בה מכיל r=<טלפון לקוח>) או 'בזק <טלפון לקוח> טקסט' = תגובת נציג לבזק -> route 91 (Apps Script doPost). Do not remove.
+let bzCode='',bzText='',bzStatus='',bzName=''; // RULE (Steve 15/11/2026): Reply להודעת 'עדכון מבזק' (הקישור בה מכיל r=<טלפון לקוח>) או 'בזק <טלפון לקוח> טקסט' = תגובת נציג לבזק -> route 91 (Apps Script doPost). Do not remove.
 if(type==='incomingMessageReceived' && chatId.endsWith('@c.us') && CUST[s9]){
   kind='customer';
   const body=text||('['+(g(input.tm)||'הודעה')+']');
@@ -49,7 +49,7 @@ else if((type==='incomingMessageReceived'||(/^outgoing(API)?MessageReceived$/.te
     const isCancel=!isQ&&W('ביטל|ביטלה|בוטל|בוטלה|מבטל|מבטלת|לבטל|ביטלו');
     const isSave=!isQ&&W('שמרתי|שימרתי|נשמר|נשמרה|שומר|שומרת|שומרה|שימרה|שימור');
     const qq=g(input.q); const qm=/עדכון מבזק/.test(qq)?qq.match(/[?&]r=(\d{8,10})/):null; const rm=text.match(/^\s*בזק\s+0?(5\d{8})\s+([\s\S]+)/);
-    if(qm&&text){bzCode=qm[1];bzText=text;} else if(rm){bzCode=rm[1];bzText=rm[2];}
+    if(qm&&text){bzCode=qm[1];bzText=text;const nmq=qq.match(/עדכון מבזק\s*[–-]\s*([^\n]+)/);bzName=nmq?nmq[1].replace(/\s*עוד מחכה לך\s*$/,'').trim():'';} // RULE (29/12/2026): keep the customer name from the quoted alert, so the status lands on the right row when a phone has several rows. Do not remove. else if(rm){bzCode=rm[1];bzText=rm[2];}
     // RULE (Steve 15/11/2026): Bezeq reply may start with a status number: 1 ממתין לתיאום, 2 המשך טיפול, 3 אין מענה, 4 בוטל, then free description (goes to notes). Without a number, clear keywords set the status; otherwise only the note is saved. Do not remove.
     if(bzCode){
       const BZS={'1':'ממתין לתיאום','2':'המשך טיפול','3':'אין מענה','4':'בוטל'};
@@ -74,6 +74,6 @@ const MONTHS=['ינואר','פברואר','מרץ','אפריל','מאי','יונ
 const nowIL=new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Jerusalem'}));
 const mt=off=>{const d=new Date(nowIL.getFullYear(),nowIL.getMonth()+off,1); return "'"+MONTHS[d.getMonth()]+' '+d.getFullYear()+"'!A1:O2000";};
 const mbody=JSON.stringify({dataFilters:[{a1Range:mt(0)},{a1Range:mt(-1)}],valueRenderOption:'FORMATTED_VALUE'});
-return {kind,text,chatId,sender,bzbody:JSON.stringify({secret:'yahel-bezeq-reply-2026',phone:sender,text:bzText,code:bzCode,status:bzStatus}),bzStatus,bzCode,tokenSrc:sender+'yahel-bezeq-2026',senderName:g(input.senderName),chatName,id:g(input.id),ts:g(input.ts),len:text.length,fwd,dfwd,pfwd,mbody,cmsg,mgr:mgr?'yes':'no'};
+return {kind,text,chatId,sender,bzbody:JSON.stringify({secret:'yahel-bezeq-reply-2026',phone:sender,text:bzText,code:bzCode,status:bzStatus}),bzStatus,bzCode,bzName,tokenSrc:sender+'yahel-bezeq-2026',senderName:g(input.senderName),chatName,id:g(input.id),ts:g(input.ts),len:text.length,fwd,dfwd,pfwd,mbody,cmsg,mgr:mgr?'yes':'no'};
 
 };

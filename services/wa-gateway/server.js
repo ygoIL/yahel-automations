@@ -97,7 +97,7 @@ async function handleIncoming(p, depth = 0) {
   if (r.kind === 'bezeqreply') {
     let msg = '', note = '';
     try { const b = await post(APPS_SCRIPT, r.bzbody); msg = b.data && b.data.msg; } catch (e) { log({ ev: 'bz_err', err: String(e) }); }
-    if (r.bzStatus) note = await bezeqStatus(r.bzCode, r.bzStatus);
+    if (r.bzStatus) note = await bezeqStatus(r.bzCode, r.bzStatus, r.bzName);
     await wa.send(r.chatId, (msg || (r.bzStatus ? 'קיבלתי.' : 'לא הצלחתי לרשום את התגובה, תנסו שוב.')) + (note ? '\n' + note : ''));
     return;
   }
@@ -107,13 +107,26 @@ async function handleIncoming(p, depth = 0) {
 }
 
 // Former Make route 401-403: write the Bezeq status to column L of 'תיאום חדש 26'.
-async function bezeqStatus(code, status) {
+// RULE (29/12/2026): a phone can have several rows (re-entered deals, second address, rows the Bezeq team moved down).
+// Pick the row by: same customer name as the quoted alert, then a row still open (not תואם/בוטל/final), then the last one. Do not remove.
+const BZ_FINAL = /^(תואם|בוטל|לקוח קיים בבזק|אין סיב בכתובת|טיפול משפטי|תשתיות)$/;
+function pickBezeqRow(rows, code, name) {
+  const p9 = (s) => String(s == null ? '' : s).replace(/\D/g, '').slice(-9);
+  const nm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  const hits = [];
+  (rows || []).forEach((v, i) => { if (p9(code) && p9(v && v[2]) === p9(code)) hits.push({ row: i + 2, name: nm(v[0]), status: nm(v[9]) }); });
+  if (!hits.length) return 0;
+  const byName = name ? hits.filter((h) => h.name && h.name === nm(name)) : [];
+  const pool = byName.length ? byName : hits;
+  const open = pool.filter((h) => !BZ_FINAL.test(h.status));
+  return (open.length ? open : pool).slice(-1)[0].row;
+}
+async function bezeqStatus(code, status, name) {
   const { sheets } = require('./lib');
   const SH = '1UVYFtT7nJMByfM3yjXN51ZXXIOKTDgVqIf5fy6ODlhU';
-  const p9 = (s) => String(s == null ? '' : s).replace(/\D/g, '').slice(-9);
   try {
-    const r = await sheets('GET', `spreadsheets/${SH}/values/'תיאום חדש 26'!E2:E1001`);
-    let row = 0; (r.body.values || []).forEach((v, i) => { if (p9(code) && p9(v && v[0]) === p9(code)) row = i + 2; });
+    const r = await sheets('GET', `spreadsheets/${SH}/values/'תיאום חדש 26'!C2:L1001`);
+    const row = pickBezeqRow(r.body.values, code, name);
     if (!row) return '⚠️ לא מצאתי את הלקוח בגיליון בזק, אז הסטטוס לא עודכן. תגיד/י לקורל.';
     await sheets('PUT', `spreadsheets/${SH}/values/'תיאום חדש 26'!L${row}`, { values: [[status]] }, { valueInputOption: 'USER_ENTERED' });
     return '📌 סטטוס עודכן ל: ' + status;
