@@ -27,7 +27,7 @@ assert.strictEqual(N.heDate('יום שני 4 ינואר 2027'), '2027-01-04');
 assert.strictEqual(N.heDate('7/12/2026'), '2026-12-07');
 
 // --- plan ---
-const row = (o) => ({ row: 157, name: 'רונן תמיר', phone: '050-2251363', date: 'יום שני 4 ינואר 2027', slot: '14:00-16:00', rep: 'יעל עמאר', answer: 'כן', cn: '3125667', sub: '1954967512', ...o });
+const row = (o) => ({ kind: 'c', row: 157, name: 'רונן תמיר', phone: '050-2251363', date: 'יום שני 4 ינואר 2027', slot: '14:00-16:00', rep: 'יעל עמאר', answer: 'כן', cn: '3125667', sub: '1954967512', ...o });
 {
   // first run: existing yes rows are baseline → never reminded
   const now = il(2026, 12, 29, 10);
@@ -87,6 +87,38 @@ const row = (o) => ({ row: 157, name: 'רונן תמיר', phone: '050-2251363',
   assert.ok(m2.includes('ענו בבוט היום ב-11:00'));
   const g = N.managerMessage([{ ...x, rep: 'יעל עמאר' }]);
   assert.ok(g.includes('• רונן תמיר (3125667) – יעל – מתואם ל-4/1'));
+}
+
+
+// --- immediate flow + instant alerts (29/12/2026) ---
+{
+  const t = N.answerTime('29/12 13:18', '29/12/2026');
+  assert.strictEqual(hm(t), '29/12 13:18');
+  assert.strictEqual(hm(N.answerTime('1/1 09:05', '31/12/2026')), '1/1 9:05');
+  assert.strictEqual(N.answerTime('', '29/12/2026'), null);
+  const imm = (o) => ({ kind: 'i', row: 512, name: 'מזל דהן', phone: '052-3535959', cn: '3126934', rep: 'עדי דניאל', date: '', slot: '12:00-14:00', sub: '2041783800', answer: 'כן', answeredAt: il(2026, 12, 29, 13, 18).toISOString(), windows: '', handled: '', ...o });
+  const old = imm({ row: 400, sub: '1', cn: '3100000', answeredAt: il(2026, 12, 20, 10).toISOString() });
+  // first alert run: an answer from the last 3 hours is announced, older ones are baseline
+  let a = N.alerts({ rows: [imm(), old, row({ answer: 'לא' })], state: {}, now: il(2026, 12, 29, 13, 45) });
+  assert.deepStrictEqual(a.items.map((x) => x.name), ['מזל דהן']);
+  assert.strictEqual(a.alerted[N.keyOf(old)], 'baseline');
+  // once announced it is not announced again; a new classic yes after the baseline is
+  a.alerted[a.items[0].key] = 'x';
+  const st = { ...a, seen: {} };
+  a = N.alerts({ rows: [imm(), old, row()], state: st, now: il(2026, 12, 29, 14) });
+  assert.deepStrictEqual(a.items.map((x) => x.kind), ['c']);
+  const msg = N.alertMessage([imm(), row()]);
+  assert.ok(msg.startsWith('🙋 2 לקוחות רוצים להקדים התקנה'));
+  assert.ok(msg.includes('• מזל דהן (3126934) – עדי – מתואם כרגע 12:00-14:00'));
+  assert.ok(msg.includes('• רונן תמיר (3125667) – יעל – מתואם כרגע 4/1 14:00-16:00'));
+  assert.ok(N.repAlertMessage(imm(), 'עדי דניאל').startsWith('עדי, מזל דהן (3126934) אמרו בבוט שרוצים להקדים'));
+  // nudge for the immediate flow uses the answer time from the sheet: 13:18 → due 15:18
+  let p = N.plan({ rows: [imm()], state: { baseline: 'x' }, now: il(2026, 12, 29, 13, 40), acted: () => null }); // first immediate run, fresh answer
+  assert.strictEqual(p.due.length, 0); assert.ok(p.baselineI);
+  p = N.plan({ rows: [imm()], state: p, now: il(2026, 12, 29, 15, 20), acted: () => null });
+  assert.strictEqual(p.due.length, 1);
+  p = N.plan({ rows: [old], state: { baseline: 'x' }, now: il(2026, 12, 29, 15, 20), acted: () => null });
+  assert.strictEqual(p.due.length, 0); assert.strictEqual(p.seen[N.keyOf(old)], 'baseline');
 }
 
 console.log('advance-nudge: ok');
