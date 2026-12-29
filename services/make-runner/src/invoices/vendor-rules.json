@@ -15,6 +15,8 @@
   {"match": "אפקון", "business": "personal"},
   {"match": "afcon", "business": "personal"},
   {"match": "on e", "business": "personal"},
+  {"match": "אימבודי", "business": "personal"},
+  {"match": "imbody", "business": "personal"},
   {"recipient": "יהלי תקשורת", "business": "tikshoret"},
   {"recipient": "תקשורת יהל", "business": "tikshoret"},
   {"recipient": "וכל תקשורת", "business": "tikshoret"},
