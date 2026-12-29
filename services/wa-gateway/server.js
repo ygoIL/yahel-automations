@@ -7,6 +7,8 @@ const classify = require('./classify_mod');
 const { E, log, post, makeDsAdd, ilParts, ilStamp } = require('./lib');
 const wa = require('./whatsapp');
 const reminders = require('./reminders');
+const { load, save, sheets } = require('./lib');
+const pele = require('./pelephone').makeWizard({ sheets, send: (c, m) => wa.send(c, m), load, save, log, allow: () => E.PELE_WIZARD_ALLOW });
 const BOT = E.REPS_BOT_URL || 'https://reps-bot-production.up.railway.app';
 const BOT_KEY = E.REPS_BOT_KEY;
 const GW_KEY = E.GATEWAY_KEY;
@@ -63,6 +65,12 @@ async function handleIncoming(p, depth = 0) {
     q: (qm.textMessage || '') + ((qm.extendedTextMessage && qm.extendedTextMessage.text) || ''),
   });
   if (r.kind === 'ignore') return;
+  // RULE (Yardiv 29/12/2026): "פלאפון" opens the Pelephone deal wizard; while it is open every private text of that rep goes to it (see pelephone.js). Do not remove.
+  if (p.typeWebhook === 'incomingMessageReceived' && String(r.chatId).endsWith('@c.us')) {
+    let claimed = false;
+    try { claimed = await pele({ chatId: r.chatId, sender: r.sender, text: r.text }); } catch (e) { log({ ev: 'pele_err', err: String((e && e.stack) || e) }); }
+    if (claimed) { log({ ev: 'in', kind: 'pelephone', chat: r.chatId }); return; }
+  }
   log({ ev: 'in', kind: r.kind, chat: r.chatId });
 
   if (r.kind === 'private') {
