@@ -23,6 +23,7 @@
   {"match": "כרמל פתרונות תוכנה", "number": ["02/008093", "02/008414"], "business": "global"},
   {"match": "שמים חדשים", "number": ["10303"], "business": "global"},
   {"match": "railway", "business": "global"},
+  {"match": "anthropic", "number": ["GIH4BX9Z-0001"], "business": "global"},
   {"match": "truecaller", "business": "global"},
   {"match": "suno", "business": "global"},
   {"match": "openrouter", "business": "global"},
