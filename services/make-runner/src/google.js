@@ -47,6 +47,7 @@ async function once(u, { method, headers, body }) {
   if (r.status >= 400) throw Object.assign(new Error(`Google API ${r.status}: ${typeof data === 'object' ? JSON.stringify(data.error || data).slice(0, 500) : String(data).slice(0, 500)}`), { status: r.status });
   return { body: data, headers: Object.fromEntries(r.headers), statusCode: r.status };
 }
-const sheets = (o) => call('https://sheets.googleapis.com/v4', o);
+// The old Pelephone report id answers from the new 2027 file for tabs that live there (src/sheet-overlay.js).
+const sheets = require('./sheet-overlay').wrap((o) => call('https://sheets.googleapis.com/v4', o));
 const drive = (o) => call('https://www.googleapis.com/drive', o);
 module.exports = { RETRY, token, call, sheets, drive, qsToObj, hdrToObj };
