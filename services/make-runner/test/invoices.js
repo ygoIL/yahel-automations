@@ -20,8 +20,11 @@ assert.deepStrictEqual([a.business, a.direction, a.status], ['global', 'income',
 // Anthropic SRTYZFII-0006: right name, wrong company number -> review, never assigned
 a = R.assign(ex({ supplier_name: 'Anthropic', supplier_id: null, recipient_name: 'Yahel Global Outsourcing LTD', recipient_id: '517394259', invoice_number: 'SRTYZFII-0006' }));
 assert.strictEqual(a.status, 'review'); assert.strictEqual(a.business, null); assert.ok(a.reason.includes('517394259'));
-// Truecaller: recipient unclear -> review
+// Truecaller: paid with the company card -> owner rule says Global
 a = R.assign(ex({ supplier_name: 'Truecaller', supplier_id: null, recipient_name: 'Yarden', recipient_id: null, doc_type: 'foreign_invoice', currency: 'USD' }));
+assert.strictEqual(a.business, 'global');
+// unknown foreign supplier with unclear recipient -> review
+a = R.assign(ex({ supplier_name: 'Zorblax', supplier_id: null, recipient_name: 'Yarden', recipient_id: null, doc_type: 'foreign_invoice', currency: 'USD' }));
 assert.strictEqual(a.status, 'review');
 // HeyGen to "Yahel Global" without an Israeli ID -> assigned by exact name, medium confidence
 a = R.assign(ex({ supplier_name: 'HeyGen', supplier_id: null, recipient_name: 'Yahel Global', recipient_id: null, doc_type: 'foreign_invoice', currency: 'USD', total: 15 }));
