@@ -9,6 +9,7 @@ const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 
 const SHEET_ID = process.env.PELE_SHEET_ID || '1-ENpW9RdVqR7qpreFOEn_upK2GMt5X3kzHKKGSVv3lg';
 const GOALS_ID = '12NkSDD2emzTYb4n5Zt5P9aLdEcgtrIGelZCKRoU7dZI';
 const TTL_MS = 3 * 3600e3;
+const MGRS = { '504445169': 'ירדן', '544604246': 'סטיב', '584896222': 'קורל' }; // names as in the report's rep list
 
 // Pelephone end-of-year offers (valid to 5.1.27), price per line by number of lines (Yardiv 29/12/2026).
 const TRACKS = {
@@ -198,7 +199,7 @@ function makeWizard(deps) {
     let name = '';
     const r = await sheets('GET', `spreadsheets/${GOALS_ID}/values/יעדים!A2:B200`);
     for (const row of (r.body && r.body.values) || []) if (row && dg(row[1]).slice(-9) === s9) name = norm(row[0]);
-    return name;
+    return name || MGRS[s9] || '';
   }
   async function writeRow(s, repName) {
     const now = nowFn(); const tab = monthTab(now);
