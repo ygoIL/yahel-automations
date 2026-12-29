@@ -183,7 +183,7 @@ assert.ok(!sch.due(S10, '2026-12-19T08:00:30Z', new Date('2026-12-19T12:00:00Z')
     R._setVendorRules([{ match: 'הוט מובייל', business: 'personal' }, { match: 'on e', business: 'personal' }, { recipient: 'שלום כהן', business: 'global' }]);
     assert.notStrictEqual(R.RULES_VERSION(), v0);
     const p = R.assign({ ...base, supplier_name: 'הוט מובייל בע"מ', recipient_name: '', recipient_id: '012345678' });
-    assert.strictEqual(p.status, 'personal'); assert.deepStrictEqual(R.driveTarget({}, p).path, ['מסמכים פרטיים']);
+    assert.strictEqual(p.status, 'personal'); assert.deepStrictEqual(R.driveTarget({}, p).path, ['אישיות']);
     assert.strictEqual(R.assign({ ...base, supplier_name: 'Solution Energy', recipient_name: '' }).status, 'review');
     assert.strictEqual(R.assign({ ...base, supplier_name: 'ON-E', recipient_name: '' }).status, 'personal');
     assert.strictEqual(R.assign({ ...base, supplier_name: 'הוט מובייל', recipient_name: 'ירדן בן שלוש' }).status, 'personal');
@@ -233,6 +233,14 @@ assert.ok(!sch.due(S10, '2026-12-19T08:00:30Z', new Date('2026-12-19T12:00:00Z')
     assert.strictEqual(c.status, 'review');
     const t = R.assign({ ...base, recipient_name: 'יהל תקשורת', recipient_id: '206984015', notes: 'mentions 517359451' });
     assert.strictEqual(t.business, 'tikshoret'); }
+
+  // rule limited to an invoice number / a date range
+  { R._setVendorRules([{ match: 'acme', number: 'A-2', business: 'global' }, { match: 'acme', from: '2026-12-01', business: 'personal' }]);
+    const b = { is_accounting_document: true, doc_type: 'foreign_invoice', supplier_name: 'Acme Inc', recipient_name: 'יהל תקשורת' };
+    assert.strictEqual(R.assign({ ...b, invoice_number: 'A-1', date: '2026-11-01' }).business, 'tikshoret');
+    assert.strictEqual(R.assign({ ...b, invoice_number: 'a-2', date: '2026-12-05' }).business, 'global');
+    assert.strictEqual(R.assign({ ...b, invoice_number: 'A-3', date: '2026-12-05' }).status, 'personal');
+    R._setVendorRules(require('../src/invoices/vendor-rules.json')); }
 
   // report text
   const txt = I.summaryText({ kind: 'daily', saved: [{ business: 'global', direction: 'expense', total: 499, currency: 'ILS' }, { business: 'global', direction: 'expense', total: 15, currency: 'USD' }], reviews: ['Anthropic: x'], failed: [], stats: { dup: 2 } });
