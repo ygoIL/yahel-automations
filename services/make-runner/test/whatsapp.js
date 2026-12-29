@@ -219,6 +219,75 @@ const all = (re) => calls.filter((c) => re.test(c.url));
   await new Promise((res) => setTimeout(res, 20));
   assert.ok(!find(/public\/whatsapp\/auto/));
   delete process.env.DIALER_WHATSAPP;
+  // 2b. a scenario's own ManyChat send is recorded in the conversation, named after the scenario
+  reset();
+  route(/subscriber\/getInfo/, () => [200, { status: 'success', data: { id: 777, whatsapp_phone: '+972523333333' } }]);
+  route(/sending\/sendContent|sending\/sendFlow/, () => [200, { status: 'success', data: {} }]);
+  route(/public\/whatsapp\/auto/, () => [200, { ok: true, conversationId: 'conv-s' }]);
+  const engine = require('../src/engine');
+  const sc = { id: 9918827, name: 'Claude - תזכורת יום לפני התקנה', blueprint: { flow: [
+    { id: 1, module: 'manychat:SendText', mapper: { subscriberId: '777', text: 'מחר מגיע הטכנאי בין 8 ל-12' } },
+    { id: 2, module: 'manychat:SendFlow', mapper: { subscriberId: '777', flowNs: 'content123' } },
+  ] } };
+  await engine.run(sc, { type: 'manual' });
+  await new Promise((res) => setTimeout(res, 30));
+  const recs = all(/public\/whatsapp\/auto/);
+  assert.strictEqual(recs.length, 2);
+  for (const c of recs) { assert.ok(/^scn-9918827-777-\d+$/.test(c.body.messageId)); delete c.body.messageId; }
+  assert.deepStrictEqual(recs[0].body, { channelId: CH, to: '972523333333', key: 'SCN_9918827', contactRef: '777', label: 'תזכורת יום לפני התקנה', text: 'מחר מגיע הטכנאי בין 8 ל-12' });
+  assert.deepStrictEqual(recs[1].body, { channelId: CH, to: '972523333333', key: 'SCN_9918827', contactRef: '777', label: 'תזכורת יום לפני התקנה' });
+  // the "free text" flow carries the text set into its field just before
+  reset();
+  route(/subscriber\/getInfo/, () => [200, { status: 'success', data: { id: 777, whatsapp_phone: '+972523333333' } }]);
+  route(/setCustomField|sending\/sendFlow/, () => [200, { status: 'success', data: {} }]);
+  route(/public\/whatsapp\/auto/, () => [200, { ok: true, conversationId: 'conv-s' }]);
+  await engine.run({ id: 9944122, name: 'ניודים 3', blueprint: { flow: [
+    { id: 1, module: 'manychat:SetSubscriberCustomField', mapper: { subscriberId: '777', cFieldId: 14739095, cFieldValue: 'פלאפון לא ענו, נחזור אליך מחר' } },
+    { id: 2, module: 'manychat:SendFlow', mapper: { subscriberId: '777', flowNs: 'content20260930150123_063231' } },
+  ] } }, { type: 'manual' });
+  await new Promise((res) => setTimeout(res, 30));
+  assert.strictEqual(find(/public\/whatsapp\/auto/).body.text, 'פלאפון לא ענו, נחזור אליך מחר');
+  // a flow whose wording is known (src/dialer/flow-texts.json) carries that wording
+  reset();
+  route(/subscriber\/getInfo/, () => [200, { status: 'success', data: { id: 777, whatsapp_phone: '+972523333333' } }]);
+  route(/sending\/sendFlow/, () => [200, { status: 'success', data: {} }]);
+  route(/public\/whatsapp\/auto/, () => [200, { ok: true, conversationId: 'conv-s' }]);
+  await engine.run({ id: 10064653, name: 'שביעות רצון אחרי התקנה', blueprint: { flow: [
+    { id: 1, module: 'manychat:SendFlow', mapper: { subscriberId: '777', flowNs: 'content20260428095543_991968' } },
+  ] } }, { type: 'manual' });
+  await new Promise((res) => setTimeout(res, 30));
+  assert.ok(/ההתקנה של שירות YES/.test(find(/public\/whatsapp\/auto/).body.text));
+  // a satisfaction flow already has its own automatic message (modules/manychat.js AUTO_FLOWS): recorded once, not twice
+  reset();
+  route(/subscriber\/getInfo/, () => [200, { status: 'success', data: { id: 777, whatsapp_phone: '+972523333333' } }]);
+  route(/sending\/sendFlow/, () => [200, { status: 'success', data: {} }]);
+  route(/public\/whatsapp\/auto/, () => [200, { ok: true, conversationId: 'conv-s' }]);
+  await engine.run({ id: 10064653, name: 'שביעות רצון אחרי התקנה', blueprint: { flow: [
+    { id: 1, module: 'manychat:SendFlow', mapper: { subscriberId: '777', flowNs: 'content20261029094520_562413' } },
+  ] } }, { type: 'manual' });
+  await new Promise((res) => setTimeout(res, 30));
+  assert.deepStrictEqual(all(/public\/whatsapp\/auto/).map((c) => c.body.key), ['SATISFACTION']);
+  // a dry run sends nothing and records nothing; the switch turns only the recording off
+  reset();
+  route(/subscriber\/getInfo/, () => [200, { status: 'success', data: { id: 777, whatsapp_phone: '+972523333333' } }]);
+  route(/sending\/sendContent|sending\/sendFlow/, () => [200, { status: 'success', data: {} }]);
+  await engine.run(sc, { type: 'manual' }, { dry: true });
+  await new Promise((res) => setTimeout(res, 30));
+  assert.strictEqual(calls.length, 0);
+  process.env.DIALER_WA_RECORD_SCENARIOS = 'off';
+  await engine.run(sc, { type: 'manual' });
+  await new Promise((res) => setTimeout(res, 30));
+  assert.strictEqual(all(/sending\//).length, 2);
+  assert.strictEqual(all(/public\/whatsapp\/auto/).length, 0);
+  delete process.env.DIALER_WA_RECORD_SCENARIOS;
+  // staff numbers and a dialer that is down never fail the scenario
+  reset();
+  route(/subscriber\/getInfo/, () => [200, { status: 'success', data: { id: 778, whatsapp_phone: '972544604246' } }]);
+  assert.deepStrictEqual(await W.recordScenario({ scenario: sc, subscriberId: 778 }), { skipped: 'staff' });
+  reset();
+  route(/subscriber\/getInfo/, () => [200, { status: 'success', data: { id: 777, whatsapp_phone: '972523333333' } }]);
+  route(/public\/whatsapp\/auto/, () => [500, { error: 'down' }]);
+  assert.deepStrictEqual(await W.recordScenario({ scenario: sc, subscriberId: 777 }), { failed: true });
 
   // 3. the status page shows the mode, the channel and the last messages (no text, no phone)
   const s = W.status();

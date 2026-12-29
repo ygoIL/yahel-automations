@@ -105,4 +105,34 @@ function recordAuto({ phone, subscriber, key, leadId }) {
     .catch((e) => { log({ ev: 'dialer_wa_auto_err', key: body.key, err: String(e.message || e).slice(0, 200) }); return { failed: true }; });
 }
 
-module.exports = { recordAuto, inbound, outbound, inboundHook, status: () => ({ mode: mode(), channelId: CHANNEL(), inboundHook: inboundHook(), log: store.load('dialer/wa-log', []).slice(0, 30) }), _reset: () => recent.clear() };
+// ---- the scenarios' own ManyChat sends (תזכורת לפני התקנה, הקדמות, שביעות רצון...) → the conversation ----
+// Customers answer these, and the rep in the dialer saw the answer with no idea what it answered (rep
+// feedback 2026-12-17). Every real SendFlow / SendText of a scenario is recorded as an automatic message
+// named after the scenario (key SCN_<scenario id>, the dialer adds the name on first sight), with the
+// text itself for SendText. Never awaited by the engine and never thrown: the send itself was done.
+// DIALER_WA_RECORD_SCENARIOS=off turns only this part off.
+const scenarioLabel = (name) => String(name || '').replace(/^\s*Claude\s*-\s*/i, '').trim().slice(0, 80);
+async function recordScenario({ scenario, subscriberId, text }) {
+  if (mode() !== 'live' || String(E.DIALER_WA_RECORD_SCENARIOS || 'on').toLowerCase() === 'off') return { skipped: 'off' };
+  const id = digits(subscriberId); const sid = digits(scenario && scenario.id);
+  if (!id || !sid) return { skipped: 'no-id' };
+  try {
+    const { mc } = require('./events');
+    const info = (await mc('GET', '/fb/subscriber/getInfo', null, { subscriber_id: id })) || {};
+    const cf = {}; for (const f of info.custom_fields || []) if (f && f.name) cf[f.name] = f.value;
+    const phone = digits(info.whatsapp_phone) || digits(cf['WA ID']) || digits(info.phone);
+    if (phone.length < 9) return { skipped: 'no-phone' };
+    if (skipPhones().some((p) => phone.endsWith(p.replace(/^972/, '')))) return { skipped: 'staff' };
+    const body = { channelId: CHANNEL(), to: phone, key: `SCN_${sid}`, messageId: `scn-${sid}-${id}-${Date.now()}`, contactRef: id };
+    const label = scenarioLabel(scenario.name); if (label) body.label = label;
+    const t = String(text || '').trim(); if (t) body.text = t.slice(0, 4096);
+    const r = await require('./client').ok('/public/whatsapp/auto', { method: 'POST', body, retries: 2 });
+    waLog({ dir: 'scenario', key: body.key, conversationId: r && r.conversationId });
+    return { recorded: true, conversationId: r && r.conversationId };
+  } catch (e) {
+    log({ ev: 'dialer_wa_scenario_err', scenario: sid, err: String(e.message || e).slice(0, 200) });
+    return { failed: true };
+  }
+}
+
+module.exports = { recordAuto, recordScenario, inbound, outbound, inboundHook, status: () => ({ mode: mode(), channelId: CHANNEL(), inboundHook: inboundHook(), log: store.load('dialer/wa-log', []).slice(0, 30) }), _reset: () => recent.clear() };
