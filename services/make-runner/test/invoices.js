@@ -23,6 +23,11 @@ assert.strictEqual(a.status, 'review'); assert.strictEqual(a.business, null); as
 // Truecaller: paid with the company card -> owner rule says Global
 a = R.assign(ex({ supplier_name: 'Truecaller', supplier_id: null, recipient_name: 'Yarden', recipient_id: null, doc_type: 'foreign_invoice', currency: 'USD' }));
 assert.strictEqual(a.business, 'global');
+// invoice-number owner rule beats the printed ID
+a = R.assign(ex({ supplier_name: 'קולקס מערכות בע"מ', supplier_id: '517350252', recipient_name: 'יהל תקשורת', recipient_id: '206984015', invoice_number: '10009', doc_type: 'tax_invoice' }));
+assert.strictEqual(a.business, 'global'); assert.strictEqual(a.byRule, true);
+a = R.assign(ex({ supplier_name: 'קולקס מערכות בע"מ', supplier_id: '517350252', recipient_name: 'יהל תקשורת', recipient_id: '206984015', invoice_number: '20018', doc_type: 'tax_invoice' }));
+assert.strictEqual(a.business, 'tikshoret');
 // unknown foreign supplier with unclear recipient -> review
 a = R.assign(ex({ supplier_name: 'Zorblax', supplier_id: null, recipient_name: 'Yarden', recipient_id: null, doc_type: 'foreign_invoice', currency: 'USD' }));
 assert.strictEqual(a.status, 'review');
