@@ -156,6 +156,8 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/noanswer/runs') return send(res, 200, store.load('jobs/noanswer-runs', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/noanswer/log') return send(res, 200, store.load('jobs/noanswer-log', []).slice(0, Number(u.searchParams.get('n')) || 200));
     if (u.pathname === '/admin/advance-report/run' && req.method === 'POST') return send(res, 200, await runAdvanceReport({ dry: u.searchParams.get('dry') !== '0', today: u.searchParams.get('today') === '1' })); // ?dry=1 (default) / dry=0; &today=1 = morning (today) report
+    if (u.pathname === '/admin/advance-nudge/run' && req.method === 'POST') return send(res, 200, await runAdvanceNudge({ dry: u.searchParams.get('dry') !== '0' })); // yes not passed on → rep reminder (dry by default)
+    if (u.pathname === '/admin/advance-nudge/runs') return send(res, 200, store.load('jobs/advance-nudge-runs', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/advance-report/runs') return send(res, 200, store.load('jobs/advance-report', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/dedupe/runs') return send(res, 200, store.load('jobs/dedupe', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/dialer/shikuf') return send(res, 200, await require('./dialer/shikuf').lookup({ phones: u.searchParams.get('phones'), names: u.searchParams.get('names'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only call lookup for the שיקופים bot (TASK_KEY)
@@ -246,6 +248,22 @@ setInterval(() => {
   const now = new Date(); if (!scheduler.due(A.MORNING_SCHEDULE, scheduler.lastRun('job_advance_report_morning'), now)) return;
   scheduler.markRun('job_advance_report_morning', now.toISOString());
   runAdvanceReport({ dry: m === 'dry', today: true });
+}, 30000);
+
+// ---- advance yes that the rep did not pass on → rep reminder after 2h / next morning 09:00 (+ ירדן), every 10 min ----
+let nudgeBusy = false;
+async function runAdvanceNudge({ dry }) {
+  if (nudgeBusy) return { status: 'busy' };
+  nudgeBusy = true;
+  try { const r = await require('./advance-nudge').run({ dry, log }); if (r.due || (r.failed || []).length) log({ ev: 'advance_nudge', dry, due: r.due, sent: (r.sent || []).length, failed: (r.failed || []).length }); return r; }
+  catch (e) { log({ ev: 'advance_nudge_err', err: String(e && e.stack || e) }); return { status: 'error', error: String(e.message || e) }; }
+  finally { nudgeBusy = false; }
+}
+setInterval(() => {
+  const A = require('./advance-nudge'); const m = A.mode(); if (m === 'off' || nudgeBusy) return;
+  const now = new Date(); if (!scheduler.due(A.SCHEDULE, scheduler.lastRun('job_advance_nudge'), now)) return;
+  scheduler.markRun('job_advance_nudge', now.toISOString());
+  runAdvanceNudge({ dry: m === 'dry' });
 }, 30000);
 
 // ---- scheduler tick ----
