@@ -11,11 +11,24 @@ const GOALS_ID = '12NkSDD2emzTYb4n5Zt5P9aLdEcgtrIGelZCKRoU7dZI';
 const TTL_MS = 3 * 3600e3;
 const MGRS = { '504445169': 'ירדן', '544604246': 'סטיב', '584896222': 'קורל' }; // names as in the report's rep list
 
-// Pelephone end-of-year offers (valid to 5.1.27), price per line by number of lines (Yardiv 29/12/2026).
-const TRACKS = {
-  '1': { label: 'דור 5 · 1000GB 5G Extra More', g: '1000 GB', price: (n) => (n >= 4 ? 25 : n === 3 ? 33 : n === 2 ? 35 : 39.9) },
-  '2': { label: 'דור 4 · 400GB Extra More', g: '400 GB', price: (n) => (n >= 5 ? 20 : n === 4 ? 25 : n >= 2 ? 30 : 29.9) },
-};
+// RULE (Yardiv 29/12/2026): the packages come from tab "חבילות" of the same file, which Coral (back office) keeps up to date:
+// A name shown to the rep, B "סוג מסלול" written to the report, C..G price per line for 1, 2, 3, 4, 5+ lines, H פעיל (כן/לא).
+// DEFAULT_TRACKS (the end-of-year offers, valid to 5.1.27) are used only when the tab can't be read. Do not remove.
+const DEFAULT_TRACKS = [
+  { label: 'דור 5 · 1000GB 5G Extra More', g: '1000 GB', p: [39.9, 35, 33, 25, 25] },
+  { label: 'דור 4 · 400GB Extra More', g: '400 GB', p: [29.9, 30, 30, 25, 20] },
+];
+const price = (t, n) => t.p[Math.min(Math.max(n, 1), 5) - 1];
+function parseTracks(values) {
+  const out = [];
+  for (const r of (values || []).slice(1)) {
+    if (!r || !norm(r[0]) || !norm(r[1]) || norm(r[7]) !== 'כן') continue;
+    const p = [2, 3, 4, 5, 6].map((i) => Number(String(r[i] == null ? '' : r[i]).replace(/[^\d.]/g, '')));
+    if (p.some((x) => !(x > 0))) continue;
+    out.push({ label: norm(r[0]), g: norm(r[1]), p });
+  }
+  return out.slice(0, 9);
+}
 const METHODS = { '1': 'SIM', '2': 'ESIM', '3': 'SIM/ESIM' };
 const WINDOWS = ['8-10', '9-11', '10-12', '11-13', '12-14', '13-15', '14-16', '15-17', '16-18', '16-20', '18-20'];
 
@@ -62,9 +75,9 @@ function parseDate(t, now) {
 const STEPS = ['track', 'name', 'phone', 'tz', 'address', 'method', 'numbers', 'date', 'window', 'marketing', 'parental', 'last4', 'shikuf'];
 const FIX = { '1': 'track', '2': 'name', '3': 'phone', '4': 'tz', '5': 'address', '6': 'method', '7': 'numbers', '8': 'date', '9': 'marketing', '10': 'parental', '11': 'last4' };
 
-function ask(step) {
+function ask(step, s) {
   switch (step) {
-    case 'track': return '📱 *עסקת פלאפון חדשה*\n(בכל שלב אפשר לכתוב "ביטול")\n\nאיזה מסלול?\n1️⃣ ' + TRACKS['1'].label + '\n2️⃣ ' + TRACKS['2'].label + '\n\nכתבו 1 או 2';
+    case 'track': { const tr = (s && s.tracks) || DEFAULT_TRACKS; return '📱 *עסקת פלאפון חדשה*\n(בכל שלב אפשר לכתוב "ביטול")\n\nאיזו חבילה נסגרה?\n' + tr.map((t, i) => (i + 1) + ') ' + t.label).join('\n') + '\n\nכתבו את מספר החבילה'; }
     case 'name': return 'שם הלקוח (או שם העסק)?';
     case 'phone': return 'נייד ראשי של הלקוח?';
     case 'tz': return 'תעודת זהות (או ח.פ)?';
@@ -82,7 +95,7 @@ function ask(step) {
 }
 
 function summary(s) {
-  const d = s.data; const t = TRACKS[d.track]; const n = d.numbers.length;
+  const d = s.data; const t = s.tracks[d.track]; const n = d.numbers.length;
   const lines = [
     '📋 *סיכום עסקת פלאפון*',
     '1) מסלול: ' + t.label,
@@ -97,7 +110,7 @@ function summary(s) {
     '10) בקרת הורים: ' + d.parental,
     '11) 4 ספרות: ' + d.last4,
     '✅ שוקף',
-    '💰 מחיר לקו: ' + t.price(n) + ' ₪',
+    '💰 מחיר לקו: ' + price(t, n) + ' ₪',
   ];
   if (s.dup) lines.push('⚠️ כבר יש היום שורה עם הנייד הזה בדוח.');
   lines.push('', 'הכול נכון? כתבו *כן* כדי לרשום בדוח.', 'לתיקון כתבו את מספר השורה (למשל 7). לביטול: ביטול');
@@ -119,7 +132,7 @@ function next(s) {
 function step(s, text, now) {
   const t = String(text || '').trim(); const d = s.data;
   switch (s.step) {
-    case 'track': if (!/^[12]$/.test(t)) return { reply: 'כתבו 1 או 2.\n\n' + ask('track') }; d.track = t; break;
+    case 'track': { const k = /^\d$/.test(t) ? +t - 1 : -1; if (!s.tracks[k]) return { reply: 'כתבו את מספר החבילה מהרשימה.\n\n' + ask('track', s) }; d.track = k; break; }
     case 'name': if (norm(t).length < 2) return { reply: 'צריך שם לקוח.' }; d.name = norm(t).slice(0, 80); break;
     case 'phone': { const p = mobile9(t); if (!p) return { reply: 'זה לא נראה כמו נייד. כתבו 10 ספרות, למשל 0541234567.' }; d.phone = p; break; }
     case 'tz': { const c = t.replace(/[\s-]/g, ''); if (!/^\d{5,9}$/.test(c)) return { reply: 'תעודת זהות או ח.פ: עד 9 ספרות, בלי אותיות.' }; d.tz = c; break; }
@@ -164,22 +177,57 @@ function step(s, text, now) {
     case 'confirm': {
       if (yes(t) || /^\s*(מאשר|מאשרת|אישור|נכון)\s*[.!]*\s*$/.test(t)) return { reply: null, save: true };
       const f = /^\d{1,2}$/.test(t) ? FIX[t] : '';
-      if (f) { s.fixing = true; s.step = f; if (f === 'date' && d.method === '2') return step(s, '', now); return { reply: ask(f) }; }
-      return { reply: 'כתבו *כן* כדי לרשום, מספר שורה לתיקון, או ביטול.' };
+      if (f) { s.fixing = true; s.step = f; if (f === 'date' && d.method === '2') return step(s, '', now); return { reply: ask(f, s) }; }
+      const c = freeFix(s, t, now); if (c) return c;
+      return { reply: 'לא הבנתי מה לתקן. אפשר לכתוב למשל "נייד 0541234567", "תאריך 5.1 10-12", או מספר שורה מהסיכום. לרישום: *כן*' };
     }
     default: return { reply: null };
   }
   next(s);
-  return { reply: s.step === 'confirm' ? null : ask(s.step) };
+  return { reply: s.step === 'confirm' ? null : ask(s.step, s) };
+}
+
+// RULE (Yardiv 29/12/2026): the rep fixes the summary in plain words ("הנייד 054...", "תאריך 5.1 16-20", "4 ספרות 1234", "ESIM")
+// and gets the updated summary back, without being asked all the questions again. Do not remove.
+const FIELD_WORDS = [
+  ['track', /^(מסלול|חבילה|החבילה|המסלול)/], ['name', /^(שם הלקוח|שם לקוח|שם|השם)/], ['phone', /^(הנייד הראשי|נייד ראשי|הנייד|נייד|טלפון|הטלפון)/],
+  ['tz', /^(תעודת זהות|ת"ז|תז|ת.ז|ח"פ|חפ)/], ['address', /^(הכתובת|כתובת)/], ['numbers', /^(המספרים|מספרים|מספרים לניוד|הקווים|קווים)/],
+  ['date', /^(תאריך המשלוח|תאריך משלוח|תאריך|משלוח|המשלוח)/], ['window', /^(חלון|החלון|שעות)/], ['marketing', /^(מידע שיווקי|שיווקי|דיוור)/],
+  ['parental', /^(בקרת הורים|בקרת תורים|בקרה)/], ['last4', /^(4 ספרות|ארבע ספרות|ספרות|אמצעי תשלום|כרטיס)/], ['method', /^(שיטת ניוד|שיטה)/],
+];
+function freeFix(s, t, now) {
+  const tryField = (f, v) => {
+    const saved = JSON.parse(JSON.stringify(s));
+    s.step = f; s.fixing = true;
+    if (f === 'date') {
+      const m = v.match(/^(.*?)\s+(\d{1,2}\s*-\s*\d{1,2})\s*$/); // "5.1 16-20" fixes date and window together
+      if (m && s.data.method !== '2') { const r1 = step(s, m[1], now); if (s.step !== 'window') { Object.assign(s, saved); return r1; } return step(s, m[2], now); }
+    }
+    const r = step(s, v, now);
+    if (s.step !== 'confirm' && s.step === f) Object.assign(s, saved, { step: 'confirm', fixing: false }); // invalid value: stay on the summary
+    return r;
+  };
+  const x = t.replace(/^(תתקן|תקן|לתקן|תשנה|שנה|טעות|טעיתי)\s*(את\s*)?(ה)?/, '').trim();
+  for (const [f, re] of FIELD_WORDS) {
+    const m = x.match(re); if (!m) continue;
+    const v = x.slice(m[0].length).replace(/^\s*(הוא|היא|זה|צריך להיות|ל-|ל)?\s*[:\-–]?\s*/, '').trim();
+    if (!v) { s.step = f; s.fixing = true; return { reply: ask(f, s) }; }
+    return tryField(f, v);
+  }
+  // A bare value that can only be one thing.
+  if (/^(e?sim|sim\/esim|איסים|סים)$/i.test(x.replace(/\s/g, ''))) return tryField('method', x);
+  if (/\n/.test(x) && x.split(/\n/).every((l) => mobile9(l) || /^(חדש|קו חדש)$/.test(l.trim()))) return tryField('numbers', x);
+  if (parseDate(x.replace(/\s+\d{1,2}\s*-\s*\d{1,2}\s*$/, ''), now) && /\d/.test(x)) return tryField('date', x);
+  return null;
 }
 
 // Row in the month tab layout (A..Z). null = leave the cell as it is (office columns H, J, N).
 function buildRow(s, repName, now) {
-  const d = s.data; const n = ilNow(now); const t = TRACKS[d.track]; const cnt = d.numbers.length;
+  const d = s.data; const n = ilNow(now); const t = s.tracks[d.track]; const cnt = d.numbers.length;
   const nums = d.numbers.map((x) => (x === 'חדש' ? 'חדש' : Number(x)));
   const notes = ['מידע שיווקי: ' + d.marketing, 'בקרת הורים: ' + d.parental, '4 ספרות: ' + d.last4, 'שוקף: כן', 'הוזן בבוט'];
   if (cnt > 10) notes.push('מספרים 11+: ' + d.numbers.slice(10).map((x) => (x === 'חדש' ? 'חדש' : '0' + x)).join(', '));
-  const row = [repName, n.d + '.' + n.mo, d.name, Number(d.phone), d.tz, d.address, t.g, null, t.price(cnt), null,
+  const row = [repName, n.d + '.' + n.mo, d.name, Number(d.phone), d.tz, d.address, t.g, null, price(t, cnt), null,
     d.method === '2' ? '' : d.date + ' ' + d.window, 'ממתין לביצוע ', METHODS[d.method], null, cnt];
   for (let i = 0; i < 10; i++) row.push(nums[i] === undefined ? null : nums[i]);
   row.push(notes.join(' | '));
@@ -200,6 +248,11 @@ function makeWizard(deps) {
     const r = await sheets('GET', `spreadsheets/${GOALS_ID}/values/יעדים!A2:B200`);
     for (const row of (r.body && r.body.values) || []) if (row && dg(row[1]).slice(-9) === s9) name = norm(row[0]);
     return name || MGRS[s9] || '';
+  }
+  async function loadTracks() {
+    try { const r = await sheets('GET', `spreadsheets/${SHEET_ID}/values/'חבילות'!A1:H20`); const t = parseTracks(r.body && r.body.values); if (t.length) return t; log({ ev: 'pele_tracks_empty' }); }
+    catch (e) { log({ ev: 'pele_tracks_err', err: String(e) }); }
+    return DEFAULT_TRACKS;
   }
   async function writeRow(s, repName) {
     const now = nowFn(); const tab = monthTab(now);
@@ -239,9 +292,9 @@ function makeWizard(deps) {
       if (!START.test(t) || !allowed(s9)) return false;
       let rep = ''; try { rep = await repInfo(s9); } catch (e) { log({ ev: 'pele_rep_err', err: String(e) }); }
       if (!rep) { await reply(chatId, 'לא זיהיתי את המספר שלך ברשימת הנציגים, אז אי אפשר להזין עסקת פלאפון. פנה/י לקורל.'); return true; }
-      s = { step: 'track', data: {}, rep, ts: now.getTime() }; all[s9] = s; put(all);
-      log({ ev: 'pele_start', rep });
-      await reply(chatId, ask('track')); return true;
+      s = { step: 'track', data: {}, rep, ts: now.getTime(), tracks: await loadTracks() }; all[s9] = s; put(all);
+      log({ ev: 'pele_start', rep, tracks: s.tracks.length });
+      await reply(chatId, ask('track', s)); return true;
     }
     s.ts = now.getTime();
     if (CANCEL.test(t)) { delete all[s9]; put(all); log({ ev: 'pele_cancel', rep: s.rep, step: s.step }); await reply(chatId, 'בוטל. העסקה לא נרשמה. כדי להתחיל מחדש כתבו "פלאפון".'); return true; }
@@ -262,4 +315,4 @@ function makeWizard(deps) {
   };
 }
 
-module.exports = { makeWizard, step, summary, buildRow, parseDate, mobile9, TRACKS, START };
+module.exports = { makeWizard, step, summary, buildRow, parseDate, mobile9, parseTracks, price, DEFAULT_TRACKS, START };

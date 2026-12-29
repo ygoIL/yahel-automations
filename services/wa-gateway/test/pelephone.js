@@ -13,7 +13,8 @@ assert.deepStrictEqual(P.parseDate('מחר', now), { d: 30, mo: 12, y: 2026 });
 assert.strictEqual(P.parseDate('28.12', now), null); // yesterday -> next year is > 60 days
 assert.strictEqual(P.parseDate('31.2', now), null);
 // prices
-const p5 = P.TRACKS['1'].price, p4 = P.TRACKS['2'].price;
+const p5 = (n) => P.price(P.DEFAULT_TRACKS[0], n), p4 = (n) => P.price(P.DEFAULT_TRACKS[1], n);
+assert.deepStrictEqual(P.parseTracks([['h'], ['דור 5', '1000 GB', '39.90', 35, 33, 25, 25, 'כן'], ['ישן', '300 GB', 30, 30, 30, 30, 30, 'לא'], ['חסר מחיר', '800 GB', '', 1, 1, 1, 1, 'כן']]), [{ label: 'דור 5', g: '1000 GB', p: [39.9, 35, 33, 25, 25] }]);
 assert.deepStrictEqual([1, 2, 3, 4, 7].map(p5), [39.9, 35, 33, 25, 25]);
 assert.deepStrictEqual([1, 2, 3, 4, 5, 8].map(p4), [29.9, 30, 30, 25, 20, 20]);
 
@@ -21,6 +22,7 @@ assert.deepStrictEqual([1, 2, 3, 4, 5, 8].map(p4), [29.9, 30, 30, 25, 20, 20]);
 const tabs = { 'דצמבר 2026': [['', 'תאריך מכירה', 'שם לקוח', 'נייד ראשי', 'תעודת זהות', 'כתובת', 'סוג מסלול', 'נסיונות ניוד', 'הערות', 'מספר לקוח', 'תאריך משלוח', 'אקטיבציה', 'שיטת ניוד', 'פעיל', 'כמות', 'מספר 1'], ['x', '1.12', 'old', '541111111'], [], ['y', '2.12', 'old2', '542222222']] };
 const writes = [];
 async function sheets(method, rel, body, qs) {
+  if (rel.includes("'חבילות'")) return { status: 200, body: { values: [['h'], ['דור 5 · 1000GB', '1000 GB', 39.9, 35, 33, 25, 25, 'כן'], ['ישן', '300 GB', 30, 30, 30, 30, 30, 'לא'], ['דור 4 · 400GB', '400 GB', 29.9, 30, 30, 25, 20, 'כן']] } };
   if (rel.includes('12NkSDD2')) return { status: 200, body: { values: [['אופק סיני', '0536229225']] } };
   if (/spreadsheets\/[^/]+$/.test(rel)) return { status: 200, body: { sheets: Object.keys(tabs).map((title) => ({ properties: { title } })) } };
   const m = rel.match(/values\/'([^']+)'!([A-Z]+)(\d+):([A-Z]+)(\d+)/); const tab = tabs[m[1]];
@@ -36,8 +38,9 @@ const say = async (text, sender = '972536229225') => { sent.length = 0; const ok
 (async () => {
   assert.strictEqual((await say('פלאפון', '972500000000')).ok, false); // not allowed -> AI as before
   assert.strictEqual((await say('שלום')).ok, false); // no session -> AI
-  let r = await say('פלאפון'); assert.ok(r.ok && /איזה מסלול/.test(r.msg));
-  r = await say('3'); assert.ok(/1 או 2/.test(r.msg));
+  let r = await say('פלאפון'); assert.ok(r.ok && /איזו חבילה/.test(r.msg));
+  assert.ok(/1\) דור 5/.test(r.msg) && /2\) דור 4/.test(r.msg) && !/ישן/.test(r.msg), r.msg);
+  r = await say('3'); assert.ok(/מספר החבילה/.test(r.msg));
   await say('1'); await say('ישראל ישראלי'); r = await say('12345'); assert.ok(/לא נראה כמו נייד/.test(r.msg));
   await say('054-1234567'); await say('012345678'); await say('תל אביב הרצל 5'); await say('1');
   r = await say('0541234567\n0529999999\nחדש'); assert.ok(/תאריך משלוח/.test(r.msg));
@@ -47,6 +50,12 @@ const say = async (text, sender = '972536229225') => { sent.length = 0; const ok
   r = await say('לא'); assert.ok(/בלי שיקוף אין אישור/.test(r.msg));
   r = await say('מה קורה'); assert.ok(/בלי שיקוף/.test(r.msg));
   r = await say('שוקף'); assert.ok(/סיכום/.test(r.msg) && /33 ₪/.test(r.msg) && /3\.1 10-12/.test(r.msg), r.msg);
+  r = await say('הנייד הוא 0527777777'); assert.ok(/סיכום/.test(r.msg) && /0527777777/.test(r.msg), r.msg);
+  r = await say('תאריך 4.1 16-20'); assert.ok(/4\.1 16-20/.test(r.msg), r.msg);
+  r = await say('תקן כתובת חיפה הרצל 7'); assert.ok(/חיפה הרצל 7/.test(r.msg), r.msg);
+  r = await say('נייד 123'); assert.ok(/לא נראה כמו נייד/.test(r.msg)); r = await say('בלה בלה'); assert.ok(/לא הבנתי מה לתקן/.test(r.msg));
+  r = await say('נייד 0541234567'); assert.ok(/0541234567/.test(r.msg));
+  r = await say('תל אביב הרצל 5'.replace(/.*/, 'כתובת תל אביב הרצל 5')); assert.ok(/סיכום/.test(r.msg));
   r = await say('6'); assert.ok(/SIM או ESIM/.test(r.msg));
   r = await say('2'); assert.ok(/ESIM, בלי משלוח/.test(r.msg), r.msg);
   r = await say('כן'); assert.ok(/נרשמה/.test(r.msg) && /שורה 5/.test(r.msg), r.msg);
