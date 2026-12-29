@@ -29,7 +29,7 @@ let VENDOR_RULES = loadVendorRules();
 // carry יהל גלובל's own number. They are kept (never deleted) in their own folder, not counted, not for review.
 const RELEVANT_FROM = process.env.INVOICES_RELEVANT_FROM || '2025-01-01';
 const OLD_PATH = ['לא רלוונטי - לפני 2025'];
-const RULES_VERSION = () => crypto.createHash('sha256').update(JSON.stringify([VENDOR_RULES, BUSINESSES.map((b) => b.names), RELEVANT_FROM, 'notes-id-1'])).digest('hex').slice(0, 12);
+const RULES_VERSION = () => crypto.createHash('sha256').update(JSON.stringify([VENDOR_RULES, BUSINESSES.map((b) => b.names), RELEVANT_FROM, 'notes-id-1', 'number-rule-1'])).digest('hex').slice(0, 12);
 const ruleHit = (pat, name, id) => (/^\d+$/.test(String(pat)) ? !!id && String(pat) === id : !!name && (' ' + name + ' ').includes(' ' + norm(pat) + ' ')); // whole words
 // Optional limits on a rule: number (exact invoice numbers, a string or a list), from / to (document date, inclusive).
 // Rules with a number come first, so a decision on one invoice beats a general rule for the same supplier.
@@ -127,6 +127,13 @@ function decide(ex) {
   if (issuer) return r(issuer, credit ? 'credit' : 'income', 'ok', 'high', `הונפק ע"י ${issuer.short} (${issuer.id})`);
   // The extractor sometimes leaves recipient_id empty when the number is printed unusually ("51735945-1") and only
   // mentions it in its notes: take one of our numbers from there when exactly one business matches.
+  // An owner decision about one specific invoice number beats the ID printed on it (e.g. reissued to the other business).
+  const nr = vendorRule(ex);
+  if (nr && nr.number) {
+    if (nr.business === 'personal') return { business: null, direction: null, status: 'personal', confidence: 'medium', byRule: true, reason: `מסמך פרטי לפי כלל חשבונית (${nr.match})` };
+    const nb = BUSINESSES.find((x) => x.key === nr.business);
+    return { ...r(nb, credit ? 'credit' : 'expense', 'ok', 'medium', `שויך לפי החלטת בעל העסק על חשבונית זו (${nr.match} → ${nb.short})`), byRule: true };
+  }
   if (!recip && !digits(ex.recipient_id)) {
     const inNotes = [...new Set((String(ex.notes || '').match(/\d[\d\- ]{7,12}\d/g) || []).map(digits))]
       .map((n) => bizById(n)).filter(Boolean);
