@@ -30,3 +30,11 @@ if(!(w.length===1&&w[0].range==="'דצמבר 2026'!K3"&&/שומר ע"י סתיו
   if(!(a.length===1&&a[0].values[0][1]==='4000011'&&/^נפל 15\/12 – אין סיב/.test(a[0].values[0][5]))) { console.error('FAIL two yes columns',JSON.stringify(a)); process.exit(1); }
   console.log('retention-scenario two yes columns ok');
 }
+// Owner 29/12/2026: no 24-hour wait before retention, so the message to Tali about new customers does not say the rep had 24 hours.
+{
+  const row=(c,p)=>['2026-12-17 09:50',c,'לקוח '+c,p,'שרון','ההתקנה נפלה (חודש דצמבר 2026)','','','2026-12-17 09:50','','','','','','|'];
+  const say=(...rows)=>f({vr:JSON.stringify([{valueRange:{range:"'שימורים לטלי'!A1:Q3000",values:[T,...rows]}}]),tabs:JSON.stringify([]),now:'2026-12-17T10:00:00'}).msgs.map((x)=>x.msg);
+  const one=say(row('4000021','050-5000001')), two=say(row('4000021','050-5000001'),row('4000022','050-5000002'));
+  if(!(one.length===1&&one[0].includes('היי טלי, נכנס לקוח חדש:\n')&&two.length===1&&two[0].includes('היי טלי, נכנסו 2 לקוחות חדשים:\n')&&!/לא ענה/.test(one[0]+two[0]))) { console.error('FAIL message to Tali',JSON.stringify([one,two])); process.exit(1); }
+  console.log('retention-scenario message to Tali ok');
+}
