@@ -225,6 +225,14 @@ assert.ok(!sch.due(S10, '2026-12-19T08:00:30Z', new Date('2026-12-19T12:00:00Z')
   assert.strictEqual(R.supplierKey({ supplier_name: 'Celonis Inc. (Make)' }), R.supplierKey({ supplier_name: 'Celonis Inc.' }));
   assert.strictEqual(R.supplierKey({ supplier_name: 'טוצ\'אט בע"מ' }), R.supplierKey({ supplier_name: 'טוצ\'אט' }));
   assert.notStrictEqual(R.supplierKey({ supplier_name: 'Coca Cola' }), R.supplierKey({ supplier_name: 'Cola' }));
+  // recipient number only in the extractor's notes, printed as 51735945-1
+  { const base = { is_accounting_document: true, doc_type: 'tax_invoice', date: '2026-11-14', supplier_name: 'כרמל פתרונות תוכנה', supplier_id: '514000000' };
+    const g = R.assign({ ...base, recipient_name: 'לקוח', recipient_id: null, notes: 'Recipient ID printed as 51735945-1 (ע.מ/ת.ז) is not standard' });
+    assert.strictEqual(g.business, 'global'); assert.strictEqual(g.byRule, true);
+    const c = R.assign({ ...base, recipient_name: 'יהל תקשורת', recipient_id: null, notes: 'Recipient ID printed as 51735945-1' });
+    assert.strictEqual(c.status, 'review');
+    const t = R.assign({ ...base, recipient_name: 'יהל תקשורת', recipient_id: '206984015', notes: 'mentions 517359451' });
+    assert.strictEqual(t.business, 'tikshoret'); }
 
   // report text
   const txt = I.summaryText({ kind: 'daily', saved: [{ business: 'global', direction: 'expense', total: 499, currency: 'ILS' }, { business: 'global', direction: 'expense', total: 15, currency: 'USD' }], reviews: ['Anthropic: x'], failed: [], stats: { dup: 2 } });
