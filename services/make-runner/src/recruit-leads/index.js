@@ -9,6 +9,7 @@
 // Every lead is also added to the managers' Google Sheet (sheet.js), after the sends, so a sheet problem never holds back a WhatsApp.
 const store = require('../store');
 const sheet = require('./sheet');
+const screen = require('./screen');
 
 const E = process.env;
 const STATE = 'jobs/recruit-leads';
@@ -114,6 +115,13 @@ async function run({ dry = true, now = Date.now(), deps = {} } = {}) {
         const f = await sheet.feedback(rows, st.rows, st.crm, io); st.sheet.meta = f.off ? 'off' : f.sent; res.meta = f.sent;
       } catch (e) { st.sheet = { ...st.sheet, ok: false, failedAt: res.at, error: String(e.message || e).slice(0, 200) }; res.sheetError = st.sheet.error; }
     }
+    if (!dry && screen.status().mode !== 'off') { // the WhatsApp questionnaire to new candidates (screen.js); never holds back the rest
+      try {
+        const list = leads.map(({ lead: l, questions }) => ({ id: l.id, at: l.created_time, ...parse(l, questions) }));
+        const s = await (deps.screen || screen).startNew(list, { now }); const w = await (deps.screen || screen).sweep({ now });
+        res.screen = { ...s, ...w };
+      } catch (e) { res.screenError = String(e.message || e).slice(0, 200); }
+    }
     if (!dry) {
       for (const [id, d] of Object.entries(st.done)) if (Date.parse(d.at) < now - KEEP_DAYS * 86400000) delete st.done[id];
       for (const [id, at] of Object.entries(st.rows)) if (Date.parse(at) < now - KEEP_DAYS * 86400000) { delete st.rows[id]; delete st.crm[id]; }
@@ -147,11 +155,11 @@ function start(log = (o) => console.log(JSON.stringify(o))) {
   const tick = () => {
     if (mode() === 'off' || !configured() || busy) return;
     run({ dry: mode() === 'dry' })
-      .then((r) => { const st = state(); if (st.errors) { st.errors = 0; store.save(STATE, st); } if (r.pending || r.added || r.meta || r.sheetError) log({ ev: 'recruit_leads', ...r }); })
+      .then((r) => { const st = state(); if (st.errors) { st.errors = 0; store.save(STATE, st); } if (r.pending || r.added || r.meta || r.sheetError || r.screenError || (r.screen && (r.screen.started || r.screen.late || r.screen.error))) log({ ev: 'recruit_leads', ...r }); })
       .catch((e) => { log({ ev: 'recruit_leads_err', err: String(e.message || e).slice(0, 200) }); return onError(e).catch(() => {}); });
   };
   timer = setInterval(tick, EVERY()); setTimeout(tick, 20000);
 }
-const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, forms: FORMS(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, sheet: st.sheet || (sheetOn() ? null : 'off'), lastOk: st.lastOk || null, last: st.last || null }; };
+const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, forms: FORMS(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, sheet: st.sheet || (sheetOn() ? null : 'off'), lastOk: st.lastOk || null, last: st.last || null, screen: screen.status() }; };
 
-module.exports = { run, start, status, test, message, onError, fetchLeads };
+module.exports = { run, start, status, test, message, onError, fetchLeads, parse };
