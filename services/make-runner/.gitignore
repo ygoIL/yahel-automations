@@ -4,3 +4,8 @@ node_modules/
 test/.data-leads/
 test/.data-br/
 test/.data-noanswer/
+test/.data-dialer/
+test/.data-dedupe/
+test/.data-whatsapp/
+test/.data-advance/
+test/.data-attendance/

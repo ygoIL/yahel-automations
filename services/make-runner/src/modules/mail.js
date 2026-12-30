@@ -79,6 +79,8 @@ async function outlookReply(mp) {
   return { id: d.body.id, threadId: mp.threadId };
 }
 // Gmail search (subset) -> Outlook messages in the shape the scenarios read (subject, fullTextBody, from, ...)
+// RULE (16/12/2026): newest first. Without $orderby Graph returned an arbitrary 50 of 3 days' 50+ replies, so a new reply from the
+// company surfaced hours late and "הקדמות 4" sent a reminder after the answer had arrived. Do not remove.
 async function outlookWatch(p, scenario) {
   const q = String(p.q || '');
   const froms = [...q.matchAll(/from:([^\s)]+)/g)].map((m) => m[1]);
@@ -86,7 +88,7 @@ async function outlookWatch(p, scenario) {
   const since = new Date(Date.now() - days * 864e5).toISOString().replace(/\.\d+Z$/, 'Z');
   let filter = `receivedDateTime ge ${since}`;
   if (froms.length) filter += ' and (' + froms.map((f) => `from/emailAddress/address eq '${f}'`).join(' or ') + ')';
-  const r = await graph('GET', '/me/mailFolders/inbox/messages', { qs: [{ key: '$filter', value: filter }, { key: '$top', value: '50' }, { key: '$select', value: 'id,conversationId,subject,from,toRecipients,receivedDateTime,body,bodyPreview,internetMessageId' }], headers: [{ key: 'Prefer', value: 'outlook.body-content-type="text"' }] });
+  const r = await graph('GET', '/me/mailFolders/inbox/messages', { qs: [{ key: '$filter', value: filter }, { key: '$orderby', value: 'receivedDateTime desc' }, { key: '$top', value: '100' }, { key: '$select', value: 'id,conversationId,subject,from,toRecipients,receivedDateTime,body,bodyPreview,internetMessageId' }], headers: [{ key: 'Prefer', value: 'outlook.body-content-type="text"' }] });
   const stKey = `watch/outlookgmail_${scenario.id}`; const st = store.load(stKey, { seen: [] });
   const fresh = (r.body.value || []).filter((m) => !st.seen.includes(m.id)).sort((a, b) => String(a.receivedDateTime).localeCompare(String(b.receivedDateTime))).slice(-(Number(p.limit) || 20));
   st.seen = [...new Set([...st.seen, ...(r.body.value || []).map((m) => m.id)])].slice(-5000); store.save(stKey, st);

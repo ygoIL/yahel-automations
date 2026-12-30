@@ -1,4 +1,5 @@
 // Offline tests for the global dedupe decision rules.
+process.env.TOCHAT_TARGET = process.env.TOCHAT_TARGET || 'tochat'; // these tests cover the ToChat paths; test/dialer.js covers the dialer
 process.env.DATA_DIR = require('path').join(__dirname, '.data-dedupe'); require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
 const assert = require('assert');
 const { decide, message, isOurRep } = require('../src/dedupe');

@@ -26,6 +26,16 @@ if a value equals a listed name (or contains a full name of 2+ words) the send i
 The service account needs view access to the sheet; on a read error the last good list is used (`/data/blocked-reps.json`).
 `GET /admin/blocked-reps[?refresh=1]` shows the loaded names and the last error.
 
+## מוטרדים → Yahel Dialer blocked list (`src/mutradim/`)
+Replaces the Make blueprints 10024934 / 10089395 (now `off`). Every 30 min, 07:00–22:00, reads `MS_MAILBOX` for mails from
+`MUTRADIM_SENDERS` (default יורן `YTwito@yes.co.il`, שחר `SKotigaro@yes.co.il`) of the last `MUTRADIM_LOOKBACK_H` (72) hours.
+A complaint = מוטרד / הטרדה / להסיר / הסרה / לחסום / לא להתקשר… in the subject, the sender's own text, or (forward) the forwarded message.
+Phones (0XX, 05X, +972, 972) come from the subject + the sender's own text; a forward with none there → the forwarded message.
+Signature lines (titles, משרד/נייד, headers) and `MUTRADIM_IGNORE_PHONES` (+ Yoran's 050-8680888 / 09-7615532) are skipped.
+Each phone → dialer `POST /public/suppressions`. Each mail is handled once; a failed block is retried. No phone / more than 6 → not blocked, listed for a manual check.
+WhatsApp to `MUTRADIM_ALERT_PHONE` (default `DEDUPE_ALERT_PHONE`) only when something was blocked or needs a check.
+`GET /admin/mutradim` status · `POST /admin/mutradim/run?dry=1` (`dry=0` real, `since=<ISO>` backfill, `reprocess=1`) · `POST /admin/mutradim/mode {"mode":"off|dry|live"}`.
+
 ## Re-export a scenario from Make
 `NODE_USE_ENV_PROXY=1 node tools/export.js <secrets.json> <scenarioId>` then `node tools/scrub-headers.js <secrets.json>`; put new secret values into Railway variables.
 
@@ -64,3 +74,77 @@ have an open follow-up anywhere (always), or that are open in another campaign �
 Pinned campaigns: `GET/POST /admin/dedupe/pinned {"names":[...]}`; the hourly dedupe also keeps the copy in a pinned campaign. Log: `GET /admin/upload-guard`. `UPLOAD_GUARD=off` disables.
 Hourly pass reads focus + prioritized + every campaign whose status is ON (so a campaign opened during the day is covered), rotating big ones under `DEDUPE_MAX_ROWS` (default 90k).
 Prioritized campaigns also come from the sheet tab `קמפיינים מתועדפים` (A2:A, first = most important) in 1-mXfg…; Steve gets a WhatsApp at 08:40 (Sun–Fri) asking which campaigns matter today.
+
+## WhatsApp inside the Yahel Dialer (`src/dialer/whatsapp.js`)
+The dialer has a "וואטסאפ" panel where a rep sees the customer's messages and answers (dialer docs/66, its "חיבור כללי" channel). make-runner is the bridge to ManyChat:
+
+* **in** – a customer's free text reaches `/hook/qhvvm8…` (ManyChat's Default Reply, scenario 9924268) as before; it is also posted to the dialer (`POST /public/whatsapp/messages`) with the WhatsApp number, the name and ManyChat's subscriber id (`contactRef`). Skipped: no id, no number, Steve's own number (`DIALER_WA_SKIP_PHONES`), the same text again within 10 seconds.
+* **out** – the rep's answer arrives as the dialer event `WHATSAPP_OUT` on `/dialer/events/<DIALER_HOOK_TOKEN>` (add that event in the dialer's "הודעות למערכות אחרות", same address as the other events). It is sent like every free text here: the text into custom field `MANYCHAT_TEXT_FIELD` (14739095), then flow `MANYCHAT_TEXT_FLOW_NS` (`content20260930150123_063231`). The dialer is told `SENT` or `FAILED` with ManyChat's reason (`POST /public/whatsapp/statuses`). A blocked rep's answer is not sent.
+
+`DIALER_WHATSAPP` = `live` (default) / `dry` / `off`; `DIALER_WA_CHANNEL_ID` (default: the channel "מניצ'ט", be6442d4-…). Uses the existing `DIALER_API_KEY` and `MANYCHAT_API_KEY`. Status and the last 30 messages (no text, no numbers): `GET /admin/dialer` → `whatsapp`. Text only, and only inside WhatsApp's 24 hours.
+
+## סטטוס נציגים – talk-time report (`src/dialer/repstatus.js`)
+Replaces the Mac scheduled task that read ToChat. Sun–Thu at `REPSTATUS_TIMES` (default `12:28,17:28`, Israel time) it builds the reps' talk-time status and sends it on WhatsApp (wa-gateway `/send`):
+
+* **data** – answered calls from the Yahel Dialer (the shikuf index, `shikuf.allCalls()`, synced every 5 min); closings = SALE events in `dialer/index`. Reps = tab `יעדים` of `REPSTATUS_SHEET_ID` (A name, B phone, K team, L fired, N send?), without fired reps, `הנהלה` and managers.
+* **report** – team line (worked / average / answered calls / closings), "🔁 חוזרים בתחתית" (days in a row in the bottom 5, previous days' times), leaders / middle / bottom 5, evening: who did not work today, and dialer agents not found in יעדים.
+* **midday only** – a private nudge to the bottom 5 (wa-gateway `/gate`, held over Shabbat; skips `N=לא` and blocked reps) and a message to the reps group `REPSTATUS_GROUP`.
+* Each slot is sent once per day (`jobs/repstatus-sent`); a run up to 90 min late still goes out.
+
+* **16:00 push** (`REPSTATUS_PUSH_TIMES`, default `16:00`; empty = off; Sun–Thu, up to 30 min late, once a day) – only one message to `REPSTATUS_GROUP`: "עוד שעה וחצי לסיום 🔥" with today's average phone time. No report, no nudges. Preview: `POST /admin/repstatus?push=1` (dry), `&dry=0` sends.
+
+Env: `REPSTATUS_MODE` = `live` (default) / `dry` / `off`, `REPSTATUS_TO` (default Steve, Yarden), `REPSTATUS_GROUP`, `REPSTATUS_TIMES`, `REPSTATUS_ALIASES` (JSON `{"name in יעדים":"name in the dialer"}`).
+`GET /admin/repstatus` – status and last runs; `POST /admin/repstatus?slot=12:28` – preview (dry, returns the text); `&dry=0` sends, `&force=1` again the same day.
+
+## קצב שיחה – 12:30 talk-share message to the yes reps group (`src/dialer/talkpace.js`)
+Sun–Thu at `TALKPACE_TIME` (default `12:30`, Israel; never Fri/Sat; up to 20 min late after a restart) one message to the group `TALKPACE_GROUP` (default the yes reps group `120363403845988381@g.us`):
+
+* **who** – tab `יעדים` of `TALKPACE_SHEET_ID` (default the sales report): L (מפוטר / סיים) = `FALSE` and N (לשלוח?) = `כן`, without team `הנהלה`. Names matched to the dialer by first name + surname (either side may be shorter, e.g. `עדיאל` ↔ `עדיאל מתתיהו`; final letters ignored; never a guess between two candidates), plus repstatus' aliases / `TALKPACE_ALIASES`.
+* **data** – the dialer's read-only `GET /public/agent-day` (today 00:00 → now): connected = every state but OFFLINE (`agent_status_event`), break = UNAVAILABLE + BREAK, calls / talk from `call` (`ended_at - connected_at`, no simulation calls) and the median call. Talk share = talk / connected.
+* **rules** – judged: connected 60+ min; fewer than 10 judged → nothing is sent. Outliers: share < ¾ of the median, lowest 5, with reasons (45+ min break → הרבה הפסקות, median call < 15 s → מנתק מהר, < 20 calls → מעט שיחות; none of them → זמן ארוך בין שיחות). Leaders: top 3. Range X%-Y% = the middle half (quartiles), rounded to tens. No outliers → only the compliment. First names only (a surname initial only if two named reps share a first name).
+* **owner only** – reps who did not connect at all are never in the group; their names go to `TALKPACE_OWNER` (default `DEDUPE_ALERT_PHONE` / Steve). If the dialer data cannot be read, the owner gets one note and nothing goes to the group.
+* **sending** – wa-gateway `/send` with `GATEWAY_KEY`; success = 200 with `idMessage`; one retry at most; the day is marked before the first try, so a restart never sends twice.
+
+`TALKPACE_MODE` = `live` (default) / `dry` / `off`. `GET /admin/talkpace` – status and last runs; `POST /admin/talkpace` – preview (dry, returns the text); `?dry=0` sends, `&force=1` again the same day.
+
+## Nightly advance report (`src/advance-report/`)
+Every evening at 20:00 (`ADVANCE_REPORT_TIME`), Sun–Thu + Sat night (Friday skipped – no installs on Saturday), a WhatsApp goes to `הנהלה מצומצם` (`ADVANCE_REPORT_CHAT`) with every customer whose advance (הקדמה) to **tomorrow** was requested and not approved:
+customer number, name, mobile, product (`מה נמכר?`, col K) and converters (`ממירים`, col R) from the דוח מכר month tabs, plus status / requested window / rep.
+Requests come from the mailbox (Outlook `MS_MAILBOX`: sent mails to hakdamot-digital, body `הקדמה לתאריך D/M`) and from data store 191414; approved = data store `אושר` or the latest company reply after the request classifies as approved (same rules as scenario 9893530).
+`ADVANCE_REPORT_MODE` = live (default) / dry / off. `POST /admin/advance-report/run?dry=1` (dry=0 sends), `GET /admin/advance-report/runs`.
+
+## שימורים → Yahel Dialer (`src/retention/`)
+Owner 14/12/2026: the customers in the tab `שימורים לטלי` of the דוח מכר are worked in the dialer campaign **"שימורים"** (Yuval and Tali), not in the tab. The tab only shows the data.
+* **rows move** – the back office sorts the month tabs, groups red rows and edits install dates (owner 17/12/2026). A customer is found in a month tab by customer number, else by phone when only one row has it; columns by header (`שם לקוח`, `נייד`, `מספר לקוח`, `תאריך התקנה`, `נציג מוכר`, `הערות`, `תיעוד yes`, `הסבר נציג`, …). The cell address in N is only the tab name now. Since 20/12/2026 a new row's N ends with `#customer number`, and an address another customer's old row holds never blocks a customer (3115188 was marked as moved every hour and never added). Scenario 10132298 writes `✅ שומר ע"י` the same way.
+* **two yes columns** – a month tab may hold two `תיעוד yes` columns (December 2026: an old copy in S, the live one in Y). Per customer the newest note counts, by its date; on the same date the later column (owner 21/12/2026; also in scenario 10132298).
+* **fine again** – a row nobody worked yet (G empty) whose deal is not red, not cancelled in `הערות`, not fallen in `תיעוד yes`, with an install date from today on → G `לא רלוונטי`, H `העסקה חזרה לתקינה …`. Its lead in the dialer cannot be closed through the API: its note becomes `לא להתקשר – …` and its priority 0.
+* **mark** – every 10 minutes, the deals of this month and last month (last month since 21/12/2026: nine November deals turned red on 20/12 and never went in) whose name cell is red or whose `הערות` says cancelled, with an empty `הסבר נציג`, get `⏳ DD/MM | ישיר לטלי` (owner 17/12/2026; before, only scenario 9903495 did it, Sun–Thu 09:00). A customer who already has a row in the tab gets `➡️ כבר בשימורים` instead. The month tab must have a column whose header starts with `הסבר נציג`; without it nothing enters (16/12/2026 the December one was deleted). `RETENTION_MARK=off` turns it off.
+* **in** – who enters the tab is unchanged (scenario 10132298: 24h without the rep's explanation, or `ישיר לטלי`). Every 10 minutes the open rows (no שומר / לא שומר / לא רלוונטי) of **this month and last month** go into the campaign: this month first, newest first (the dialer takes no priority field, so priority is the upload order; a new customer goes in within 10 minutes). Also back in: every `לא שומר` row of this + last month, also where Tali wrote he refused – G becomes `בטיפול`, H starts with `הוחזר לשימורים`. Deals of this + last month that fell with the rep's explanation (`… (נציג DD/MM)` in `הסבר נציג`) and never reached the tab are added to it first. The lead note: what happened, the rep's explanation, the cancellation reason from `תיעוד yes` (the daily yes report), `הערות`, what was sold / plan / converters from the month tab, Tali's status and notes, the AI summary of the original closing call (dialer calls index, else `לוג שיקופים`; the selling rep's call first, then the longest), sale month, the selling rep, customer number, earlier notes. `POST /admin/retention/refresh-notes` rewrites the notes of leads already in the campaign (dry by default). Column P = `בקמפיין DD.MM`. One row per phone goes in a round; the customer's other open rows follow it (marked when it goes in). Only `ALREADY_IN_CAMPAIGN` / `OPEN_IN_CAMPAIGN` mark a skipped row; `DUPLICATE_IN_REQUEST` never does (rows it marked before 15/12/2026 are unmarked and sent again). A customer already open in the tab is not adopted again.
+* **back** – a status saved on a lead of the campaign (`STATUS_SAVED` / `DEAL_CLOSED`) is written to the row: G (SALE → `שומר ✅`, NOT_INTERESTED → `לא שומר ❌`, wrong number → `לא רלוונטי`, else `בטיפול`), H gets `DD.MM agent: status`, M (credited to) = the agent who saved it. Scenario 10132298 then writes `✅ שומר ע"י X – העסקה של X (כבר לא של הנציג)` in the month tab. A lead moved to this campaign no longer belongs to the selling rep.
+* **summary** – tab `שימורים – סיכום`: totals, retention % (of closed and of all), who saved, by transfer month, by reason, by selling rep. After a change and at least hourly.
+* **shadow** (owner 17/12/2026, a week before retention moves to the dialer's own flow, yahel-dialer docs/77 §7) – hourly, sends nothing: who the dialer flow would mark as fallen straight from the month tabs (this + last month: red name cell, cancelled in `הערות`, fallen in `תיעוד yes`) against who the sheet flow keeps open in the tab. `GET /admin/retention` → `shadow` (last run, with samples) and `shadowDays` (one line a day, 14 days); `POST /admin/retention/shadow` runs it now; log `retention_shadow`. Customers only the new flow has are labelled `waiting` (`⏳`, the rep's 24 h), `explained` (adopted next round), `marked`, `other`. `RETENTION_SHADOW=off` turns it off.
+* **falls** (owner 24/12/2026, the switch to the dialer's own flow, in stages) – `RETENTION_FALLS=off` (default) | `dry` | `live`. Live, every 10 minutes: each deal of this + last month that fell (red name cell, cancelled in `הערות`, fallen in `תיעוד yes`) goes once to `POST /public/deal-falls` with `sendNow` and `soldOn` (the row's `תאריך מכירה`, so the dialer marks that deal and not a newer one; a row with no readable date is not sent and counted in `noDate`) (the dialer moves open leads and opens the retention lead). Never sent: a deal already final (`שומר` / `לא רלוונטי` in the tab for that sale month, or `✅` in `הסבר נציג`), since a new fall would reopen a closed retention lead. A sent deal that is fine again (not red, not cancelled, install date from today on) goes once to `POST /public/deal-falls/cancel`. A refused note (`CARD_IN_NOTE`) is sent again short; `RETENTION_OFF` stops the round. Needs the center setting on (הגדרות → שימורים). `POST /admin/retention/falls` is a dry look (who would be sent / cancelled); `GET /admin/retention` → `fallsMode`, `bulk`, `falls` (last round); log `retention_falls`; state in store `retention/falls`. `RETENTION_BULK=off` stops the old bulk load of the tab into the campaign (the last stage).
+* No ManyChat "עסקה נסגרה" / "פולואפ" to these customers (`RETENTION_CUSTOMER_FLOWS=on` to send them).
+* The campaign itself is made in the dialer (the API cannot create campaigns); until it exists the module waits (`status: no-campaign`).
+
+Env: `RETENTION_DIALER` = `live` (default) / `dry` / `off`, `RETENTION_CAMPAIGN` (default `שימורים`), `RETENTION_CUSTOMER_FLOWS`. Status: `GET /admin/retention`; a run now: `POST /admin/retention` (dry by default, `?dry=0` runs).
+
+## Yahel Finance – invoice collector (`src/invoices/`)
+Collects accounting documents for יהל גלובל (ח.פ 517359451) and יהל תקשורת (ע.מ 206984015) from ygo.direct (read through the
+Apps Script, which runs as that account), yordon1234 and yaheltikshoret (Gmail IMAP read-only, an app password each) and the Outlook box (existing Graph app), saves the original
+file in the existing Drive archive and indexes it in the "Yahel Finance – Master" sheet.
+- **Daily** at 10:00 Israel time, every day: mail of the last 3 days (late and forwarded documents included). Already handled mail is skipped.
+- **Backfill** (`INVOICES_BACKFILL=on`, live mode only): the whole history of every box in batches of `INVOICES_BATCH` (25) documents every
+  `INVOICES_BACKFILL_EVERY_MIN` (15) minutes, checkpointed per box, until done. Progress in the sheet tab "התקדמות איסוף היסטורי".
+- Per file: SHA-256 (seen before → skip) → Claude reads the fields (`extract.js`, only the file is sent) → `rules.assign` decides the business
+  and expense/income/credit **from the IDs printed on the document** (never the mailbox; right name with another number → review) →
+  same supplier+number+type already indexed → duplicate → Apps Script saves the file (`YYYY-MM-DD - ספק - מספר.pdf`, folder
+  `<עסק>/<שנה>/<חודש שנה>`, income/credits in sub-folders, review items in "מסמכים לבירור") and appends the row. Receipts are linked to
+  their invoice and not counted twice; quotes, orders and payment demands are skipped. 3 failed attempts → listed for review.
+- Drive + sheet go through `apps-script/yahel-finance.gs` deployed as a web app by ygo.direct (the service account has no Drive quota,
+  and nothing has to be shared). Views (per-business expenses, income, credits, monthly summary per currency, suppliers) are formulas.
+- Env: `INVOICES_MODE` dry (default) | live | off · `INV_GMAIL_YORDON_PASS` `INV_GMAIL_TIK_PASS` (optional `INV_GMAIL_YGO_PASS` to read ygo.direct over IMAP instead) · `ANTHROPIC_API_KEY`
+  (`${{social-agent.ANTHROPIC_API_KEY}}`) · `INVOICES_HOOK_URL` `INVOICES_HOOK_KEY` · optional `INVOICES_REPORT_CHAT` (WhatsApp chat id for the
+  daily report), `INVOICES_MODEL` (claude-opus-5-5), `INVOICES_MAX_AI_PER_DAY` (400), `INVOICES_SCAN_ALL_PDFS=1` (also PDFs in mails with no invoice signal).
+- Admin: `GET /admin/invoices` status (sources, backfill checkpoints, AI calls and cost per document) · `POST /admin/invoices/run?kind=daily|backfill&limit=N`
+  (dry unless `dry=0`; the dry plan lists every file with its target folder and business) · `GET /admin/invoices/ping` · `POST /admin/invoices/setup` (creates the sheet).

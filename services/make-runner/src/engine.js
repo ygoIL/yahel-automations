@@ -68,7 +68,8 @@ async function runSeq(list, i, ctx, rt, sink) {
     rt.trace.push({ id: m.id, module: m.module, error: String(err && err.message || err) });
     const handler = m.onerror || [];
     if (!handler.length) throw Object.assign(err instanceof Error ? err : new Error(String(err)), { moduleId: m.id });
-    rt.warnings.push({ module: m.id, error: String(err.message || err) });
+    // errorLabel (ours, not Make's): says which item failed, e.g. the rep name
+    rt.warnings.push({ module: m.id, error: String(err.message || err), ...(m.errorLabel ? { label: String(iml.resolve(m.errorLabel, ctx) || '') } : {}) });
     const errCtx = { ...ctx, outputs: { ...ctx.outputs, [m.id]: { error: { message: String(err.message || err) } } } };
     // run handler modules; the directive decides what happens next
     for (let h = 0; h < handler.length; h++) {
