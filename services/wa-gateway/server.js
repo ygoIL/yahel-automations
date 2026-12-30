@@ -4,7 +4,7 @@
 const http = require('http');
 const crypto = require('crypto');
 const classify = require('./classify_mod');
-const { E, log, post, makeDsAdd, ilParts, ilStamp } = require('./lib');
+const { E, log, post, makeDsAdd, ilParts, ilStamp, load, save } = require('./lib');
 const wa = require('./whatsapp');
 const reminders = require('./reminders');
 const BOT = E.REPS_BOT_URL || 'https://reps-bot-production.up.railway.app';
@@ -52,8 +52,35 @@ async function socialClaim(p) {
   catch (e) { log({ ev: 'social_claim_err', err: String(e) }); return false; }
 }
 
+// RULE (owner 30/12/2026): recruiting candidates answer a short questionnaire on this line (make-runner src/recruit-leads/screen.js).
+// make-runner "watches" a candidate's phone (POST /recruit/watch); while watched, that private chat goes to make-runner
+// /recruit/reply instead of the reps bot, until the questionnaire ends. Unwatched phones are not touched. Do not remove.
+const RECRUIT_URL = (E.RECRUIT_URL || 'https://make-runner-production.up.railway.app').replace(/\/$/, '');
+function recruitWatch(phone, hours) {
+  const ph = String(phone || '').replace(/\D/g, '').slice(-9); if (ph.length !== 9) return false;
+  const w = load('recruit_watch', {}); const now = Date.now();
+  for (const [k, t] of Object.entries(w)) if (t < now) delete w[k];
+  if (Number(hours) > 0) w[ph] = now + Math.min(Number(hours), 24 * 7) * 3600000; else delete w[ph];
+  save('recruit_watch', w); return true;
+}
+async function recruitClaim(p) {
+  if (p.typeWebhook !== 'incomingMessageReceived') return false;
+  const sd = p.senderData || {}, md = p.messageData || {};
+  if (!String(sd.chatId || '').endsWith('@c.us')) return false;
+  const ph = String(sd.sender || sd.chatId).replace(/\D/g, '').slice(-9);
+  const until = load('recruit_watch', {})[ph];
+  if (!until || until < Date.now()) return false;
+  const text = String((md.textMessageData && md.textMessageData.textMessage) || (md.extendedTextMessageData && md.extendedTextMessageData.text) || '').trim();
+  try {
+    const r = await post(`${RECRUIT_URL}/recruit/reply?key=${GW_KEY}`, { phone: ph, text, type: md.typeMessage || '' }, 30000);
+    if (r.status === 200 && r.data && r.data.handled === false) { recruitWatch(ph, 0); return false; }
+    return r.status === 200;
+  } catch (e) { log({ ev: 'recruit_claim_err', err: String(e) }); return false; }
+}
+
 async function handleIncoming(p, depth = 0) {
   const md = p.messageData || {}, sd = p.senderData || {}, qm = md.quotedMessage || {};
+  if (depth === 0 && (await recruitClaim(p))) { log({ ev: 'recruit', chat: sd.chatId }); return; }
   if (p.typeWebhook === 'incomingMessageReceived' && String(sd.chatId || '').endsWith('@g.us') && YES_GROUP.test(String(sd.chatName || ''))) return handleYesGroup(p);
   if (depth === 0 && (await socialClaim(p))) { log({ ev: 'social', chat: sd.chatId }); return; }
   const r = classify({
@@ -145,6 +172,9 @@ http.createServer(async (req, res) => {
       if (wa.bezeqReminderDup(wa.normChat(body.chatId, body.phone), body.message)) return ok(200, { dropped: 'bezeq reminder already sent today' });
       const r = await wa.send(wa.normChat(body.chatId, body.phone), body.message);
       return r ? ok(200, r) : ok(502, { error: 'send failed' });
+    }
+    if (u.pathname === '/recruit/watch' && req.method === 'POST') { // make-runner: {phone, hours} (0 = stop watching)
+      return recruitWatch(body.phone, body.hours) ? ok(200, { ok: true }) : ok(400, { error: 'phone required' });
     }
     if (u.pathname === '/gate' && req.method === 'POST') { // former Make Shabbat gate hook
       const r = await wa.gate(body); return ok(r.ok ? 200 : 400, r);
