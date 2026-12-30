@@ -24,7 +24,19 @@ const TEXT_FLOW = () => E.MANYCHAT_TEXT_FLOW_NS || 'content20260930150123_063231
 const PELE_CHANNEL = () => E.DIALER_PELE_WA_CHANNEL_ID || '';
 const peleInboundHook = () => E.DIALER_PELE_WA_INBOUND_HOOK || '';
 const WA_YES = { name: 'yes', channel: () => CHANNEL(), textField: () => TEXT_FIELD(), textFlow: () => TEXT_FLOW(), acct: () => require('./events').ACCOUNTS.yes };
-const WA_PELE = { name: 'pele', channel: () => PELE_CHANNEL(), textField: () => Number(E.MANYCHAT_PELE_TEXT_FIELD || 0), textFlow: () => E.MANYCHAT_PELE_TEXT_FLOW_NS || '', acct: () => require('./events').ACCOUNTS.pele };
+// MANYCHAT_PELE_TEXT_FIELD: the field's id, or its name (default "טקסט חופשי"), found once in the Pelephone account
+let peleTextFieldId = 0;
+async function resolvePeleTextField() {
+  const v = String(E.MANYCHAT_PELE_TEXT_FIELD || '').trim(); if (/^\d+$/.test(v)) return Number(v);
+  if (peleTextFieldId) return peleTextFieldId;
+  const name = v || 'טקסט חופשי';
+  const { mc, ACCOUNTS } = require('./events');
+  const fields = await mc('GET', '/fb/page/getCustomFields', null, null, ACCOUNTS.pele);
+  const f = (Array.isArray(fields) ? fields : []).find((x) => String(x.name).trim() === name);
+  if (f) { peleTextFieldId = Number(f.id); log({ ev: 'dialer_pele_text_field', name, id: f.id }); }
+  return peleTextFieldId;
+}
+const WA_PELE = { name: 'pele', channel: () => PELE_CHANNEL(), textField: () => (/^\d+$/.test(String(E.MANYCHAT_PELE_TEXT_FIELD || '').trim()) ? Number(E.MANYCHAT_PELE_TEXT_FIELD) : peleTextFieldId), textFlow: () => E.MANYCHAT_PELE_TEXT_FLOW_NS || '', acct: () => require('./events').ACCOUNTS.pele };
 const waFor = (name) => (name === 'pele' ? WA_PELE : WA_YES);
 const skipPhones = () => String(E.DIALER_WA_SKIP_PHONES || '972544604246').split(',').map((s) => s.replace(/\D/g, '')).filter(Boolean);
 
@@ -85,6 +97,7 @@ async function outbound(d) {
   if (m === 'dry') { log({ ev: 'dialer_wa_out_dry', messageId: d.messageId }); return { dry: true }; }
   const { mc, findSubscriber } = require('./events');
   const wa = PELE_CHANNEL() && String(d.channelId) === PELE_CHANNEL() ? WA_PELE : WA_YES;
+  if (wa === WA_PELE && E.MANYCHAT_PELE_API_KEY && !wa.textField()) await resolvePeleTextField().catch(() => 0);
   if (wa === WA_PELE && (!wa.textField() || !wa.textFlow() || !E.MANYCHAT_PELE_API_KEY)) { await report(d, 'FAILED', 'וואטסאפ פלאפון עוד לא הוגדר עד הסוף'); return { failed: 'pele-not-set' }; }
   let id = digits(d.contactRef);
   try {
