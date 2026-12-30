@@ -23,6 +23,8 @@ const DAY = 86400000, HOUR = 3600000;
 const p9 = (s) => String(s || '').replace(/\D/g, '').slice(-9);
 const mode = () => (E.SCREEN_MODE || 'off').toLowerCase();
 const TO = () => String(E.SCREEN_TO || '972504445169').replace(/\D/g, ''); // ירדן
+// also gets every finished questionnaire (✅ and ⚠️, not ⏳/⛔): טלי, owner 30/12/2026
+const CC = () => String(E.SCREEN_CC == null ? '972525102820' : E.SCREEN_CC).split(',').map((x) => x.replace(/\D/g, '').replace(/^0/, '972')).filter((x) => x.length >= 11 && x !== TO());
 const TESTS = () => String(E.SCREEN_TEST_PHONES || TO()).split(',').map(p9).filter((x) => x.length === 9);
 const MAX_DAY = () => Number(E.SCREEN_MAX_PER_DAY) || 40;
 const TIMEOUT = () => (Number(E.SCREEN_TIMEOUT_H) || 24) * HOUR;
@@ -143,6 +145,8 @@ async function reply({ phone, text }, { now = Date.now(), deps = realDeps } = {}
   const end = async (how) => {
     c.done = how; c.doneAt = new Date(now).toISOString(); store.save(STATE, st);
     await deps.send(TO(), summary(c, { stopped: how === 'stopped' }));
+    if (how === 'finished') for (const p of CC()) { await deps.send(p, summary(c)); c.cc = { ...c.cc, [p.slice(-9)]: true }; }
+    store.save(STATE, st);
     await deps.watch('972' + ph, 0);
   };
   if (STOP.test(t)) { await deps.send('972' + ph, BYE); await end('stopped'); return { handled: true, done: 'stopped' }; }
@@ -173,6 +177,20 @@ async function sweep({ now = Date.now(), deps = realDeps } = {}) {
   return { late };
 }
 
-const status = () => { const st = state(); const all = Object.values(st.c); return { mode: mode(), since: st.since || null, to: '…' + TO().slice(-4), today: st.day, open: all.filter((c) => !c.done).length, finished: all.filter((c) => c.done === 'finished').length, good: all.filter((c) => c.done === 'finished' && good(c)).length, timeout: all.filter((c) => c.done === 'timeout').length, stopped: all.filter((c) => c.done === 'stopped').length }; };
+// Finished questionnaires from before a phone joined SCREEN_CC (still kept, i.e. the last 7 days), once each.
+async function resendCC({ deps = realDeps } = {}) {
+  const st = state(); let sent = 0;
+  for (const c of Object.values(st.c).filter((x) => x.done === 'finished').sort((a, b) => Date.parse(a.doneAt) - Date.parse(b.doneAt))) {
+    for (const p of CC()) {
+      if ((c.cc || {})[p.slice(-9)]) continue;
+      const r = await deps.send(p, summary(c)); if (!r.ok) return { sent, error: r.error };
+      c.cc = { ...c.cc, [p.slice(-9)]: true }; store.save(STATE, st); sent++;
+      await new Promise((res) => setTimeout(res, deps.gapMs == null ? 3000 : deps.gapMs));
+    }
+  }
+  return { sent };
+}
 
-module.exports = { startNew, startOne, reply, sweep, status, pick, opening, ask, summary, inWindow, formOk, Q };
+const status = () => { const st = state(); const all = Object.values(st.c); return { mode: mode(), since: st.since || null, to: '…' + TO().slice(-4), cc: CC().map((p) => '…' + p.slice(-4)), today: st.day, open: all.filter((c) => !c.done).length, finished: all.filter((c) => c.done === 'finished').length, good: all.filter((c) => c.done === 'finished' && good(c)).length, timeout: all.filter((c) => c.done === 'timeout').length, stopped: all.filter((c) => c.done === 'stopped').length }; };
+
+module.exports = { startNew, startOne, resendCC, reply, sweep, status, pick, opening, ask, summary, inWindow, formOk, Q };

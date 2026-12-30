@@ -2,7 +2,7 @@
 const assert = require('assert');
 const fs = require('fs'), os = require('os'), path = require('path');
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-'));
-process.env.SCREEN_MODE = 'live'; process.env.SCREEN_TO = '972504445169';
+process.env.SCREEN_MODE = 'live'; process.env.SCREEN_TO = '972504445169'; process.env.SCREEN_CC = '';
 const S = require('../src/recruit-leads/screen');
 const store = require('../src/store');
 
@@ -55,10 +55,16 @@ const lead = (id, phone, at, answers = { 'גיל 18 ומעלה': 'כן', 'שעו
   assert.strictEqual(watched['972502222222'], 0, 'watch ends');
   assert.deepStrictEqual(await S.reply({ phone: '0502222222', text: 'עוד משהו' }, { deps }), { handled: false });
 
+  // טלי (SCREEN_CC): earlier finished ones once on resend, new finished ones right away, never ⛔/⏳
+  process.env.SCREEN_CC = '0525102820'; out = [];
+  assert.deepStrictEqual(await S.resendCC({ deps: { ...deps, gapMs: 0 } }), { sent: 1 });
+  assert.deepStrictEqual(await S.resendCC({ deps: { ...deps, gapMs: 0 } }), { sent: 0 }, 'once');
+  assert.ok(out[0].phone === '972525102820' && out[0].message.startsWith('✅'));
+  out = [];
   // "לא רלוונטי" ends at once
   out = [];
   r = await S.reply({ phone: '0503333333', text: 'לא רלוונטי תודה' }, { deps });
-  assert.strictEqual(r.done, 'stopped'); assert.ok(out[1].message.startsWith('⛔'));
+  assert.strictEqual(r.done, 'stopped'); assert.ok(out[1].message.startsWith('⛔')); assert.ok(!out.some((x) => x.phone === '972525102820'), 'not ⛔ to טלי');
 
   // unfinished after 24h → "לא השלים"
   out = [];
