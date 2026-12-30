@@ -84,23 +84,38 @@ function asToChat(phone) {
 // from a dialer that does not send the field yet is judged by the track's name: DIALER_NO_WHATSAPP_TRACKS
 // (names, comma separated; default "סלולר"; empty = none). The index, the sheet rows and the rest go on as usual.
 const noWaTracks = () => String(E.DIALER_NO_WHATSAPP_TRACKS ?? 'סלולר').split(',').map((x) => x.trim()).filter(Boolean);
-const noCustomerMessages = (d) => d.customerMessages === false || (d.customerMessages === undefined && !!d.trackName && noWaTracks().includes(String(d.trackName).trim()));
+const noCustomerMessages = (d) => d.customerMessages === false || (d.customerMessages === undefined && !!d.trackName && noWaTracks().includes(String(d.trackName).trim()) && !peleOn(d));
 const trackOff = (d, what) => { log({ ev: 'dialer_track_no_whatsapp', what, leadId: d.leadId, track: d.trackName || null }); return { skipped: 'track-off', track: d.trackName || null }; };
 
+// ---- Pelephone: its own ManyChat account and number (owner 30/12/2026) ----
+// A customer of a Pelephone track (DIALER_PELE_TRACKS, default "סלולר") never gets the yes flows. Once the
+// Pelephone account is set (MANYCHAT_PELE_API_KEY) and DIALER_PELE_FLOWS is live/dry, its deal / follow-up go
+// through that account's own flows, fields and tag. Without the key, or with "off", the track stays silent
+// as before. The dialer's own switch per track (customerMessages: false) still wins.
+const peleTracks = () => String(E.DIALER_PELE_TRACKS ?? 'סלולר').split(',').map((x) => x.trim()).filter(Boolean);
+const isPele = (d) => !!d && !!d.trackName && peleTracks().includes(String(d.trackName).trim());
+const peleMode = () => (E.DIALER_PELE_FLOWS || 'dry').toLowerCase(); // live | dry | off
+const peleOn = (d) => isPele(d) && !!E.MANYCHAT_PELE_API_KEY && peleMode() !== 'off';
+const YES = { name: 'yes', key: () => E.MANYCHAT_API_KEY, waid: () => MC_WAID_FIELD(), repField: () => MC_REP_FIELD(), dealFlow: () => DEAL_FLOW_NS(), followFlow: () => QUICK_FLOWS().FOLLOWUP, followTag: () => FOLLOWUP_TAG() };
+const PELE = { name: 'pele', key: () => E.MANYCHAT_PELE_API_KEY, waid: () => Number(E.MANYCHAT_PELE_WAID_FIELD || 0), repField: () => Number(E.MANYCHAT_PELE_REP_FIELD || 0), dealFlow: () => E.DIALER_PELE_DEAL_FLOW_NS || '', followFlow: () => E.DIALER_PELE_FOLLOWUP_FLOW_NS || '', followTag: () => Number(E.MANYCHAT_PELE_FOLLOWUP_TAG || 0) };
+const acctFor = (d) => (isPele(d) ? PELE : YES);
+// a Pelephone track with no account (or "off"): silent, like before it had a number
+const peleBlocked = (d, what) => (isPele(d) && !peleOn(d) ? trackOff(d, what) : null);
+
 // ---- ManyChat: "עסקה נסגרה" ----
-async function mc(method, path, body, qs) {
+async function mc(method, path, body, qs, acct = YES) {
   const u = new URL('https://api.manychat.com' + path); for (const [k, v] of Object.entries(qs || {})) if (v !== undefined && v !== '') u.searchParams.set(k, v);
-  const r = await fetch(u, { method, headers: { Authorization: 'Bearer ' + E.MANYCHAT_API_KEY, 'Content-Type': 'application/json', Accept: 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000) });
+  const r = await fetch(u, { method, headers: { Authorization: 'Bearer ' + acct.key(), 'Content-Type': 'application/json', Accept: 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000) });
   const j = await r.json().catch(() => ({}));
   if (r.status >= 400 || j.status === 'error') { const e = new Error(`ManyChat ${r.status}: ${JSON.stringify(j).slice(0, 300)}`); e.mc = j; throw e; }
   return j.data;
 }
-async function findSubscriber(p972) {
-  for (const v of [p972, '+' + p972]) {
-    const d = await mc('GET', '/fb/subscriber/findByCustomField', null, { field_id: MC_WAID_FIELD(), field_value: v });
+async function findSubscriber(p972, acct = YES) {
+  if (acct.waid()) for (const v of [p972, '+' + p972]) {
+    const d = await mc('GET', '/fb/subscriber/findByCustomField', null, { field_id: acct.waid(), field_value: v }, acct);
     const a = Array.isArray(d) ? d : d ? [d] : []; if (a[0] && a[0].id) return a[0].id;
   }
-  try { const d = await mc('GET', '/fb/subscriber/findBySystemField', null, { phone: '+' + p972 }); if (d && d.id) return d.id; } catch {}
+  try { const d = await mc('GET', '/fb/subscriber/findBySystemField', null, { phone: '+' + p972 }, acct); if (d && d.id) return d.id; } catch {}
   return null;
 }
 // "קיבל פולואפ" comes off after DIALER_FOLLOWUP_TAG_DAYS (30; 0 = never), so the customer can get "פולואפ"
@@ -113,7 +128,7 @@ async function expireTags() {
   for (const [k, v] of Object.entries(tags)) {
     if (Date.now() - Date.parse(v.at) < days * DAY) continue;
     const [id, tagId] = k.split('|');
-    try { await mc('POST', '/fb/subscriber/removeTag', { subscriber_id: Number(id), tag_id: Number(tagId) }); delete tags[k]; removed++; }
+    try { await mc('POST', '/fb/subscriber/removeTag', { subscriber_id: Number(id), tag_id: Number(tagId) }, undefined, v.acct === 'pele' ? PELE : YES); delete tags[k]; removed++; }
     catch (e) { if (e.mc && /not found|wrong/i.test(JSON.stringify(e.mc))) { delete tags[k]; } else failed++; }
   }
   save('flow-tags', tags);
@@ -121,50 +136,60 @@ async function expireTags() {
   return { removed, failed, left: Object.keys(tags).length };
 }
 // Find or create the customer in ManyChat, set "שם נציג" (rep first name), add a tag, send a flow.
-async function sendFlowTo(d, flowNs, tagId) {
+async function sendFlowTo(d, flowNs, tagId, acct = YES) {
   const phone = (Array.isArray(d.phones) ? d.phones : [d.phone]).map(to972).find(Boolean);
   if (!phone) return { skipped: 'no-phone' };
   const repFirst = String(d.agentName || '').trim().split(/\s+/)[0] || '';
   const custFirst = String(d.customerName || '').trim().split(/\s+/)[0] || '';
-  let id = await findSubscriber(phone);
+  let id = await findSubscriber(phone, acct);
   if (!id) {
     try {
-      const s = await mc('POST', '/fb/subscriber/createSubscriber', { first_name: custFirst || undefined, phone: '+' + phone, whatsapp_phone: '+' + phone, has_opt_in_sms: true, has_opt_in_email: true, consent_phrase: 'true' });
+      const s = await mc('POST', '/fb/subscriber/createSubscriber', { first_name: custFirst || undefined, phone: '+' + phone, whatsapp_phone: '+' + phone, has_opt_in_sms: true, has_opt_in_email: true, consent_phrase: 'true' }, undefined, acct);
       id = s && s.id;
-    } catch (e) { id = await findSubscriber(phone); if (!id) throw e; }
+    } catch (e) { id = await findSubscriber(phone, acct); if (!id) throw e; }
   }
   if (!id) throw new Error('ManyChat: no subscriber for ' + phone);
   if (tagId) { // a tagged flow ("פולואפ"): the flow itself stops while the customer still has the tag
-    const info = await mc('GET', '/fb/subscriber/getInfo', null, { subscriber_id: id });
+    const info = await mc('GET', '/fb/subscriber/getInfo', null, { subscriber_id: id }, acct);
     if (((info && info.tags) || []).some((t) => Number(t.id) === Number(tagId))) {
       const tags = st('flow-tags', {}); const k = `${id}|${tagId}`;
-      if (!tags[k]) { tags[k] = { at: TAG_SEED_AT, phone, seeded: true }; save('flow-tags', tags); } // tagged before we kept dates (ToChat)
+      if (!tags[k]) { tags[k] = { at: TAG_SEED_AT, phone, seeded: true, acct: acct.name }; save('flow-tags', tags); } // tagged before we kept dates (ToChat)
       const days = TAG_DAYS();
       if (!days || Date.now() - Date.parse(tags[k].at) < days * DAY) return { skipped: 'tagged', since: tags[k].at, subscriber: id };
-      await mc('POST', '/fb/subscriber/removeTag', { subscriber_id: Number(id), tag_id: Number(tagId) });
+      await mc('POST', '/fb/subscriber/removeTag', { subscriber_id: Number(id), tag_id: Number(tagId) }, undefined, acct);
       delete tags[k]; save('flow-tags', tags);
     }
   }
-  if (repFirst) await mc('POST', '/fb/subscriber/setCustomField', { subscriber_id: Number(id), field_id: MC_REP_FIELD(), field_value: repFirst });
+  if (repFirst && acct.repField()) await mc('POST', '/fb/subscriber/setCustomField', { subscriber_id: Number(id), field_id: acct.repField(), field_value: repFirst }, undefined, acct);
   // The flow first, then the tag: the "פולואפ" flow stops for a customer who already has "קיבל פולואפ" (02/12/2026).
-  await mc('POST', '/fb/sending/sendFlow', { subscriber_id: Number(id), flow_ns: flowNs });
+  await mc('POST', '/fb/sending/sendFlow', { subscriber_id: Number(id), flow_ns: flowNs }, undefined, acct);
   if (tagId) {
-    await mc('POST', '/fb/subscriber/addTag', { subscriber_id: Number(id), tag_id: Number(tagId) });
-    const tags = st('flow-tags', {}); tags[`${id}|${tagId}`] = { at: new Date(Date.now()).toISOString(), phone }; save('flow-tags', tags);
+    await mc('POST', '/fb/subscriber/addTag', { subscriber_id: Number(id), tag_id: Number(tagId) }, undefined, acct);
+    const tags = st('flow-tags', {}); tags[`${id}|${tagId}`] = { at: new Date(Date.now()).toISOString(), phone, acct: acct.name }; save('flow-tags', tags);
   }
-  return { sent: true, subscriber: id, rep: repFirst, phone };
+  return { sent: true, subscriber: id, rep: repFirst, phone, account: acct.name };
+}
+// The Pelephone account's own mode (DIALER_PELE_FLOWS) on top of the general one; a flow not set yet = not sent.
+function peleGate(d, flowNs, what) {
+  if (!isPele(d)) return null;
+  if (!flowNs) { log({ ev: 'dialer_pele_no_flow', what, leadId: d.leadId }); return { skipped: 'pele-no-flow', what }; }
+  if (peleMode() === 'dry') { log({ ev: 'dialer_pele_dry', what, leadId: d.leadId, rep: d.agentName }); return { dry: true, account: 'pele', what }; }
+  return null;
 }
 async function dealClosed(d) {
   const leadId = d.leadId; if (!leadId || seen('deals', leadId)) return { skipped: 'already-sent' };
   if (noCustomerMessages(d)) return trackOff(d, 'deal');
+  const pb = peleBlocked(d, 'deal'); if (pb) return pb;
+  const acct = acctFor(d);
   if (!(Array.isArray(d.phones) ? d.phones : [d.phone]).map(to972).find(Boolean)) return { skipped: 'no-phone' };
   const list = await blocked.names();
   if (d.agentName && blocked.match(list, [d.agentName])) { remember('deals', leadId); log({ ev: 'dialer_deal_blocked_rep', leadId, rep: d.agentName }); return { skipped: 'blocked-rep', rep: d.agentName }; }
   const mode = dealMode();
   if (mode === 'off') return { skipped: 'off' };
   if (mode === 'dry') { log({ ev: 'dialer_deal_dry', leadId, rep: d.agentName }); return { dry: true, rep: String(d.agentName || '').split(/\s+/)[0] }; }
-  const r = await sendFlowTo(d, DEAL_FLOW_NS());
-  if (r.sent) { remember('deals', leadId); log({ ev: 'dialer_deal_flow_sent', leadId, subscriber: r.subscriber, rep: r.rep }); require('./whatsapp').recordAuto({ ...r, key: 'DEAL_CLOSED', leadId }); }
+  const pg = peleGate(d, acct.dealFlow(), 'deal'); if (pg) return pg;
+  const r = await sendFlowTo(d, acct.dealFlow(), null, acct);
+  if (r.sent) { remember('deals', leadId); log({ ev: 'dialer_deal_flow_sent', leadId, subscriber: r.subscriber, rep: r.rep, account: acct.name }); if (acct === YES) require('./whatsapp').recordAuto({ ...r, key: 'DEAL_CLOSED', leadId }); }
   return r;
 }
 
@@ -187,6 +212,9 @@ async function quickAction(d) {
   const key = quickKey(d); const flow = QUICK_FLOWS()[key];
   if (!flow) return { ignored: 'unknown-action', action: d.action };
   if (noCustomerMessages(d)) return { ...trackOff(d, 'quick'), action: key };
+  const pb = peleBlocked(d, 'quick'); if (pb) return { ...pb, action: key };
+  const acct = acctFor(d);
+  if (acct === PELE && key !== 'FOLLOWUP') return { ignored: 'unknown-action', action: d.action };
   if (d.agentName && blocked.match(await blocked.names(), [d.agentName])) { log({ ev: 'dialer_quick_blocked_rep', leadId: d.leadId, action: key, rep: d.agentName }); return { skipped: 'blocked-rep', rep: d.agentName }; }
   const recent = st('quick', {}); const rk = `${d.leadId}|${key}`;
   if (recent[rk] && Date.now() - Date.parse(recent[rk]) < 10 * 60000) return { skipped: 'already-sent', action: key };
@@ -194,13 +222,14 @@ async function quickAction(d) {
   const mode = quickMode();
   if (mode === 'off') return { skipped: 'off' };
   if (mode === 'dry') { log({ ev: 'dialer_quick_dry', leadId: d.leadId, action: key, rep: d.agentName }); return { dry: true, action: key }; }
-  const r = await sendFlowTo(d, flow, key === 'FOLLOWUP' ? FOLLOWUP_TAG() : null);
+  const pg = peleGate(d, acct === PELE ? acct.followFlow() : flow, 'quick'); if (pg) return { ...pg, action: key };
+  const r = acct === PELE ? await sendFlowTo(d, acct.followFlow(), acct.followTag() || null, acct) : await sendFlowTo(d, flow, key === 'FOLLOWUP' ? FOLLOWUP_TAG() : null);
   if (r.sent) {
     recent[rk] = new Date().toISOString();
     for (const [k, v] of Object.entries(recent)) if (Date.now() - Date.parse(v) > DAY) delete recent[k];
     save('quick', recent);
-    log({ ev: 'dialer_quick_sent', leadId: d.leadId, action: key, subscriber: r.subscriber, rep: r.rep });
-    require('./whatsapp').recordAuto({ ...r, key, leadId: d.leadId });
+    log({ ev: 'dialer_quick_sent', leadId: d.leadId, action: key, subscriber: r.subscriber, rep: r.rep, account: acct.name });
+    if (acct === YES) require('./whatsapp').recordAuto({ ...r, key, leadId: d.leadId });
   }
   return { ...r, action: key };
 }
@@ -212,6 +241,8 @@ const fuStatusMode = () => (E.DIALER_FOLLOWUP_STATUS || 'live').toLowerCase();
 async function followUpStatus(d) {
   const leadId = d.leadId; if (!leadId || seen('followups', leadId)) return { skipped: 'already-sent' };
   if (noCustomerMessages(d)) return trackOff(d, 'followup');
+  const pb = peleBlocked(d, 'followup'); if (pb) return pb;
+  const acct = acctFor(d);
   const recent = st('quick', {}); const rk = `${leadId}|FOLLOWUP`;
   if (recent[rk] && Date.now() - Date.parse(recent[rk]) < 10 * 60000) { remember('followups', leadId, 20000); return { skipped: 'already-sent' }; }
   if (!(Array.isArray(d.phones) ? d.phones : [d.phone]).map(to972).find(Boolean)) return { skipped: 'no-phone' };
@@ -219,13 +250,14 @@ async function followUpStatus(d) {
   const mode = fuStatusMode();
   if (mode === 'off') return { skipped: 'off' };
   if (mode === 'dry') { log({ ev: 'dialer_followup_dry', leadId, rep: d.agentName }); return { dry: true }; }
-  const r = await sendFlowTo(d, QUICK_FLOWS().FOLLOWUP, FOLLOWUP_TAG());
+  const pg = peleGate(d, acct.followFlow(), 'followup'); if (pg) return pg;
+  const r = await sendFlowTo(d, acct.followFlow(), acct.followTag() || null, acct);
   if (r.skipped === 'tagged') { remember('followups', leadId, 20000); log({ ev: 'dialer_followup_tagged', leadId, since: r.since }); }
   if (r.sent) {
     remember('followups', leadId, 20000);
     recent[rk] = new Date().toISOString(); save('quick', recent);
-    log({ ev: 'dialer_followup_flow_sent', leadId, subscriber: r.subscriber, rep: r.rep });
-    require('./whatsapp').recordAuto({ ...r, key: 'FOLLOWUP', leadId });
+    log({ ev: 'dialer_followup_flow_sent', leadId, subscriber: r.subscriber, rep: r.rep, account: acct.name });
+    if (acct === YES) require('./whatsapp').recordAuto({ ...r, key: 'FOLLOWUP', leadId });
   }
   return r;
 }
@@ -334,4 +366,4 @@ function start() {
   setTimeout(snap, 30000); setInterval(snap, 24 * 3600000);
 }
 
-module.exports = { mc, findSubscriber, authorized, handle, asToChat, indexStatus, dealClosed, quickAction, followUpStatus, expireTags, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), quickActions: quickMode(), followUpStatus: fuStatusMode(), followUpTagDays: TAG_DAYS(), followUpTags: Object.keys(st('flow-tags', {})).length, quickFlows: Object.keys(QUICK_FLOWS()), indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };
+module.exports = { mc, findSubscriber, authorized, handle, asToChat, indexStatus, dealClosed, quickAction, followUpStatus, expireTags, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), quickActions: quickMode(), followUpStatus: fuStatusMode(), followUpTagDays: TAG_DAYS(), followUpTags: Object.keys(st('flow-tags', {})).length, quickFlows: Object.keys(QUICK_FLOWS()), pele: { tracks: peleTracks(), mode: peleMode(), account: !!E.MANYCHAT_PELE_API_KEY, dealFlow: !!PELE.dealFlow(), followFlow: !!PELE.followFlow(), repField: !!PELE.repField(), followTag: !!PELE.followTag() }, indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };

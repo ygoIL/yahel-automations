@@ -1,0 +1,98 @@
+// Offline tests: Pelephone customers (track "סלולר") get their own ManyChat account's flows, never yes's.
+process.env.DATA_DIR = require('path').join(__dirname, '.data-pele'); require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
+Object.assign(process.env, { DIALER_API_KEY: 'k', MANYCHAT_API_KEY: 'mc-yes', DIALER_HOOK_TOKEN: 'tok_abcdefghijklmnop', TOCHAT_API_KEY: 'tc', GOOGLE_SERVICE_ACCOUNT_JSON: '{}', RETENTION_DIALER: 'off' });
+const assert = require('assert');
+let calls = []; let routes = [];
+const route = (re, fn) => routes.push([re, fn]);
+global.fetch = async (url, opt = {}) => {
+  const u = String(url); const body = opt.body ? JSON.parse(opt.body) : undefined;
+  calls.push({ url: u, method: opt.method || 'GET', body, auth: opt.headers && opt.headers.Authorization });
+  for (const [re, fn] of routes) if (re.test(u)) { const [status, data] = await fn(u, body); const txt = JSON.stringify(data); return { status, headers: new Map(), text: async () => txt, json: async () => data }; }
+  throw new Error('unmocked ' + u);
+};
+const mcRoutes = () => {
+  calls = []; routes = [];
+  route(/findByCustomField/, () => [200, { status: 'success', data: [] }]);
+  route(/findBySystemField/, () => [200, { status: 'success', data: null }]);
+  route(/createSubscriber/, () => [200, { status: 'success', data: { id: 555 } }]);
+  route(/getInfo/, () => [200, { status: 'success', data: { tags: [] } }]);
+  route(/setCustomField|sendFlow|addTag/, () => [200, { status: 'success', data: {} }]);
+  route(/dialer|public/, () => [200, {}]);
+};
+require('../src/blocked-reps')._set([]);
+const DE = require('../src/dialer/events');
+const cell = { campaignName: 'סלולר', trackName: 'סלולר', customerName: 'רונית לוי', phones: ['0521112233'], agentName: 'נופר בן אבו' };
+
+(async () => {
+  // 1. no Pelephone account yet: silent, exactly as before
+  mcRoutes();
+  let r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'P1', category: 'SALE' } }, 'p1');
+  assert.deepStrictEqual(r, { skipped: 'track-off', track: 'סלולר' });
+  // even when the dialer's switch says the track sends: never the yes flow
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'P1b', customerMessages: true, category: 'SALE' } }, 'p1b');
+  assert.strictEqual(r.skipped, 'track-off');
+  assert.strictEqual(calls.filter((c) => /manychat/.test(c.url)).length, 0);
+
+  // 2. account set, flows not set yet → nothing sent
+  process.env.MANYCHAT_PELE_API_KEY = 'mc-pele';
+  process.env.DIALER_PELE_FLOWS = 'live';
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'P2', category: 'SALE' } }, 'p2');
+  assert.strictEqual(r.skipped, 'pele-no-flow');
+
+  // 3. default mode is dry
+  process.env.DIALER_PELE_DEAL_FLOW_NS = 'content_pele_deal';
+  process.env.DIALER_PELE_FOLLOWUP_FLOW_NS = 'content_pele_follow';
+  delete process.env.DIALER_PELE_FLOWS;
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'P3', category: 'SALE' } }, 'p3');
+  assert.strictEqual(r.dry, true); assert.strictEqual(r.account, 'pele');
+  assert.strictEqual(calls.filter((c) => /manychat/.test(c.url)).length, 0);
+
+  // 4. live: deal → Pelephone key, Pelephone flow, rep field set
+  process.env.DIALER_PELE_FLOWS = 'live';
+  process.env.MANYCHAT_PELE_REP_FIELD = '999';
+  mcRoutes();
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'P4', category: 'SALE' } }, 'p4');
+  assert.strictEqual(r.sent, true); assert.strictEqual(r.account, 'pele');
+  const mcCalls = calls.filter((c) => /manychat/.test(c.url));
+  assert.ok(mcCalls.length && mcCalls.every((c) => c.auth === 'Bearer mc-pele'));
+  assert.ok(!mcCalls.some((c) => /findByCustomField/.test(c.url))); // no WA ID field in the new account
+  assert.strictEqual(mcCalls.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content_pele_deal');
+  assert.deepStrictEqual(mcCalls.find((c) => /setCustomField/.test(c.url)).body, { subscriber_id: 555, field_id: 999, field_value: 'נופר' });
+  assert.ok(!calls.some((c) => /whatsapp\/auto/.test(c.url))); // not recorded in yes's dialer channel
+
+  // 5. follow-up status → Pelephone follow-up flow + its tag
+  process.env.MANYCHAT_PELE_FOLLOWUP_TAG = '4242';
+  mcRoutes();
+  r = await DE.handle({ event: 'STATUS_SAVED', data: { ...cell, leadId: 'P5', category: 'FOLLOW_UP', statusLabel: 'Follow Up' } }, 'p5');
+  assert.strictEqual(r.sent, true);
+  assert.strictEqual(calls.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content_pele_follow');
+  assert.deepStrictEqual(calls.find((c) => /addTag/.test(c.url)).body, { subscriber_id: 555, tag_id: 4242 });
+  assert.ok(calls.filter((c) => /manychat/.test(c.url)).every((c) => c.auth === 'Bearer mc-pele'));
+
+  // 6. the card's FOLLOWUP button, Pelephone
+  mcRoutes();
+  r = await DE.handle({ event: 'QUICK_ACTION', data: { ...cell, leadId: 'P6', action: 'FOLLOWUP', actionLabel: 'פולואפ' } }, 'p6');
+  assert.strictEqual(r.sent, true); assert.strictEqual(r.action, 'FOLLOWUP');
+  assert.strictEqual(calls.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content_pele_follow');
+
+  // 7. the dialer's switch for the track off → silent
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'P7', customerMessages: false, category: 'SALE' } }, 'p7');
+  assert.strictEqual(r.skipped, 'track-off');
+
+  // 8. "off" → silent
+  process.env.DIALER_PELE_FLOWS = 'off';
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'P8', category: 'SALE' } }, 'p8');
+  assert.strictEqual(r.skipped, 'track-off');
+  process.env.DIALER_PELE_FLOWS = 'live';
+
+  // 9. a yes customer still gets the yes flow with the yes key
+  mcRoutes();
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, trackName: 'יס', campaignName: 'בוסט', leadId: 'Y1', category: 'SALE' } }, 'y1');
+  assert.strictEqual(r.sent, true); assert.strictEqual(r.account, 'yes');
+  assert.ok(calls.filter((c) => /manychat/.test(c.url)).every((c) => c.auth === 'Bearer mc-yes'));
+  assert.strictEqual(calls.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content20251215153504_105845');
+
+  assert.strictEqual(DE.status().pele.account, true);
+  console.log('pele-flows: all passed');
+  require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
+})().catch((e) => { console.error(e); process.exit(1); });
