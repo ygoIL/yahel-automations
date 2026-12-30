@@ -97,7 +97,19 @@ const isPele = (d) => !!d && !!d.trackName && peleTracks().includes(String(d.tra
 const peleMode = () => (E.DIALER_PELE_FLOWS || 'dry').toLowerCase(); // live | dry | off
 const peleOn = (d) => isPele(d) && !!E.MANYCHAT_PELE_API_KEY && peleMode() !== 'off';
 const YES = { name: 'yes', key: () => E.MANYCHAT_API_KEY, waid: () => MC_WAID_FIELD(), repField: () => MC_REP_FIELD(), dealFlow: () => DEAL_FLOW_NS(), followFlow: () => QUICK_FLOWS().FOLLOWUP, followTag: () => FOLLOWUP_TAG() };
-const PELE = { name: 'pele', key: () => E.MANYCHAT_PELE_API_KEY, waid: () => Number(E.MANYCHAT_PELE_WAID_FIELD || 0), repField: () => Number(E.MANYCHAT_PELE_REP_FIELD || 0), dealFlow: () => E.DIALER_PELE_DEAL_FLOW_NS || '', followFlow: () => E.DIALER_PELE_FOLLOWUP_FLOW_NS || '', followTag: () => Number(E.MANYCHAT_PELE_FOLLOWUP_TAG || 0) };
+const PELE = { name: 'pele', key: () => E.MANYCHAT_PELE_API_KEY, waid: () => Number(E.MANYCHAT_PELE_WAID_FIELD || 0), repField: () => Number(E.MANYCHAT_PELE_REP_FIELD || 0), dealFlow: () => E.DIALER_PELE_DEAL_FLOW_NS || '', followFlow: () => E.DIALER_PELE_FOLLOWUP_FLOW_NS || '', followTag: () => peleTagId() };
+// MANYCHAT_PELE_FOLLOWUP_TAG: the tag's id, or its name (looked up once in the Pelephone account, default "קיבל פולואפ").
+let peleTagCache = null;
+function peleTagId() { const v = String(E.MANYCHAT_PELE_FOLLOWUP_TAG || '').trim(); if (/^\d+$/.test(v)) return Number(v); return peleTagCache && peleTagCache.name === (v || 'קיבל פולואפ') ? peleTagCache.id : 0; }
+async function resolvePeleTag() {
+  const v = String(E.MANYCHAT_PELE_FOLLOWUP_TAG || '').trim(); if (/^\d+$/.test(v)) return Number(v);
+  const name = v || 'קיבל פולואפ';
+  if (peleTagCache && peleTagCache.name === name) return peleTagCache.id;
+  const tags = await mc('GET', '/fb/page/getTags', null, null, PELE);
+  const t = (Array.isArray(tags) ? tags : []).find((x) => String(x.name).trim() === name);
+  if (t) { peleTagCache = { name, id: Number(t.id) }; log({ ev: 'dialer_pele_tag', name, id: t.id }); }
+  return t ? Number(t.id) : 0;
+}
 const acctFor = (d) => (isPele(d) ? PELE : YES);
 // a Pelephone track with no account (or "off"): silent, like before it had a number
 const peleBlocked = (d, what) => (isPele(d) && !peleOn(d) ? trackOff(d, what) : null);
@@ -223,6 +235,7 @@ async function quickAction(d) {
   if (mode === 'off') return { skipped: 'off' };
   if (mode === 'dry') { log({ ev: 'dialer_quick_dry', leadId: d.leadId, action: key, rep: d.agentName }); return { dry: true, action: key }; }
   const pg = peleGate(d, acct === PELE ? acct.followFlow() : flow, 'quick'); if (pg) return { ...pg, action: key };
+  if (acct === PELE) await resolvePeleTag().catch(() => 0);
   const r = acct === PELE ? await sendFlowTo(d, acct.followFlow(), acct.followTag() || null, acct) : await sendFlowTo(d, flow, key === 'FOLLOWUP' ? FOLLOWUP_TAG() : null);
   if (r.sent) {
     recent[rk] = new Date().toISOString();
@@ -251,6 +264,7 @@ async function followUpStatus(d) {
   if (mode === 'off') return { skipped: 'off' };
   if (mode === 'dry') { log({ ev: 'dialer_followup_dry', leadId, rep: d.agentName }); return { dry: true }; }
   const pg = peleGate(d, acct.followFlow(), 'followup'); if (pg) return pg;
+  if (acct === PELE) await resolvePeleTag().catch(() => 0);
   const r = await sendFlowTo(d, acct.followFlow(), acct.followTag() || null, acct);
   if (r.skipped === 'tagged') { remember('followups', leadId, 20000); log({ ev: 'dialer_followup_tagged', leadId, since: r.since }); }
   if (r.sent) {
