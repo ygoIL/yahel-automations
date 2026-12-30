@@ -105,11 +105,13 @@ async function run({ dry = true, now = Date.now(), deps = {} } = {}) {
         st.done[l.id] = { at: l.created_time, to: got }; store.save(STATE, st); // after every send: a restart never repeats it
       }
     }
+    let handled = null; // lead ids the managers already gave a status in the sheet (the questionnaire skips them)
     if (!dry && sheetOn()) {
       try {
         const io = { sheets: deps.sheets, post: deps.post || ((path, body) => graph(path, {}, body)), now };
         const list = leads.map(({ lead: l, questions }) => ({ id: l.id, at: l.created_time, ad: l.ad_name, ...parse(l, questions) }));
         const { added, rows } = await sheet.sync(list, st.rows, io);
+        handled = new Set(rows.filter((r) => r.status).map((r) => r.id));
         store.save(STATE, st); // before the events: an error there must not lose what was written
         st.sheet = { ok: true, at: res.at, added }; res.added = added;
         const f = await sheet.feedback(rows, st.rows, st.crm, io); st.sheet.meta = f.off ? 'off' : f.sent; res.meta = f.sent;
@@ -118,7 +120,7 @@ async function run({ dry = true, now = Date.now(), deps = {} } = {}) {
     if (!dry && screen.status().mode !== 'off') { // the WhatsApp questionnaire to new candidates (screen.js); never holds back the rest
       try {
         const list = leads.map(({ lead: l, questions }) => ({ id: l.id, at: l.created_time, ...parse(l, questions) }));
-        const s = await (deps.screen || screen).startNew(list, { now }); const w = await (deps.screen || screen).sweep({ now });
+        const s = await (deps.screen || screen).startNew(list, { now, handled }); const w = await (deps.screen || screen).sweep({ now });
         res.screen = { ...s, ...w };
       } catch (e) { res.screenError = String(e.message || e).slice(0, 200); }
     }
