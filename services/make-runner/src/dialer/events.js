@@ -189,7 +189,7 @@ async function dealClosed(d) {
   if (mode === 'dry') { log({ ev: 'dialer_deal_dry', leadId, rep: d.agentName }); return { dry: true, rep: String(d.agentName || '').split(/\s+/)[0] }; }
   const pg = peleGate(d, acct.dealFlow(), 'deal'); if (pg) return pg;
   const r = await sendFlowTo(d, acct.dealFlow(), null, acct);
-  if (r.sent) { remember('deals', leadId); log({ ev: 'dialer_deal_flow_sent', leadId, subscriber: r.subscriber, rep: r.rep, account: acct.name }); if (acct === YES) require('./whatsapp').recordAuto({ ...r, key: 'DEAL_CLOSED', leadId }); }
+  if (r.sent) { remember('deals', leadId); log({ ev: 'dialer_deal_flow_sent', leadId, subscriber: r.subscriber, rep: r.rep, account: acct.name }); require('./whatsapp').recordAuto({ ...r, key: 'DEAL_CLOSED', leadId, account: acct.name }); }
   return r;
 }
 
@@ -229,7 +229,7 @@ async function quickAction(d) {
     for (const [k, v] of Object.entries(recent)) if (Date.now() - Date.parse(v) > DAY) delete recent[k];
     save('quick', recent);
     log({ ev: 'dialer_quick_sent', leadId: d.leadId, action: key, subscriber: r.subscriber, rep: r.rep, account: acct.name });
-    if (acct === YES) require('./whatsapp').recordAuto({ ...r, key, leadId: d.leadId });
+    require('./whatsapp').recordAuto({ ...r, key, leadId: d.leadId, account: acct.name });
   }
   return { ...r, action: key };
 }
@@ -257,7 +257,7 @@ async function followUpStatus(d) {
     remember('followups', leadId, 20000);
     recent[rk] = new Date().toISOString(); save('quick', recent);
     log({ ev: 'dialer_followup_flow_sent', leadId, subscriber: r.subscriber, rep: r.rep, account: acct.name });
-    if (acct === YES) require('./whatsapp').recordAuto({ ...r, key: 'FOLLOWUP', leadId });
+    require('./whatsapp').recordAuto({ ...r, key: 'FOLLOWUP', leadId, account: acct.name });
   }
   return r;
 }
@@ -366,4 +366,4 @@ function start() {
   setTimeout(snap, 30000); setInterval(snap, 24 * 3600000);
 }
 
-module.exports = { mc, findSubscriber, authorized, handle, asToChat, indexStatus, dealClosed, quickAction, followUpStatus, expireTags, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), quickActions: quickMode(), followUpStatus: fuStatusMode(), followUpTagDays: TAG_DAYS(), followUpTags: Object.keys(st('flow-tags', {})).length, quickFlows: Object.keys(QUICK_FLOWS()), pele: { tracks: peleTracks(), mode: peleMode(), account: !!E.MANYCHAT_PELE_API_KEY, dealFlow: !!PELE.dealFlow(), followFlow: !!PELE.followFlow(), repField: !!PELE.repField(), followTag: !!PELE.followTag() }, indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };
+module.exports = { ACCOUNTS: { yes: YES, pele: PELE }, mc, findSubscriber, authorized, handle, asToChat, indexStatus, dealClosed, quickAction, followUpStatus, expireTags, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), quickActions: quickMode(), followUpStatus: fuStatusMode(), followUpTagDays: TAG_DAYS(), followUpTags: Object.keys(st('flow-tags', {})).length, quickFlows: Object.keys(QUICK_FLOWS()), pele: { tracks: peleTracks(), mode: peleMode(), account: !!E.MANYCHAT_PELE_API_KEY, dealFlow: !!PELE.dealFlow(), followFlow: !!PELE.followFlow(), repField: !!PELE.repField(), followTag: !!PELE.followTag() }, indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };

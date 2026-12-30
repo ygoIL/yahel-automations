@@ -37,6 +37,12 @@ http.createServer(async (req, res) => {
     if (hm) {
       const sc = scenarios.byHook(hm[1]); const mode = sc && scenarios.mode(sc);
       const raw = await readBody(req);
+      // Pelephone's ManyChat Default Reply: the customer's text → the dialer's Pelephone channel. Handled here only.
+      const WAp = require('./dialer/whatsapp');
+      if (WAp.peleInboundHook() && hm[1] === WAp.peleInboundHook()) {
+        if (req.method === 'POST') WAp.inbound(parseBody(raw, req.headers['content-type'], u.searchParams), 'pele').then((r) => r && r.sent && log({ ev: 'dialer_wa_in', account: 'pele', conversationId: r.conversationId })).catch((e) => log({ ev: 'dialer_wa_in_err', account: 'pele', err: String(e.message || e).slice(0, 300) }));
+        return send(res, 200, 'Accepted');
+      }
       // A customer's free text from ManyChat also goes to the dialer's WhatsApp panel (src/dialer/whatsapp.js),
       // beside whatever the scenario on this hook does with it. Never blocks or fails the hook.
       const WA = require('./dialer/whatsapp');

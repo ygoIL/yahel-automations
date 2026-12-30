@@ -92,6 +92,41 @@ const cell = { campaignName: 'סלולר', trackName: 'סלולר', customerName
   assert.ok(calls.filter((c) => /manychat/.test(c.url)).every((c) => c.auth === 'Bearer mc-yes'));
   assert.strictEqual(calls.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content20251215153504_105845');
 
+  // 10. dialer WhatsApp panel: Pelephone channel
+  const WA = require('../src/dialer/whatsapp');
+  // no channel yet: the Pelephone deal is not recorded anywhere
+  mcRoutes();
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'P10', category: 'SALE' } }, 'p10');
+  await new Promise((x) => setTimeout(x, 10));
+  assert.ok(!calls.some((c) => /whatsapp\/auto/.test(c.url)));
+  Object.assign(process.env, { DIALER_PELE_WA_CHANNEL_ID: 'ch-pele', MANYCHAT_PELE_TEXT_FIELD: '777', MANYCHAT_PELE_TEXT_FLOW_NS: 'content_pele_text' });
+  mcRoutes();
+  r = await DE.handle({ event: 'DEAL_CLOSED', data: { ...cell, leadId: 'P11', category: 'SALE' } }, 'p11');
+  await new Promise((x) => setTimeout(x, 10));
+  const auto = calls.find((c) => /whatsapp\/auto/.test(c.url));
+  assert.strictEqual(auto.body.channelId, 'ch-pele'); assert.strictEqual(auto.body.key, 'DEAL_CLOSED');
+  // a rep's answer on the Pelephone channel → Pelephone account's text field + flow
+  mcRoutes();
+  r = await WA.outbound({ channelId: 'ch-pele', messageId: 'm1', to: '972521112233', contactRef: '555', text: 'שלום', agentName: 'נופר בן אבו' });
+  assert.strictEqual(r.sent, true); assert.strictEqual(r.account, 'pele');
+  const mcs = calls.filter((c) => /manychat/.test(c.url));
+  assert.ok(mcs.every((c) => c.auth === 'Bearer mc-pele'));
+  assert.deepStrictEqual(mcs.find((c) => /setCustomField/.test(c.url)).body, { subscriber_id: 555, field_id: 777, field_value: 'שלום' });
+  assert.strictEqual(mcs.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content_pele_text');
+  // an answer on the yes channel still goes through yes
+  mcRoutes();
+  r = await WA.outbound({ channelId: 'be6442d4-797b-4649-8dd8-cab4d1ade344', messageId: 'm2', to: '972521112233', contactRef: '9', text: 'היי' });
+  assert.ok(calls.filter((c) => /manychat/.test(c.url)).every((c) => c.auth === 'Bearer mc-yes'));
+  // customer's text from the Pelephone account → the Pelephone channel
+  mcRoutes();
+  route(/getInfo/, () => [200, { status: 'success', data: { whatsapp_phone: '+972521112233', first_name: 'רונית', last_input_text: 'מתי מגיע הסים?' } }]);
+  routes.unshift([/getInfo/, () => [200, { status: 'success', data: { whatsapp_phone: '+972521112233', first_name: 'רונית', last_input_text: 'מתי מגיע הסים?' } }]]);
+  r = await WA.inbound({ id: '555', last_input_text: 'מתי מגיע הסים?' }, 'pele');
+  assert.strictEqual(r.sent, true);
+  const inMsg = calls.find((c) => /whatsapp\/messages/.test(c.url));
+  assert.strictEqual(inMsg.body.channelId, 'ch-pele'); assert.strictEqual(inMsg.body.from, '972521112233');
+  assert.ok(calls.filter((c) => /manychat/.test(c.url)).every((c) => c.auth === 'Bearer mc-pele'));
+
   assert.strictEqual(DE.status().pele.account, true);
   console.log('pele-flows: all passed');
   require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
