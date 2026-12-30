@@ -16,6 +16,7 @@ const mcRoutes = () => {
   route(/findBySystemField/, () => [200, { status: 'success', data: null }]);
   route(/createSubscriber/, () => [200, { status: 'success', data: { id: 555 } }]);
   route(/getInfo/, () => [200, { status: 'success', data: { tags: [] } }]);
+  route(/getTags/, () => [200, { status: 'success', data: [{ id: 4242, name: 'קיבל פולואפ' }] }]);
   route(/setCustomField|sendFlow|addTag/, () => [200, { status: 'success', data: {} }]);
   route(/dialer|public/, () => [200, {}]);
 };
@@ -61,7 +62,7 @@ const cell = { campaignName: 'סלולר', trackName: 'סלולר', customerName
   assert.ok(!calls.some((c) => /whatsapp\/auto/.test(c.url))); // not recorded in yes's dialer channel
 
   // 5. follow-up status → Pelephone follow-up flow + its tag
-  process.env.MANYCHAT_PELE_FOLLOWUP_TAG = '4242';
+  // tag by name (default "קיבל פולואפ"), looked up in the Pelephone account
   mcRoutes();
   r = await DE.handle({ event: 'STATUS_SAVED', data: { ...cell, leadId: 'P5', category: 'FOLLOW_UP', statusLabel: 'Follow Up' } }, 'p5');
   assert.strictEqual(r.sent, true);

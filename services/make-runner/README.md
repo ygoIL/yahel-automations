@@ -151,5 +151,5 @@ file in the existing Drive archive and indexes it in the "Yahel Finance – Mast
 
 ## Pelephone customers – their own ManyChat account (`src/dialer/events.js`)
 A lead in a Pelephone track (`DIALER_PELE_TRACKS`, default `סלולר`) never gets the yes flows. With `MANYCHAT_PELE_API_KEY` set, its deal (SALE) and follow-up (status / card button) go through the Pelephone account:
-`DIALER_PELE_DEAL_FLOW_NS`, `DIALER_PELE_FOLLOWUP_FLOW_NS`, optional `MANYCHAT_PELE_REP_FIELD` ("שם נציג"), `MANYCHAT_PELE_FOLLOWUP_TAG` ("קיבל פולואפ"), `MANYCHAT_PELE_WAID_FIELD` (else found by phone).
+`DIALER_PELE_DEAL_FLOW_NS`, `DIALER_PELE_FOLLOWUP_FLOW_NS`, optional `MANYCHAT_PELE_REP_FIELD` ("שם נציג"), `MANYCHAT_PELE_FOLLOWUP_TAG` (id or name; default: the tag named "קיבל פולואפ"), `MANYCHAT_PELE_WAID_FIELD` (else found by phone).
 `DIALER_PELE_FLOWS` = `dry` (default, logs only) | `live` | `off`. No key, `off`, or the dialer's switch for the track off (`customerMessages: false`) = no message. Not recorded in the dialer's WhatsApp panel yet (that channel is yes's). `GET /admin/dialer` → `pele`. Test: `node test/pele-flows.js`.
