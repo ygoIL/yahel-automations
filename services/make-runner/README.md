@@ -164,3 +164,8 @@ Tab `תחרות – חריגים`: date, rep, `לא לספור` (half day, train
 `GET /admin/contest` – status; `POST /admin/contest` – dry run (`&write=1`, `&send=1`, `&month=2026-12`, `&final=1`).
 Morning picture (`card.js`): the top 20 as a PNG (`@resvg/resvg-js`, fonts and art in `assets/`), served from a random link under `/contest/img/` and sent through the gateway's `sendFileByUrl`. If WhatsApp refuses it, the text goes out instead.
 Management page: `/contest/<CONTEST_KEY>` (variable, 20+ characters; without it the page does not exist): live table, the picture, exceptions, points, send time and on/off. What is saved there is kept on the volume (`contest/settings`) and wins over the variables.
+
+## Pelephone customers – their own ManyChat account (`src/dialer/events.js`)
+A lead in a Pelephone track (`DIALER_PELE_TRACKS`, default `סלולר`) never gets the yes flows. With `MANYCHAT_PELE_API_KEY` set, its deal (SALE) and follow-up (status / card button) go through the Pelephone account:
+`DIALER_PELE_DEAL_FLOW_NS`, `DIALER_PELE_FOLLOWUP_FLOW_NS`, optional `MANYCHAT_PELE_REP_FIELD` ("שם נציג"), `MANYCHAT_PELE_FOLLOWUP_TAG` ("קיבל פולואפ"), `MANYCHAT_PELE_WAID_FIELD` (else found by phone).
+`DIALER_PELE_FLOWS` = `dry` (default, logs only) | `live` | `off`. No key, `off`, or the dialer's switch for the track off (`customerMessages: false`) = no message. Not recorded in the dialer's WhatsApp panel yet (that channel is yes's). `GET /admin/dialer` → `pele`. Test: `node test/pele-flows.js`.
