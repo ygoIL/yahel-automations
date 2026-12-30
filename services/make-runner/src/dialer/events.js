@@ -96,8 +96,8 @@ const peleTracks = () => String(E.DIALER_PELE_TRACKS ?? 'סלולר').split(',')
 const isPele = (d) => !!d && !!d.trackName && peleTracks().includes(String(d.trackName).trim());
 const peleMode = () => (E.DIALER_PELE_FLOWS || 'dry').toLowerCase(); // live | dry | off
 const peleOn = (d) => isPele(d) && !!E.MANYCHAT_PELE_API_KEY && peleMode() !== 'off';
-const YES = { name: 'yes', key: () => E.MANYCHAT_API_KEY, waid: () => MC_WAID_FIELD(), repField: () => MC_REP_FIELD(), dealFlow: () => DEAL_FLOW_NS(), followFlow: () => QUICK_FLOWS().FOLLOWUP, followTag: () => FOLLOWUP_TAG() };
-const PELE = { name: 'pele', key: () => E.MANYCHAT_PELE_API_KEY, waid: () => Number(E.MANYCHAT_PELE_WAID_FIELD || 0), repField: () => Number(E.MANYCHAT_PELE_REP_FIELD || 0), dealFlow: () => E.DIALER_PELE_DEAL_FLOW_NS || '', followFlow: () => E.DIALER_PELE_FOLLOWUP_FLOW_NS || '', followTag: () => peleTagId() };
+const YES = { name: 'yes', key: () => E.MANYCHAT_API_KEY, waid: () => MC_WAID_FIELD(), repField: () => MC_REP_FIELD(), dealFlow: () => DEAL_FLOW_NS(), followFlow: () => QUICK_FLOWS().FOLLOWUP, followTag: () => FOLLOWUP_TAG(), verifyFlow: () => E.DIALER_VERIFY_FLOW_NS || '', custField: () => Number(E.MANYCHAT_CUSTNAME_FIELD || 0) };
+const PELE = { name: 'pele', key: () => E.MANYCHAT_PELE_API_KEY, waid: () => Number(E.MANYCHAT_PELE_WAID_FIELD || 0), repField: () => Number(E.MANYCHAT_PELE_REP_FIELD || 0), dealFlow: () => E.DIALER_PELE_DEAL_FLOW_NS || '', followFlow: () => E.DIALER_PELE_FOLLOWUP_FLOW_NS || '', followTag: () => peleTagId(), verifyFlow: () => E.DIALER_PELE_VERIFY_FLOW_NS || '', custField: () => Number(E.MANYCHAT_PELE_CUSTNAME_FIELD || 0) };
 // MANYCHAT_PELE_FOLLOWUP_TAG: the tag's id, or its name (looked up once in the Pelephone account, default "קיבל פולואפ").
 let peleTagCache = null;
 function peleTagId() { const v = String(E.MANYCHAT_PELE_FOLLOWUP_TAG || '').trim(); if (/^\d+$/.test(v)) return Number(v); return peleTagCache && peleTagCache.name === (v || 'קיבל פולואפ') ? peleTagCache.id : 0; }
@@ -148,7 +148,9 @@ async function expireTags() {
   return { removed, failed, left: Object.keys(tags).length };
 }
 // Find or create the customer in ManyChat, set "שם נציג" (rep first name), add a tag, send a flow.
-async function sendFlowTo(d, flowNs, tagId, acct = YES) {
+// opts.custName: also set the account's "שם לקוח" field (the verification message greets the customer
+// by the dialer's name, not by whatever name ManyChat kept), with a fallback for a lead with no name.
+async function sendFlowTo(d, flowNs, tagId, acct = YES, opts = {}) {
   const phone = (Array.isArray(d.phones) ? d.phones : [d.phone]).map(to972).find(Boolean);
   if (!phone) return { skipped: 'no-phone' };
   const repFirst = String(d.agentName || '').trim().split(/\s+/)[0] || '';
@@ -173,6 +175,7 @@ async function sendFlowTo(d, flowNs, tagId, acct = YES) {
     }
   }
   if (repFirst && acct.repField()) await mc('POST', '/fb/subscriber/setCustomField', { subscriber_id: Number(id), field_id: acct.repField(), field_value: repFirst }, undefined, acct);
+  if (opts.custName && acct.custField()) await mc('POST', '/fb/subscriber/setCustomField', { subscriber_id: Number(id), field_id: acct.custField(), field_value: custFirst || VERIFY_NAME_FALLBACK() }, undefined, acct);
   // The flow first, then the tag: the "פולואפ" flow stops for a customer who already has "קיבל פולואפ" (02/12/2026).
   await mc('POST', '/fb/sending/sendFlow', { subscriber_id: Number(id), flow_ns: flowNs }, undefined, acct);
   if (tagId) {
@@ -209,24 +212,33 @@ async function dealClosed(d) {
 // ToChat's FOLLOWUP button sent the customer the ManyChat flow "פולואפ" (tag "קיבל פולואפ", "שם נציג");
 // the customer's reply then reaches the rep through "תשובה לפולואפ". Other keys: DIALER_QUICK_FLOWS
 // ({"KEY":"flow_ns"}). One send per lead and action per 10 minutes (a double press).
+// "VERIFY" (owner 30/12/2026): the rep presses "הודעת אימות" during the call and the customer gets, from
+// the track's own number (yes or Pelephone), a message that the rep is an official representative. The
+// flows: DIALER_VERIFY_FLOW_NS (yes) / DIALER_PELE_VERIFY_FLOW_NS (Pelephone); unset = the button sends nothing.
 const QUICK_FLOWS = () => {
   let extra = {}; try { extra = JSON.parse(E.DIALER_QUICK_FLOWS || '{}'); } catch {}
-  return { FOLLOWUP: E.DIALER_FOLLOWUP_FLOW_NS || 'content20251215152901_246779', ...extra };
+  const out = { FOLLOWUP: E.DIALER_FOLLOWUP_FLOW_NS || 'content20251215152901_246779', ...extra };
+  if (E.DIALER_VERIFY_FLOW_NS) out.VERIFY = E.DIALER_VERIFY_FLOW_NS;
+  return out;
 };
+const VERIFY_NAME_FALLBACK = () => E.DIALER_VERIFY_NAME_FALLBACK || 'לך'; // "שלום {שם לקוח}" → "שלום לך"
+const isVerify = (a) => /^verif/i.test(String(a.action || '').trim()) || /אימות/.test(String(a.actionLabel || ''));
 const FOLLOWUP_TAG = () => Number(E.MANYCHAT_FOLLOWUP_TAG || 83595949); // "קיבל פולואפ"
 const quickMode = () => (E.DIALER_QUICK_ACTIONS || 'live').toLowerCase(); // live | dry | off
 function quickKey(a) {
   const k = String(a.action || '').trim().toUpperCase().replace(/[\s_-]+/g, '');
   if (k === 'FOLLOWUP' || /פולואפ|follow/i.test(String(a.actionLabel || ''))) return 'FOLLOWUP';
+  if (isVerify(a)) return 'VERIFY';
   return String(a.action || '').trim();
 }
 async function quickAction(d) {
   const key = quickKey(d); const flow = QUICK_FLOWS()[key];
-  if (!flow) return { ignored: 'unknown-action', action: d.action };
+  if (!flow && !(key === 'VERIFY' && isPele(d))) return { ignored: 'unknown-action', action: d.action };
   if (noCustomerMessages(d)) return { ...trackOff(d, 'quick'), action: key };
   const pb = peleBlocked(d, 'quick'); if (pb) return { ...pb, action: key };
   const acct = acctFor(d);
-  if (acct === PELE && key !== 'FOLLOWUP') return { ignored: 'unknown-action', action: d.action };
+  if (acct === PELE && key !== 'FOLLOWUP' && key !== 'VERIFY') return { ignored: 'unknown-action', action: d.action };
+  const peleFlow = acct === PELE ? (key === 'VERIFY' ? acct.verifyFlow() : acct.followFlow()) : null;
   if (d.agentName && blocked.match(await blocked.names(), [d.agentName])) { log({ ev: 'dialer_quick_blocked_rep', leadId: d.leadId, action: key, rep: d.agentName }); return { skipped: 'blocked-rep', rep: d.agentName }; }
   const recent = st('quick', {}); const rk = `${d.leadId}|${key}`;
   if (recent[rk] && Date.now() - Date.parse(recent[rk]) < 10 * 60000) return { skipped: 'already-sent', action: key };
@@ -234,9 +246,12 @@ async function quickAction(d) {
   const mode = quickMode();
   if (mode === 'off') return { skipped: 'off' };
   if (mode === 'dry') { log({ ev: 'dialer_quick_dry', leadId: d.leadId, action: key, rep: d.agentName }); return { dry: true, action: key }; }
-  const pg = peleGate(d, acct === PELE ? acct.followFlow() : flow, 'quick'); if (pg) return { ...pg, action: key };
-  if (acct === PELE) await resolvePeleTag().catch(() => 0);
-  const r = acct === PELE ? await sendFlowTo(d, acct.followFlow(), acct.followTag() || null, acct) : await sendFlowTo(d, flow, key === 'FOLLOWUP' ? FOLLOWUP_TAG() : null);
+  const pg = peleGate(d, acct === PELE ? peleFlow : flow, 'quick'); if (pg) return { ...pg, action: key };
+  const opts = { custName: key === 'VERIFY' };
+  let r;
+  if (acct === PELE && key === 'VERIFY') r = await sendFlowTo(d, peleFlow, null, acct, opts);
+  else if (acct === PELE) { await resolvePeleTag().catch(() => 0); r = await sendFlowTo(d, peleFlow, acct.followTag() || null, acct); }
+  else r = await sendFlowTo(d, flow, key === 'FOLLOWUP' ? FOLLOWUP_TAG() : null, YES, opts);
   if (r.sent) {
     recent[rk] = new Date().toISOString();
     for (const [k, v] of Object.entries(recent)) if (Date.now() - Date.parse(v) > DAY) delete recent[k];
@@ -380,4 +395,4 @@ function start() {
   setTimeout(snap, 30000); setInterval(snap, 24 * 3600000);
 }
 
-module.exports = { ACCOUNTS: { yes: YES, pele: PELE }, mc, findSubscriber, authorized, handle, asToChat, indexStatus, dealClosed, quickAction, followUpStatus, expireTags, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), quickActions: quickMode(), followUpStatus: fuStatusMode(), followUpTagDays: TAG_DAYS(), followUpTags: Object.keys(st('flow-tags', {})).length, quickFlows: Object.keys(QUICK_FLOWS()), pele: { tracks: peleTracks(), mode: peleMode(), account: !!E.MANYCHAT_PELE_API_KEY, dealFlow: !!PELE.dealFlow(), followFlow: !!PELE.followFlow(), repField: !!PELE.repField(), followTag: !!PELE.followTag() }, indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };
+module.exports = { ACCOUNTS: { yes: YES, pele: PELE }, mc, findSubscriber, authorized, handle, asToChat, indexStatus, dealClosed, quickAction, followUpStatus, expireTags, callSummary, retryPending, backfillSummaries, summaryRow, ilDate, mmss, start, status: () => ({ deal: dealMode(), summaries: summaryMode(), quickActions: quickMode(), followUpStatus: fuStatusMode(), followUpTagDays: TAG_DAYS(), followUpTags: Object.keys(st('flow-tags', {})).length, quickFlows: Object.keys(QUICK_FLOWS()), verify: { yesFlow: !!YES.verifyFlow(), yesNameField: !!YES.custField(), peleFlow: !!PELE.verifyFlow(), peleNameField: !!PELE.custField() }, pele: { tracks: peleTracks(), mode: peleMode(), account: !!E.MANYCHAT_PELE_API_KEY, dealFlow: !!PELE.dealFlow(), followFlow: !!PELE.followFlow(), repField: !!PELE.repField(), followTag: !!PELE.followTag() }, indexed: Object.keys(st('index', {})).length, pending: st('pending', []).length, log: st('log', []).slice(0, 50) }) };
