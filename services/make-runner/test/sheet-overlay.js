@@ -27,6 +27,25 @@ const S = O.wrap(fake);
   r = await S({ url: `spreadsheets/OLD/values/${encodeURIComponent("'ינואר 2027'!A1")}:append`, method: 'POST' }); assert.strictEqual(r.body.id, 'NEW');
   r = await S({ url: `spreadsheets/OLD/values/${encodeURIComponent("'דצמבר 2026'!A1")}`, method: 'GET' }); assert.strictEqual(r.body.id, 'OLD');
   r = await S({ url: 'spreadsheets/OTHER/values:batchUpdate', method: 'POST', body: '{"data":[]}' }); assert.ok(/OTHER/.test(calls[calls.length - 1].url));
+  // extra tab: added after a month-tab read in the new file, not after old-file reads, writes go to it by name
+  files.NEW.push('נופר – לקוחות מחודשים קודמים');
+  for (const k of Object.keys(O._cache)) delete O._cache[k];
+  r = await S({ url: 'spreadsheets/OLD/values:batchGetByDataFilter', method: 'POST', body: JSON.stringify({ dataFilters: [{ a1Range: "'ינואר 2027'!A1:AC3000" }] }) });
+  assert.deepStrictEqual(r.body.valueRanges.map((v) => [v.id, v.range]), [['NEW', "'ינואר 2027'!A1:AC3000"], ['NEW', "'נופר – לקוחות מחודשים קודמים'!A1:AC3000"]]);
+  r = await S({ url: `/spreadsheets/OLD/values:batchGet?ranges=${encodeURIComponent("'ינואר 2027'!A1:O3000")}` });
+  assert.deepStrictEqual(r.body.valueRanges.map((v) => v.range), ["'ינואר 2027'!A1:O3000", "'נופר – לקוחות מחודשים קודמים'!A1:O3000"]);
+  r = await S({ url: 'spreadsheets/OLD/values:batchGetByDataFilter', method: 'POST', body: JSON.stringify({ dataFilters: [{ a1Range: "'דצמבר 2026'!A1:AC3000" }] }) });
+  assert.strictEqual(r.body.valueRanges.length, 1);
+  r = await S({ url: 'spreadsheets/OLD/values:batchUpdate', method: 'POST', body: JSON.stringify({ data: [{ range: "'נופר – לקוחות מחודשים קודמים'!AB7", values: [['x']] }] }) });
+  assert.deepStrictEqual(r.body.responses.map((v) => v.id), ['NEW']);
+  // previous month of the new file is added too (פברואר 2027 → ינואר 2027), not when already asked
+  r = await S({ url: 'spreadsheets/OLD/values:batchGetByDataFilter', method: 'POST', body: JSON.stringify({ dataFilters: [{ a1Range: "'פברואר 2027'!A1:AC3000" }] }) });
+  assert.deepStrictEqual(r.body.valueRanges.map((v) => v.range), ["'פברואר 2027'!A1:AC3000", "'ינואר 2027'!A1:AC3000", "'נופר – לקוחות מחודשים קודמים'!A1:AC3000"]);
+  r = await S({ url: 'spreadsheets/OLD/values:batchGetByDataFilter', method: 'POST', body: JSON.stringify({ dataFilters: [{ a1Range: "'ינואר 2027'!A1:AC3000" }, { a1Range: "'פברואר 2027'!A1:AC3000" }] }) });
+  assert.strictEqual(r.body.valueRanges.length, 3);
+  process.env.SHEET_OVERLAY_EXTRA = 'off';
+  r = await S({ url: 'spreadsheets/OLD/values:batchGetByDataFilter', method: 'POST', body: JSON.stringify({ dataFilters: [{ a1Range: "'ינואר 2027'!A1:AC3000" }] }) });
+  assert.strictEqual(r.body.valueRanges.length, 1);
   process.env.SHEET_OVERLAY = 'off'; r = await S({ url: 'spreadsheets/OLD/values:batchUpdate', method: 'POST', body: JSON.stringify({ data: [{ range: "'ינואר 2027'!AA5" }] }) }); assert.deepStrictEqual(r.body.responses.map((v) => v.id), ['OLD']);
   console.log('sheet-overlay ok');
 })().catch((e) => { console.error(e); process.exit(1); });
