@@ -7,6 +7,8 @@ const classify = require('./classify_mod');
 const { E, log, post, makeDsAdd, ilParts, ilStamp } = require('./lib');
 const wa = require('./whatsapp');
 const reminders = require('./reminders');
+const { load, save, sheets } = require('./lib');
+const pele = require('./pelephone').makeWizard({ sheets, send: (c, m) => wa.send(c, m), load, save, log, allow: () => E.PELE_WIZARD_ALLOW });
 const BOT = E.REPS_BOT_URL || 'https://reps-bot-production.up.railway.app';
 const BOT_KEY = E.REPS_BOT_KEY;
 const GW_KEY = E.GATEWAY_KEY;
@@ -82,6 +84,12 @@ async function handleIncoming(p, depth = 0) {
     q: (qm.textMessage || '') + ((qm.extendedTextMessage && qm.extendedTextMessage.text) || ''),
   });
   if (r.kind === 'ignore') return;
+  // RULE (Yardiv 29/12/2026): "פלאפון" opens the Pelephone deal wizard; while it is open every private text of that rep goes to it (see pelephone.js). Do not remove.
+  if (p.typeWebhook === 'incomingMessageReceived' && String(r.chatId).endsWith('@c.us')) {
+    let claimed = false;
+    try { claimed = await pele({ chatId: r.chatId, sender: r.sender, text: r.text }); } catch (e) { log({ ev: 'pele_err', err: String((e && e.stack) || e) }); }
+    if (claimed) { log({ ev: 'in', kind: 'pelephone', chat: r.chatId }); return; }
+  }
   log({ ev: 'in', kind: r.kind, chat: r.chatId });
 
   if (r.kind === 'private') {
@@ -116,7 +124,7 @@ async function handleIncoming(p, depth = 0) {
   if (r.kind === 'bezeqreply') {
     let msg = '', note = '';
     try { const b = await post(APPS_SCRIPT, r.bzbody); msg = b.data && b.data.msg; } catch (e) { log({ ev: 'bz_err', err: String(e) }); }
-    if (r.bzStatus) note = await bezeqStatus(r.bzCode, r.bzStatus);
+    if (r.bzStatus) note = await bezeqStatus(r.bzCode, r.bzStatus, r.bzName);
     await wa.send(r.chatId, (msg || (r.bzStatus ? 'קיבלתי.' : 'לא הצלחתי לרשום את התגובה, תנסו שוב.')) + (note ? '\n' + note : ''));
     return;
   }
@@ -126,13 +134,26 @@ async function handleIncoming(p, depth = 0) {
 }
 
 // Former Make route 401-403: write the Bezeq status to column L of 'תיאום חדש 26'.
-async function bezeqStatus(code, status) {
+// RULE (29/12/2026): a phone can have several rows (re-entered deals, second address, rows the Bezeq team moved down).
+// Pick the row by: same customer name as the quoted alert, then a row still open (not תואם/בוטל/final), then the last one. Do not remove.
+const BZ_FINAL = /^(תואם|בוטל|לקוח קיים בבזק|אין סיב בכתובת|טיפול משפטי|תשתיות)$/;
+function pickBezeqRow(rows, code, name) {
+  const p9 = (s) => String(s == null ? '' : s).replace(/\D/g, '').slice(-9);
+  const nm = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  const hits = [];
+  (rows || []).forEach((v, i) => { if (p9(code) && p9(v && v[2]) === p9(code)) hits.push({ row: i + 2, name: nm(v[0]), status: nm(v[9]) }); });
+  if (!hits.length) return 0;
+  const byName = name ? hits.filter((h) => h.name && h.name === nm(name)) : [];
+  const pool = byName.length ? byName : hits;
+  const open = pool.filter((h) => !BZ_FINAL.test(h.status));
+  return (open.length ? open : pool).slice(-1)[0].row;
+}
+async function bezeqStatus(code, status, name) {
   const { sheets } = require('./lib');
   const SH = '1UVYFtT7nJMByfM3yjXN51ZXXIOKTDgVqIf5fy6ODlhU';
-  const p9 = (s) => String(s == null ? '' : s).replace(/\D/g, '').slice(-9);
   try {
-    const r = await sheets('GET', `spreadsheets/${SH}/values/'תיאום חדש 26'!E2:E1001`);
-    let row = 0; (r.body.values || []).forEach((v, i) => { if (p9(code) && p9(v && v[0]) === p9(code)) row = i + 2; });
+    const r = await sheets('GET', `spreadsheets/${SH}/values/'תיאום חדש 26'!C2:L1001`);
+    const row = pickBezeqRow(r.body.values, code, name);
     if (!row) return '⚠️ לא מצאתי את הלקוח בגיליון בזק, אז הסטטוס לא עודכן. תגיד/י לקורל.';
     await sheets('PUT', `spreadsheets/${SH}/values/'תיאום חדש 26'!L${row}`, { values: [[status]] }, { valueInputOption: 'USER_ENTERED' });
     return '📌 סטטוס עודכן ל: ' + status;
@@ -151,6 +172,23 @@ http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'); let m;
   const ok = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
   if (u.pathname === '/health') return ok(200, { ok: true, wa: (({ active, last_state, last_check }) => ({ active, last_state, last_check }))(wa.state()) });
+  // RULE (17/12/2026): Green API mirror for the Bezeq sheet's Apps Script, which sent straight to Green and skipped the once-a-day reminder limit
+  // (Orel got the same customers every 2 hours). The script only swaps the Green host for <gateway>/gapi; auth is its own Green token in the path.
+  // sendMessage gets bezeqReminderDup; everything else is passed to Green unchanged. Do not remove.
+  if ((m = /^\/gapi\/waInstance(\d+)\/([A-Za-z]+)\/([^/?]+)$/.exec(u.pathname))) {
+    if (!E.GREEN_P_TOKEN || m[3] !== E.GREEN_P_TOKEN) return ok(401, { error: 'unauthorized' });
+    const raw = req.method === 'POST' ? await readBody(req) : '';
+    let b = {}; try { b = JSON.parse(raw || '{}'); } catch {}
+    if (m[2] === 'sendMessage') {
+      const chatId = wa.normChat(b.chatId, b.phone);
+      log({ ev: 'gapi_send', chatId, preview: String(b.message || '').slice(0, 40) });
+      if (wa.bezeqReminderDup(chatId, b.message)) return ok(200, { idMessage: 'DROPPED_DUP', dropped: 'bezeq reminder already sent today' });
+    }
+    const gu = new URL(`${String(E.GREEN_P_BASE).replace(/\/$/, '')}/${m[2]}/${E.GREEN_P_TOKEN}`);
+    for (const [k, v] of u.searchParams) gu.searchParams.set(k, v);
+    const r = await fetch(gu, { method: req.method, headers: { 'Content-Type': req.headers['content-type'] || 'application/json' }, body: req.method === 'POST' ? raw : undefined });
+    res.writeHead(r.status, { 'Content-Type': 'application/json' }); return res.end(await r.text());
+  }
   if (!GW_KEY || u.searchParams.get('key') !== GW_KEY) return ok(401, { error: 'unauthorized' });
   let body = {}; try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return ok(400, { error: 'bad json' }); }
   try {
