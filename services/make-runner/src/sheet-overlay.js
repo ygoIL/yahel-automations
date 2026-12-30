@@ -10,7 +10,8 @@ const TTL = 60000;
 // (added at the end), so porting requests, customer replies and no-answer flows still find those customers, and writes
 // go back to them by their tab name. SHEET_OVERLAY_EXTRA="tab1|tab2" changes the list, "off" turns it off.
 const EXTRA_DEFAULT = 'נופר – לקוחות מחודשים קודמים';
-const MONTH_TAB = /^(ינואר|פברואר|מרץ|אפריל|מאי|יוני|יולי|אוגוסט|ספטמבר|אוקטובר|נובמבר|דצמבר) \d{4}$/;
+const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+const MONTH_TAB = new RegExp('^(' + MONTHS.join('|') + ') \\d{4}$');
 function extraTabs() {
   const v = process.env.SHEET_OVERLAY_EXTRA === undefined ? EXTRA_DEFAULT : process.env.SHEET_OVERLAY_EXTRA;
   if (!v || v === 'off') return [];
@@ -23,7 +24,12 @@ function extras(ranges, tabs) {
   const first = ranges.find((r) => MONTH_TAB.test(tabOf(r)) && tabs.has(tabOf(r)));
   if (!first) return [];
   const cells = String(first).includes('!') ? String(first).slice(String(first).indexOf('!')) : '';
-  return extraTabs().filter((t) => tabs.has(t) && !asked.has(t)).map((t) => q(t) + cells);
+  // The previous month tab of the new file too (from 1/1/2027 December customers still waiting must stay findable;
+  // the porting request reads only the current month - rule 15/11 was about duplicate rows in the OLD file's tabs).
+  const [mn, yr] = tabOf(first).split(' '); const i = MONTHS.indexOf(mn);
+  const prev = i === 0 ? MONTHS[11] + ' ' + (Number(yr) - 1) : MONTHS[i - 1] + ' ' + yr;
+  const add = (process.env.SHEET_OVERLAY_PREV === 'off' ? [] : [prev]).concat(extraTabs());
+  return add.filter((t) => tabs.has(t) && !asked.has(t)).map((t) => q(t) + cells);
 }
 function pairs() {
   const v = process.env.SHEET_OVERLAY === undefined ? DEFAULT : process.env.SHEET_OVERLAY;

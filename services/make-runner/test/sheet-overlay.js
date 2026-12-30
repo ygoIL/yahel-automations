@@ -38,6 +38,11 @@ const S = O.wrap(fake);
   assert.strictEqual(r.body.valueRanges.length, 1);
   r = await S({ url: 'spreadsheets/OLD/values:batchUpdate', method: 'POST', body: JSON.stringify({ data: [{ range: "'נופר – לקוחות מחודשים קודמים'!AB7", values: [['x']] }] }) });
   assert.deepStrictEqual(r.body.responses.map((v) => v.id), ['NEW']);
+  // previous month of the new file is added too (פברואר 2027 → ינואר 2027), not when already asked
+  r = await S({ url: 'spreadsheets/OLD/values:batchGetByDataFilter', method: 'POST', body: JSON.stringify({ dataFilters: [{ a1Range: "'פברואר 2027'!A1:AC3000" }] }) });
+  assert.deepStrictEqual(r.body.valueRanges.map((v) => v.range), ["'פברואר 2027'!A1:AC3000", "'ינואר 2027'!A1:AC3000", "'נופר – לקוחות מחודשים קודמים'!A1:AC3000"]);
+  r = await S({ url: 'spreadsheets/OLD/values:batchGetByDataFilter', method: 'POST', body: JSON.stringify({ dataFilters: [{ a1Range: "'ינואר 2027'!A1:AC3000" }, { a1Range: "'פברואר 2027'!A1:AC3000" }] }) });
+  assert.strictEqual(r.body.valueRanges.length, 3);
   process.env.SHEET_OVERLAY_EXTRA = 'off';
   r = await S({ url: 'spreadsheets/OLD/values:batchGetByDataFilter', method: 'POST', body: JSON.stringify({ dataFilters: [{ a1Range: "'ינואר 2027'!A1:AC3000" }] }) });
   assert.strictEqual(r.body.valueRanges.length, 1);
