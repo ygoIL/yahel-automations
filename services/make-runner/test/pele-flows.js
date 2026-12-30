@@ -114,6 +114,13 @@ const cell = { campaignName: 'סלולר', trackName: 'סלולר', customerName
   assert.ok(mcs.every((c) => c.auth === 'Bearer mc-pele'));
   assert.deepStrictEqual(mcs.find((c) => /setCustomField/.test(c.url)).body, { subscriber_id: 555, field_id: 777, field_value: 'שלום' });
   assert.strictEqual(mcs.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content_pele_text');
+  // text field by name (default "טקסט חופשי") when no id is set
+  delete process.env.MANYCHAT_PELE_TEXT_FIELD;
+  mcRoutes();
+  routes.unshift([/getCustomFields/, () => [200, { status: 'success', data: [{ id: 111, name: 'שם נציג' }, { id: 888, name: 'טקסט חופשי' }] }]]);
+  r = await WA.outbound({ channelId: 'ch-pele', messageId: 'm1b', to: '972521112233', contactRef: '555', text: 'שלום2' });
+  assert.strictEqual(r.sent, true);
+  assert.strictEqual(calls.find((c) => /setCustomField/.test(c.url)).body.field_id, 888);
   // an answer on the yes channel still goes through yes
   mcRoutes();
   r = await WA.outbound({ channelId: 'be6442d4-797b-4649-8dd8-cab4d1ade344', messageId: 'm2', to: '972521112233', contactRef: '9', text: 'היי' });
