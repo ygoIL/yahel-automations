@@ -29,9 +29,9 @@ const lead = (id, phone, at, answers = { 'גיל 18 ומעלה': 'כן', 'שעו
   // new leads: one opening per run; "לא" in the form = no questionnaire
   const leads = [lead('a', '0502222222', sun10 + 1000), lead('b', '+972503333333', sun10 + 2000), lead('c', '0504444444', sun10 + 3000, { x: 'לא' })];
   r = await S.startNew(leads, { now: sun10 + 5000, deps });
-  assert.strictEqual(r.started, 1); assert.strictEqual(out[0].phone, '972502222222'); assert.ok(watched['972502222222'] > 0);
+  assert.strictEqual(r.started, 1); assert.strictEqual(out[0].phone, '972503333333', 'newest first'); assert.ok(watched['972503333333'] > 0);
   r = await S.startNew(leads, { now: sun10 + 185000, deps });
-  assert.strictEqual(r.started, 1); assert.strictEqual(out[1].phone, '972503333333');
+  assert.strictEqual(r.started, 1); assert.strictEqual(out[1].phone, '972502222222');
   r = await S.startNew(leads, { now: sun10 + 365000, deps }); assert.strictEqual(r.started, 0, 'c not relevant, a and b never twice');
   // night: waits
   const night = Date.parse('2027-01-03T19:30:00Z');
@@ -75,6 +75,20 @@ const lead = (id, phone, at, answers = { 'גיל 18 ומעלה': 'כן', 'שעו
   await S.startNew([lead('e', '0506666666', mon - 1000)], { now: mon, deps });
   await S.startNew([lead('f', '0507777777', mon - 500)], { now: mon + 200000, deps });
   assert.strictEqual(out.length, 1, 'cap of 1 a day');
+
+  // the same phone never gets a second opening, even after its conversation was forgotten
+  process.env.SCREEN_MAX_PER_DAY = '40'; out = [];
+  await S.startNew([lead('a2', '0502222222', mon + 500)], { now: mon + 400000, deps }); assert.strictEqual(out.length, 0);
+
+  // past leads (SCREEN_SINCE): newest first, no wait limit, a lead the managers already handled in the sheet is skipped
+  process.env.SCREEN_SINCE = '2026-12-24T00:00:00Z'; out = [];
+  const past = [lead('p1', '0521000001', Date.parse('2026-12-24T10:00:00Z')), lead('p2', '0521000002', Date.parse('2026-12-26T10:00:00Z')), lead('p3', '0521000003', Date.parse('2026-12-27T10:00:00Z')), lead('p0', '0521000009', Date.parse('2026-12-20T10:00:00Z'))];
+  const handled = new Set(['p3']);
+  await S.startNew(past, { now: mon + 600000, deps, handled });
+  await S.startNew(past, { now: mon + 800000, deps, handled });
+  await S.startNew(past, { now: mon + 1000000, deps, handled });
+  assert.deepStrictEqual(out.map((x) => x.phone), ['972521000002', '972521000001'], 'p3 handled, p0 before SCREEN_SINCE');
+  delete process.env.SCREEN_SINCE;
 
   // test mode only messages the test phones; off sends nothing
   process.env.SCREEN_MODE = 'off'; out = [];

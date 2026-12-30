@@ -6,8 +6,9 @@
 // finish within SCREEN_TIMEOUT_H hours is sent as "לא השלים". The managers' "ליד חדש" alert is not changed.
 //
 // The bot line is not the official API and the reps depend on it, so (owner was told the ban risk):
-//  * only leads created after the questionnaire was turned on, and only if they answered "כן" to every yes/no question
-//    of the form (18+, hours, Nahariya) – the others are not relevant anyway;
+//  * only leads created after the questionnaire was turned on (or after SCREEN_SINCE: past leads, owner 30/12/2026 "רטרו"),
+//    newest first, only if they answered "כן" to every yes/no question of the form (18+, hours, Nahariya) – the others are
+//    not relevant anyway – and only if the managers haven't given the lead a status in the leads sheet yet;
 //  * one opening message per run (every 3 min), at most SCREEN_MAX_PER_DAY a day, Sun–Thu 09:00–20:00 and Fri 09:00–13:00;
 //    outside those hours the lead waits for the next window (or is dropped from the questionnaire after SCREEN_MAX_WAIT_H);
 //  * one opening per phone ever, no reminders, "לא רלוונטי"/"הסר" ends it at once;
@@ -93,25 +94,28 @@ function inWindow(now) {
 const formOk = (answers) => !Object.values(answers || {}).some((v) => /^\s*לא\s*$/.test(String(v)));
 
 // Called by index.js on every run with the leads it read (oldest first). Opens at most one questionnaire per call.
-async function startNew(leads, { now = Date.now(), deps = realDeps } = {}) {
+async function startNew(leads, { now = Date.now(), deps = realDeps, handled = null } = {}) {
   const m = mode(); if (m === 'off') return { started: 0 };
   const st = state();
   if (m === 'live' && !st.since) st.since = new Date(now).toISOString(); // leads from before it went live are never messaged
   const out = { started: 0, skipped: 0 };
   const today = ilNow(now).day; if (st.day.d !== today) st.day = { d: today, n: 0 };
-  for (const l of leads) {
+  const from = E.SCREEN_SINCE && Date.parse(E.SCREEN_SINCE) < Date.parse(st.since || now) ? E.SCREEN_SINCE : st.since;
+  for (const l of [...leads].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))) { // newest first
     const ph = p9(l.phone);
-    if (!ph || st.c[ph] || (st.skip || {})[l.id]) continue;
+    if (!ph || st.c[ph] || (st.sent || {})[ph] || (st.skip || {})[l.id]) continue;
     const skip = (why) => { st.skip = { ...st.skip, [l.id]: l.at }; out.skipped++; out.why = why; };
-    if (st.since && Date.parse(l.at) < Date.parse(st.since)) { skip('before'); continue; }
+    if (from && Date.parse(l.at) < Date.parse(from)) { skip('before'); continue; }
+    if (handled && handled.has(String(l.id))) { skip('handled'); continue; }
     if (m === 'test' && !TESTS().includes(ph)) { skip('test'); continue; }
     if (!/^5\d{8}$/.test(ph)) { skip('phone'); continue; }
     if (!formOk(l.answers)) { skip('form'); continue; }
-    if (now - Date.parse(l.at) > MAX_WAIT()) { skip('old'); continue; }
+    if (st.since && Date.parse(l.at) >= Date.parse(st.since) && now - Date.parse(l.at) > MAX_WAIT()) { skip('old'); continue; } // a past lead (SCREEN_SINCE) has no wait limit
     if (!inWindow(now) || st.day.n >= MAX_DAY() || out.started) continue; // waits for the next run / window
     const r = await deps.send('972' + ph, opening(l.name));
     if (!r.ok) { out.error = r.error; break; }
     st.c[ph] = { lead: l.id, name: l.name || '', phone: '0' + ph, at: new Date(now).toISOString(), step: 0, answers: {}, raw: {}, miss: 0 };
+    st.sent = { ...st.sent, [ph]: new Date(now).toISOString() }; // never a second opening to this phone (kept 180 days)
     st.day.n++; out.started++;
     store.save(STATE, st);
     await deps.watch('972' + ph, Math.ceil(TIMEOUT() / HOUR) + 1);
@@ -164,6 +168,7 @@ async function sweep({ now = Date.now(), deps = realDeps } = {}) {
     } else if (c.done && now - Date.parse(c.doneAt) > 7 * DAY) delete st.c[ph];
   }
   for (const [id, at] of Object.entries(st.skip || {})) if (now - Date.parse(at) > 60 * DAY) delete st.skip[id];
+  for (const [ph, at] of Object.entries(st.sent || {})) if (now - Date.parse(at) > 180 * DAY) delete st.sent[ph];
   store.save(STATE, st);
   return { late };
 }
