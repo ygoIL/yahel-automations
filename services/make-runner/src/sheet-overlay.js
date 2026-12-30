@@ -5,6 +5,26 @@
 // SHEET_OVERLAY="oldId=newId[,oldId2=newId2]" changes the pairs, "off" turns it off.
 const DEFAULT = '1Y_qRBGCrUhOBH6iVbUFKaKhQ_WebXWX9ClVB7WLWtUg=1-ENpW9RdVqR7qpreFOEn_upK2GMt5X3kzHKKGSVv3lg';
 const TTL = 60000;
+// Extra tabs (Yardiv 30/12/2026): a month tab shows only that month's sales; customers handed to Nofar from earlier
+// months live in their own tab. Every read of a month tab in the new file also returns the same columns of these tabs
+// (added at the end), so porting requests, customer replies and no-answer flows still find those customers, and writes
+// go back to them by their tab name. SHEET_OVERLAY_EXTRA="tab1|tab2" changes the list, "off" turns it off.
+const EXTRA_DEFAULT = 'נופר – לקוחות מחודשים קודמים';
+const MONTH_TAB = /^(ינואר|פברואר|מרץ|אפריל|מאי|יוני|יולי|אוגוסט|ספטמבר|אוקטובר|נובמבר|דצמבר) \d{4}$/;
+function extraTabs() {
+  const v = process.env.SHEET_OVERLAY_EXTRA === undefined ? EXTRA_DEFAULT : process.env.SHEET_OVERLAY_EXTRA;
+  if (!v || v === 'off') return [];
+  return v.split('|').map((x) => x.trim()).filter(Boolean);
+}
+const q = (t) => "'" + t.replace(/'/g, "''") + "'";
+// Ranges to add: for the first asked range on a month tab of the new file, the same cells on each extra tab not asked already.
+function extras(ranges, tabs) {
+  const asked = new Set(ranges.map(tabOf));
+  const first = ranges.find((r) => MONTH_TAB.test(tabOf(r)) && tabs.has(tabOf(r)));
+  if (!first) return [];
+  const cells = String(first).includes('!') ? String(first).slice(String(first).indexOf('!')) : '';
+  return extraTabs().filter((t) => tabs.has(t) && !asked.has(t)).map((t) => q(t) + cells);
+}
 function pairs() {
   const v = process.env.SHEET_OVERLAY === undefined ? DEFAULT : process.env.SHEET_OVERLAY;
   if (!v || v === 'off') return {};
@@ -57,6 +77,7 @@ function wrap(call) {
       const u = new URL(url.startsWith('http') ? url : 'https://x/' + url.replace(/^\//, ''));
       const ranges = u.searchParams.getAll('ranges').concat((o.qs || []).filter((q) => (q.key ?? q.name) === 'ranges').map((q) => q.value));
       if (!ranges.length) return call(o);
+      ranges.push(...extras(ranges, tabs));
       const base = url.split('?')[0]; const keep = [...u.searchParams].filter(([k]) => k !== 'ranges');
       const { out, last } = await split(ranges, (r) => r, tabs, async (g, rs) => {
         const qsx = keep.concat(rs.map((r) => ['ranges', r])).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
@@ -70,6 +91,7 @@ function wrap(call) {
     if (/^\/values:batchGetByDataFilter/.test(rest)) {
       const body = bodyOf(); const f = body.dataFilters || [];
       if (!f.length || f.some((x) => !x.a1Range)) return call(o);
+      f.push(...extras(f.map((x) => x.a1Range), tabs).map((a1Range) => ({ a1Range })));
       const { out, last } = await split(f, (x) => x.a1Range, tabs, async (g, fs) => {
         const r = await call(to(g === 'new' ? newId : oldId, { body: JSON.stringify({ ...body, dataFilters: fs }) }));
         return { ...r, parts: (r.body || {}).valueRanges };
@@ -92,4 +114,4 @@ function wrap(call) {
     return call(o);
   };
 }
-module.exports = { wrap, tabOf, pairs, _cache: cache };
+module.exports = { wrap, tabOf, pairs, extras, _cache: cache };
