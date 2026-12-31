@@ -13,6 +13,9 @@ const E = process.env;
 const STATE = 'jobs/recruit-invite';
 const DAY = 86400000, MIN = 60000;
 const COL = 'מועד ראיון', LOG = 'הודעת ראיון', ID = 'מזהה ליד', NAME = 'שם', PHONE = 'טלפון';
+// a row Tali added by hand (not from Facebook) has no lead id: its phone is its key (owner 31/12)
+const keyOf = (x, at) => String(x[at(ID)] || '').trim() || ((p) => (p.length >= 9 ? 'ידני-' + p.slice(-9) : ''))(String(x[at(PHONE)] == null ? '' : x[at(PHONE)]).replace(/\D/g, ''));
+
 const mode = () => (E.INVITE_MODE || 'live').toLowerCase();
 const SETTLE = () => (Number(E.INVITE_SETTLE_MIN) || 3) * MIN;
 const GATEWAY = () => (E.WA_GATEWAY_URL || 'https://wa-gateway-production-3ddb70bf.up.railway.app').replace(/\/$/, '');
@@ -66,7 +69,7 @@ async function run({ sheets, id, tab, now = Date.now(), dry = false, deps = {} }
   const res = { status: 'done', dry, due: 0, sent: 0, failed: 0, bad: 0 };
   let line;
   for (const [i, x] of rows.entries()) {
-    const lead = String(x[at(ID)] || '').trim(); const v = x[at(COL)]; const row = i + 2;
+    const lead = keyOf(x, at); const v = x[at(COL)]; const row = i + 2;
     if (!lead || v === '' || v == null) { if (lead) delete st.seen[lead]; continue; }
     const key = String(v);
     if (st.sent[lead] && st.sent[lead].v === key) continue; // already sent for this time

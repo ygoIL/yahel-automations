@@ -12,6 +12,9 @@ const E = process.env;
 const STATE = 'jobs/recruit-start';
 const DAY = 86400000;
 const COL = 'תאריך התחלה', ID = 'מזהה ליד', NAME = 'שם', PHONE = 'טלפון';
+// a row Tali added by hand (not from Facebook) has no lead id: its phone is its key (owner 31/12)
+const keyOf = (x, at) => String(x[at(ID)] || '').trim() || ((p) => (p.length >= 9 ? 'ידני-' + p.slice(-9) : ''))(String(x[at(PHONE)] == null ? '' : x[at(PHONE)]).replace(/\D/g, ''));
+
 const mode = () => (E.START_REMIND_MODE || 'live').toLowerCase();
 const TO = () => String(E.START_REMIND_TO == null ? '972504445169,972525102820' : E.START_REMIND_TO).split(',').map((s) => s.replace(/\D/g, '').replace(/^0/, '972')).filter((s) => s.length >= 11);
 const GATEWAY = () => (E.WA_GATEWAY_URL || 'https://wa-gateway-production-3ddb70bf.up.railway.app').replace(/\/$/, '');
@@ -43,7 +46,7 @@ async function run({ sheets, id, tab, now = Date.now(), dry = false, deps = {} }
   const res = { status: 'done', dry, due: 0, sent: 0, failed: 0 };
   const today = Math.floor(nowW / DAY); let line;
   for (const x of rows) {
-    const lead = String(x[at(ID)] || '').trim(); const v = x[at(COL)];
+    const lead = keyOf(x, at); const v = x[at(COL)];
     if (!lead || typeof v !== 'number' || v < 40000) continue;
     const start = fromSerial(v); const left = Math.floor(start / DAY) - today; const key = String(Math.floor(v));
     if (left < 1) continue;
