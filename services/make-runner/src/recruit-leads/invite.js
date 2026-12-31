@@ -7,6 +7,7 @@
 // must be in the future and within 30 days, sends only Sun–Thu 8:00–21:00 and Fri 8:00–14:00 (otherwise it waits).
 // A cell that is not a date+time gets "לא נשלחה: ..." so Tali sees it. INVITE_MODE: live (default) | dry | off.
 const store = require('../store');
+const yes = require('./yes');
 
 const E = process.env;
 const STATE = 'jobs/recruit-invite';
@@ -55,6 +56,7 @@ const phoneOf = (v) => { let d = String(v == null ? '' : v).replace(/\D/g, '').r
 async function run({ sheets, id, tab, now = Date.now(), dry = false, deps = {} } = {}) {
   const st = state(); const nowW = wall(now);
   const send = deps.send || sendWa;
+  const viaYes = (deps.channel ? deps.channel() : deps.send ? 'green' : yes.channel()) === 'yes'; // the official yes number (template recruit_interview_v1)
   const range = (a1) => encodeURIComponent(`'${tab}'!${a1}`);
   const r = await sheets({ url: `/spreadsheets/${id}/values/${range('A:Z')}`, qs: [{ key: 'valueRenderOption', value: 'UNFORMATTED_VALUE' }, { key: 'dateTimeRenderOption', value: 'SERIAL_NUMBER' }] });
   const [head = [], ...rows] = (r.body && r.body.values) || [];
@@ -77,10 +79,14 @@ async function run({ sheets, id, tab, now = Date.now(), dry = false, deps = {} }
     if (!open(nowW)) continue; // waits for working hours
     res.due++;
     if (dry) continue;
-    if (line === undefined) line = await (deps.lineUp || lineUp)();
-    if (!line) { res.status = 'line-down'; break; }
     const update = !!st.sent[lead];
-    const s = await send(phoneOf(x[at(PHONE)]), message(x[at(NAME)], when, nowW, update));
+    let s;
+    if (viaYes) s = await (deps.yesSend || yes.send)('invite', phoneOf(x[at(PHONE)]), x[at(NAME)], { recruit_when: whenText(when, nowW) });
+    else {
+      if (line === undefined) line = await (deps.lineUp || lineUp)();
+      if (!line) { res.status = 'line-down'; break; }
+      s = await send(phoneOf(x[at(PHONE)]), message(x[at(NAME)], when, nowW, update));
+    }
     if (!s.ok) { res.failed++; res.error = s.error; break; }
     st.sent[lead] = { v: key, at: new Date(now).toISOString() }; res.sent++; store.save(STATE, st);
     await put(row, `${update ? 'עדכון נשלח' : 'נשלחה'} ${dm(nowW)} ${hm(nowW)}`);
@@ -91,4 +97,4 @@ async function run({ sheets, id, tab, now = Date.now(), dry = false, deps = {} }
   return res;
 }
 const status = () => { const st = state(); return { mode: mode(), sentTotal: Object.keys(st.sent).length, waiting: Object.keys(st.seen).filter((k) => !st.seen[k].bad && !(st.sent[k] && st.sent[k].v === st.seen[k].v)).length, last: st.last || null }; };
-module.exports = { run, status, message, mode, wall, fromSerial };
+module.exports = { run, status, message, mode, wall, fromSerial, whenText };

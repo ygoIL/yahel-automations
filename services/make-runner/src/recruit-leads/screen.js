@@ -16,6 +16,7 @@
 // SCREEN_MODE: off (default) | test (only phones in SCREEN_TEST_PHONES) | live.
 // Stored per candidate until a week after it ends: phone, first name, answers (needed to match replies and to send the summary).
 const store = require('../store');
+const yes = require('./yes');
 
 const E = process.env;
 const STATE = 'jobs/recruit-screen';
@@ -76,7 +77,11 @@ async function gw(path, body) {
     return r.status === 200 ? { ok: true, ...(j || {}) } : { ok: false, error: `wa-gateway ${r.status}` };
   } catch (e) { return { ok: false, error: String(e.message || e).slice(0, 200) }; }
 }
-const realDeps = { send: (phone, message) => gw('/send', { phone, message }), watch: (phone, hours) => gw('/recruit/watch', { phone, hours }) };
+const realDeps = { send: (phone, message) => gw('/send', { phone, message }), watch: (phone, hours) => gw('/recruit/watch', { phone, hours }),
+  yesStart: (phone, name) => yes.send('screen', phone, name, yes.clearAnswers()), yesAnswers: (sid) => yes.answers(sid), channel: () => yes.channel() };
+const viaYes = (deps) => (deps.channel ? deps.channel() : 'green') === 'yes';
+// Summaries to ירדן / טלי go on the Yahel line; one that fails waits in st.outbox and is sent again on a later run.
+async function tell(st, deps, to, text) { const r = await deps.send(to, text); if (!r || !r.ok) st.outbox = [...(st.outbox || []), { to, text }].slice(-200); return r; }
 
 function summary(c, { unfinished = false, stopped = false } = {}) {
   const head = stopped ? '⛔ מועמד/ת כתב/ה שלא רלוונטי' : unfinished ? '⏳ מועמד/ת לא השלים/ה את השאלון' : good(c) ? '✅ מועמד/ת סיים/ה שאלון, מתאים/ה' : '⚠️ מועמד/ת סיים/ה שאלון, פחות מתאים/ה';
@@ -118,15 +123,19 @@ async function startNew(leads, { now = Date.now(), deps = realDeps, handled = nu
     if (!formOk(l.answers)) { skip('form'); continue; }
     if (st.since && Date.parse(l.at) >= Date.parse(st.since) && now - Date.parse(l.at) > MAX_WAIT()) { skip('old'); continue; } // a past lead (SCREEN_SINCE) has no wait limit
     if (!inWindow(now) || st.day.n >= MAX_DAY() || out.started) continue; // waits for the next run / window
-    if (out.line === undefined) out.line = await (deps.lineUp || lineUp)();
-    if (!out.line) break; // line down: wait
-    const r = await deps.send('972' + ph, opening(l.name));
+    let r;
+    if (viaYes(deps)) r = await deps.yesStart('972' + ph, l.name); // the official yes number (ManyChat flow with buttons)
+    else {
+      if (out.line === undefined) out.line = await (deps.lineUp || lineUp)();
+      if (!out.line) break; // line down: wait
+      r = await deps.send('972' + ph, opening(l.name));
+    }
     if (!r.ok) { out.error = r.error; break; }
-    st.c[ph] = { lead: l.id, name: l.name || '', phone: '0' + ph, at: new Date(now).toISOString(), step: 0, answers: {}, raw: {}, miss: 0 };
+    st.c[ph] = { lead: l.id, name: l.name || '', phone: '0' + ph, at: new Date(now).toISOString(), step: 0, answers: {}, raw: {}, miss: 0, ...(r.sid ? { via: 'yes', sid: r.sid } : {}) };
     st.sent = { ...st.sent, [ph]: new Date(now).toISOString() }; // never a second opening to this phone (kept 180 days)
     st.day.n++; out.started++;
     store.save(STATE, st);
-    await deps.watch('972' + ph, Math.ceil(TIMEOUT() / HOUR) + 1);
+    if (!r.sid) await deps.watch('972' + ph, Math.ceil(TIMEOUT() / HOUR) + 1);
   }
   store.save(STATE, st);
   return out;
@@ -135,11 +144,11 @@ async function startNew(leads, { now = Date.now(), deps = realDeps, handled = nu
 // Admin test: open a questionnaire to one phone now (no form, window or limit checks). Replaces an earlier one of that phone.
 async function startOne({ phone, name }, { now = Date.now(), deps = realDeps } = {}) {
   const ph = p9(phone); if (!/^5\d{8}$/.test(ph)) return { ok: false, error: 'phone' };
-  const r = await deps.send('972' + ph, opening(name)); if (!r.ok) return r;
+  const r = viaYes(deps) ? await deps.yesStart('972' + ph, name) : await deps.send('972' + ph, opening(name)); if (!r.ok) return r;
   const st = state();
-  st.c[ph] = { lead: 'test', name: name || '', phone: '0' + ph, at: new Date(now).toISOString(), step: 0, answers: {}, raw: {}, miss: 0 };
+  st.c[ph] = { lead: 'test', name: name || '', phone: '0' + ph, at: new Date(now).toISOString(), step: 0, answers: {}, raw: {}, miss: 0, ...(r.sid ? { via: 'yes', sid: r.sid } : {}) };
   store.save(STATE, st);
-  await deps.watch('972' + ph, Math.ceil(TIMEOUT() / HOUR) + 1);
+  if (!r.sid) await deps.watch('972' + ph, Math.ceil(TIMEOUT() / HOUR) + 1);
   return { ok: true };
 }
 
@@ -168,13 +177,38 @@ async function reply({ phone, text }, { now = Date.now(), deps = realDeps } = {}
   return { handled: true, done: 'finished', good: good(c) };
 }
 
+// Every run: questionnaires on the yes number — read the answers the ManyChat flow saved on the contact.
+async function poll({ now = Date.now(), deps = realDeps } = {}) {
+  const st = state(); const out = { checked: 0, finished: 0, stopped: 0 };
+  for (const c of Object.values(st.c)) {
+    if (c.done || c.via !== 'yes' || !c.sid) continue;
+    let f; try { f = await deps.yesAnswers(c.sid); } catch (e) { out.error = String(e.message || e).slice(0, 200); break; }
+    out.checked++;
+    Q.forEach((q, i) => { const v = f['rc_' + q.key]; if (!v || c.answers[q.key] != null) return; const n = pick(i, v); if (n == null) c.raw[q.key] = v.slice(0, 120); else c.answers[q.key] = n; });
+    c.step = Q.filter((q) => c.answers[q.key] != null || c.raw[q.key]).length;
+    const how = /^stop/i.test(f.rc_done || '') ? 'stopped' : (f.rc_done === '1' || c.step === Q.length) ? 'finished' : null;
+    if (!how) { store.save(STATE, st); continue; }
+    c.done = how; c.doneAt = new Date(now).toISOString(); store.save(STATE, st); out[how]++;
+    await tell(st, deps, TO(), summary(c, { stopped: how === 'stopped' }));
+    if (how === 'finished') for (const p of CC()) { await tell(st, deps, p, summary(c)); c.cc = { ...c.cc, [p.slice(-9)]: true }; }
+    store.save(STATE, st);
+  }
+  // summaries that failed earlier (Yahel line down)
+  if ((st.outbox || []).length && (await (deps.lineUp || lineUp)())) {
+    const box = st.outbox; st.outbox = [];
+    for (const [i, m] of box.entries()) { const r = await deps.send(m.to, m.text); if (!r || !r.ok) { st.outbox = [...box.slice(i), ...st.outbox]; break; } out.resent = (out.resent || 0) + 1; }
+  }
+  store.save(STATE, st);
+  return out;
+}
+
 // Every run: unfinished after the timeout → "לא השלים" to ירדן; ended ones are forgotten after a week.
 async function sweep({ now = Date.now(), deps = realDeps } = {}) {
   const st = state(); let late = 0;
   for (const [ph, c] of Object.entries(st.c)) {
     if (!c.done && now - Date.parse(c.at) > TIMEOUT()) {
       c.done = 'timeout'; c.doneAt = new Date(now).toISOString(); store.save(STATE, st); late++;
-      await deps.send(TO(), summary(c, { unfinished: true })); await deps.watch('972' + ph, 0);
+      await tell(st, deps, TO(), summary(c, { unfinished: true })); if (c.via !== 'yes') await deps.watch('972' + ph, 0);
     } else if (c.done && now - Date.parse(c.doneAt) > 7 * DAY) delete st.c[ph];
   }
   for (const [id, at] of Object.entries(st.skip || {})) if (now - Date.parse(at) > 60 * DAY) delete st.skip[id];
@@ -225,6 +259,6 @@ async function sheetSync({ sheets, id, tab } = {}) {
   return { marked: done.length };
 }
 
-const status = () => { const st = state(); const all = Object.values(st.c); return { mode: mode(), since: st.since || null, to: '…' + TO().slice(-4), cc: CC().map((p) => '…' + p.slice(-4)), today: st.day, open: all.filter((c) => !c.done).length, finished: all.filter((c) => c.done === 'finished').length, good: all.filter((c) => c.done === 'finished' && good(c)).length, timeout: all.filter((c) => c.done === 'timeout').length, stopped: all.filter((c) => c.done === 'stopped').length }; };
+const status = () => { const st = state(); const all = Object.values(st.c); return { mode: mode(), channel: yes.status(), outbox: (st.outbox || []).length, viaYes: all.filter((c) => c.via === 'yes').length, since: st.since || null, to: '…' + TO().slice(-4), cc: CC().map((p) => '…' + p.slice(-4)), today: st.day, open: all.filter((c) => !c.done).length, finished: all.filter((c) => c.done === 'finished').length, good: all.filter((c) => c.done === 'finished' && good(c)).length, timeout: all.filter((c) => c.done === 'timeout').length, stopped: all.filter((c) => c.done === 'stopped').length }; };
 
-module.exports = { startNew, startOne, resendCC, sheetSync, mark, colA1, reply, sweep, status, pick, opening, ask, summary, inWindow, formOk, Q };
+module.exports = { poll, startNew, startOne, resendCC, sheetSync, mark, colA1, reply, sweep, status, pick, opening, ask, summary, inWindow, formOk, Q };

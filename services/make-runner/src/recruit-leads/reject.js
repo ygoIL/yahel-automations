@@ -7,6 +7,7 @@
 // Pace: 20 seconds between messages, at most REJECT_MAX_PER_DAY (40); the rest go the next day.
 // REJECT_MODE: live (default) | dry (counts, sends nothing) | off.
 const store = require('../store');
+const yes = require('./yes');
 
 const E = process.env;
 const STATE = 'jobs/recruit-reject';
@@ -58,13 +59,14 @@ async function run({ sheets, id, tab, now = Date.now(), dry = false, force = fal
     .filter((x) => x.no && !x.done && x.id && !st.sent[x.id]);
   const res = { status: 'done', dry, due: list.length, sent: 0, failed: 0, bad: 0 };
   if (dry) return res;
-  if (!(await (deps.lineUp || lineUp)())) return { ...res, status: 'line-down' }; // tried again next minute
+  const viaYes = (deps.channel ? deps.channel() : deps.send ? 'green' : yes.channel()) === 'yes'; // the official yes number (template recruit_reject_v1)
+  if (!viaYes && !(await (deps.lineUp || lineUp)())) return { ...res, status: 'line-down' }; // tried again next minute
   const t = ilNow(now);
   for (const x of list) {
     if (res.sent >= MAX()) break;
     const ph = x.phone.replace(/^972/, '0');
     if (!/^05\d{8}$/.test(ph)) { res.bad++; await sheets({ url: `/spreadsheets/${id}/values/${range(colA1(at(SENT)) + x.row)}`, method: 'PUT', qs: [{ key: 'valueInputOption', value: 'RAW' }], body: { values: [['לא נשלחה: אין טלפון תקין']] } }); continue; }
-    const s = await send(ph, message(x.name));
+    const s = viaYes ? await (deps.yesSend || yes.send)('reject', ph, x.name) : await send(ph, message(x.name));
     if (!s.ok) { res.failed++; res.error = s.error; break; } // WhatsApp down: try again tomorrow, nothing marked
     st.sent[x.id] = new Date(now).toISOString(); store.save(STATE, st); res.sent++;
     await sheets({ url: `/spreadsheets/${id}/values/${range(colA1(at(SENT)) + x.row)}`, method: 'PUT', qs: [{ key: 'valueInputOption', value: 'RAW' }], body: { values: [[`נשלחה ${t.dmy}`]] } });
