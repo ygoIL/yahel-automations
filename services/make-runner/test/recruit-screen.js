@@ -8,7 +8,7 @@ const store = require('../src/store');
 
 const sun10 = Date.parse('2027-01-03T08:00:00Z'); // Sunday 10:00 Israel
 let out = [], watched = {};
-const deps = { send: async (phone, message) => { out.push({ phone, message }); return { ok: true }; }, watch: async (phone, hours) => { watched[phone] = hours; return { ok: true }; } };
+const deps = { lineUp: async () => true, send: async (phone, message) => { out.push({ phone, message }); return { ok: true }; }, watch: async (phone, hours) => { watched[phone] = hours; return { ok: true }; } };
 const lead = (id, phone, at, answers = { 'גיל 18 ומעלה': 'כן', 'שעות 9:30-17:30': 'כן' }) => ({ id, at: new Date(at).toISOString(), name: 'דנה כהן', phone, answers });
 
 (async () => {

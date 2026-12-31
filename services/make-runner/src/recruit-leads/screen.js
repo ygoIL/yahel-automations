@@ -30,6 +30,10 @@ const MAX_DAY = () => Number(E.SCREEN_MAX_PER_DAY) || 40;
 const TIMEOUT = () => (Number(E.SCREEN_TIMEOUT_H) || 24) * HOUR;
 const MAX_WAIT = () => (Number(E.SCREEN_MAX_WAIT_H) || 48) * HOUR;
 const GATEWAY = () => (E.WA_GATEWAY_URL || 'https://wa-gateway-production-3ddb70bf.up.railway.app').replace(/\/$/, '');
+// The bot line must be connected: a send while it is logged out only piles up in Green's queue and goes out in one burst later.
+async function lineUp() {
+  try { const r = await fetch(`${GATEWAY()}/health`, { signal: AbortSignal.timeout(15000) }); const j = await r.json(); return /^authorized/.test(String((j.wa || {}).last_state || '')); } catch { return false; }
+}
 const state = () => ({ c: {}, day: {}, ...store.load(STATE, {}) });
 
 // ---- the questions (wording approved by the owner 30/12/2026; Q2 = yes and Pelephone only) ----
@@ -114,6 +118,8 @@ async function startNew(leads, { now = Date.now(), deps = realDeps, handled = nu
     if (!formOk(l.answers)) { skip('form'); continue; }
     if (st.since && Date.parse(l.at) >= Date.parse(st.since) && now - Date.parse(l.at) > MAX_WAIT()) { skip('old'); continue; } // a past lead (SCREEN_SINCE) has no wait limit
     if (!inWindow(now) || st.day.n >= MAX_DAY() || out.started) continue; // waits for the next run / window
+    if (out.line === undefined) out.line = await (deps.lineUp || lineUp)();
+    if (!out.line) break; // line down: wait
     const r = await deps.send('972' + ph, opening(l.name));
     if (!r.ok) { out.error = r.error; break; }
     st.c[ph] = { lead: l.id, name: l.name || '', phone: '0' + ph, at: new Date(now).toISOString(), step: 0, answers: {}, raw: {}, miss: 0 };

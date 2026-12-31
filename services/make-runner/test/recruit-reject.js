@@ -13,7 +13,7 @@ const sun17 = Date.parse('2027-01-03T15:05:00Z'); // Sunday 17:05 Israel
   const puts = [];
   const sheets = async (o) => { if (o.method === 'PUT') { puts.push([decodeURIComponent(o.url).split('!')[1], o.body.values[0][0]]); return { body: {} }; } return { body: { values: grid } }; };
   let sent = []; let fail = false;
-  const deps = { gapMs: 0, send: async (phone, message) => { if (fail) return { ok: false, error: 'down' }; sent.push(phone); return { ok: true }; } };
+  const deps = { lineUp: async () => true, gapMs: 0, send: async (phone, message) => { if (fail) return { ok: false, error: 'down' }; sent.push(phone); return { ok: true }; } };
   let r = await R.run({ sheets, id: 'S', tab: 'לידים', now: sun17, dry: true, deps }); assert.strictEqual(r.due, 3); assert.strictEqual(sent.length, 0);
   fail = true; r = await R.run({ sheets, id: 'S', tab: 'לידים', now: sun17, deps }); assert.strictEqual(r.failed, 1); assert.strictEqual(puts.length, 0, 'WhatsApp down: nothing marked');
   fail = false; puts.length = 0;
