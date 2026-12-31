@@ -23,12 +23,45 @@ async function sendVia(a, chatId, message) {
   return null;
 }
 
+// RULE (31/12/2026, Yardiv "שלא ניחסם יותר"): the bot line got a 24h WhatsApp ban after ~430 sends/day incl. first messages
+// to strangers (recruit screening). Two guards on every send():
+// 1) pacing: at most one message per WA_MIN_GAP_MS (default 3000) across the whole gateway, so nothing goes out in bursts.
+// 2) new chats: a private chat we never sent to and that never wrote to us is "new". WA_NEW_CHAT_MODE=log (default)
+//    only logs `new_chat` and learns known chats; =block stops new chats past WA_NEW_CHATS_PER_DAY (default 10) with one
+//    alert a day. Groups and managers are always allowed. First messages to strangers belong on ManyChat, not here.
+let chain = Promise.resolve(); let lastSent = 0;
+function paced(fn) {
+  const gap = parseInt(E.WA_MIN_GAP_MS || '3000', 10);
+  const run = chain.then(async () => { const wait = lastSent + gap - Date.now(); if (wait > 0) await new Promise((r) => setTimeout(r, wait)); try { return await fn(); } finally { lastSent = Date.now(); } });
+  chain = run.catch(() => {}); return run;
+}
+function markKnown(chatId) {
+  chatId = normChat(chatId); if (!chatId.endsWith('@c.us')) return;
+  const k = load('wa_known', {}); if (k[chatId]) return; k[chatId] = ilStamp(); save('wa_known', k);
+}
+function newChatAllowed(chatId) {
+  if (!chatId.endsWith('@c.us') || MGR.includes(chatId.replace(/\D/g, '').slice(-9))) return true;
+  if (load('wa_known', {})[chatId]) return true;
+  const p = ilParts(); const day = `${p.y}-${p.mo}-${p.d}`;
+  const c = load('wa_new_chats', { day, n: 0, alerted: false }); if (c.day !== day) { c.day = day; c.n = 0; c.alerted = false; }
+  const cap = parseInt(E.WA_NEW_CHATS_PER_DAY || '10', 10); const block = E.WA_NEW_CHAT_MODE === 'block' && c.n >= cap;
+  log({ ev: block ? 'new_chat_blocked' : 'new_chat', chatId, today: c.n, mode: E.WA_NEW_CHAT_MODE || 'log' });
+  if (!block) c.n++;
+  const alertNow = block && !c.alerted; if (alertNow) c.alerted = true; save('wa_new_chats', c);
+  if (alertNow) alert(`⚠️ וואטסאפ: נחסמה שליחה למספרים חדשים (מעל ${cap} היום) כדי שהקו לא ייחסם. ראשון שנחסם: ${chatId}`).catch(() => {});
+  return !block;
+}
+
 // Plain send (former Make "שולח מרכזי"): active account first, other one as fallback.
-async function send(chatId, message) {
+async function send(chatId, message, opts = {}) {
   chatId = normChat(chatId);
+  if (!opts.system && !newChatAllowed(chatId)) return null;
+  return paced(() => sendNow(chatId, message));
+}
+async function sendNow(chatId, message) {
   const first = state().active === 'backup' && hasBackup() ? 'backup' : 'primary';
   const order = [first]; if (hasBackup()) order.push(first === 'primary' ? 'backup' : 'primary');
-  for (const n of order) { const id = await sendVia(acct(n), chatId, message); if (id) { log({ ev: 'sent', via: n, chatId }); return { idMessage: id, via: n }; } }
+  for (const n of order) { const id = await sendVia(acct(n), chatId, message); if (id) { log({ ev: 'sent', via: n, chatId }); markKnown(chatId); return { idMessage: id, via: n }; } }
   return null;
 }
 
@@ -89,7 +122,25 @@ async function flushSundayQueue() {
 async function alert(text) {
   log({ ev: 'alert', text });
   const to = E.ALERT_WHATSAPP || '972504445169@c.us';
-  try { await send(to, text); } catch {}
+  try { await send(to, text, { system: true }); } catch {}
+}
+// RULE (31/12/2026, after the primary line got a 24h WhatsApp ban and a fresh backup SIM was banned on first link):
+// on failover, resend only the newest WA_FAILOVER_RESEND (default 15, 0 = none) stuck messages, one every
+// WA_FAILOVER_PACE_MS (default 8000), never the whole queue at once - a burst from a new number gets it banned.
+// Green queue items look like { messageID, type, body: { chatId, message } }; older shapes kept for safety.
+function queueItem(m) {
+  const b = (m && typeof m.body === 'object' && m.body) || m || {};
+  const chatId = b.chatId || b.chatID || m.chatId; const message = b.message || m.message || (m.messageData && m.messageData.textMessage);
+  return chatId && message && (!m.type || m.type === 'sendMessage') ? { chatId, message } : null;
+}
+function pickResend(q) {
+  const max = Math.max(0, parseInt(E.WA_FAILOVER_RESEND ?? '15', 10) || 0);
+  const items = q.map(queueItem).filter(Boolean);
+  return max ? items.slice(-max) : [];
+}
+async function resendPaced(acc, items, total, pace = parseInt(E.WA_FAILOVER_PACE_MS || '8000', 10)) {
+  log({ ev: 'failover_resend', count: items.length, dropped: total - items.length });
+  for (let i = 0; i < items.length; i++) { if (i) await new Promise((r) => setTimeout(r, pace)); await sendVia(acc, items[i].chatId, items[i].message); }
 }
 async function healthCheck() {
   const st = state(); const P = acct('primary'), B = acct('backup');
@@ -105,8 +156,9 @@ async function healthCheck() {
       st.active = 'backup'; st.switched_at = new Date().toISOString(); st.down_alerted = true; save('wa_state', st);
       if (inHook) await post(`${B.base}/setSettings/${B.token}`, { incomingWebhook: 'yes', webhookUrl: inHook }).catch(() => {});
       await post(`${P.base}/setSettings/${P.token}`, { incomingWebhook: 'no' }).catch(() => {});
-      for (const m of q) { const chatId = m.chatId || m.chatID; const message = m.message || (m.messageData && m.messageData.textMessage); if (chatId && message) await sendVia(B, chatId, message); }
+      const resend = pickResend(q);
       await get(`${P.base}/clearMessagesQueue/${P.token}`).catch(() => {});
+      resendPaced(B, resend, qLen).catch((e) => log({ ev: 'failover_resend_err', err: String(e) }));
       await alert(`⚠️ וואטסאפ: עברנו לחשבון הגיבוי\n${why}`);
     } else if (!st.down_alerted) { st.down_alerted = true; await alert(`🔴 וואטסאפ למטה ואין חשבון גיבוי פעיל\n${why}`); }
   } else if (st.active === 'backup' && st.oks >= 2) {
@@ -122,4 +174,4 @@ async function healthCheck() {
   save('wa_state', st);
 }
 
-module.exports = { send, forward, gate, bezeqReminderDup, normChat, flushSundayQueue, healthCheck, state };
+module.exports = { markKnown, newChatAllowed, paced, queueItem, pickResend, resendPaced, send, forward, gate, bezeqReminderDup, normChat, flushSundayQueue, healthCheck, state };

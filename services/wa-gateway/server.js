@@ -73,6 +73,7 @@ async function advHandled(p) {
 async function handleIncoming(p, depth = 0) {
   const md = p.messageData || {}, sd = p.senderData || {}, qm = md.quotedMessage || {};
   if (p.typeWebhook === 'incomingMessageReceived' && String(sd.chatId || '').endsWith('@g.us') && YES_GROUP.test(String(sd.chatName || ''))) return handleYesGroup(p);
+  if (p.typeWebhook === 'incomingMessageReceived') wa.markKnown(sd.chatId); // whoever writes to us is a known chat (see whatsapp.js new-chat guard)
   if (depth === 0 && (await socialClaim(p))) { log({ ev: 'social', chat: sd.chatId }); return; }
   // RULE (Steve 10/12/2026): a rep marks an advance hand-off as handled: "טופל <מספר לקוח/טלפון>" (or a reply "טופל" on the alert).
   // make-runner decides; matched=false -> the message goes on as usual. Do not remove.
