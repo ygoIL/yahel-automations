@@ -7,6 +7,7 @@ const classify = require('./classify_mod');
 const { E, log, post, makeDsAdd, ilParts, ilStamp } = require('./lib');
 const wa = require('./whatsapp');
 const reminders = require('./reminders');
+const resets = require('./resets');
 const { load, save, sheets } = require('./lib');
 const pele = require('./pelephone').makeWizard({ sheets, send: (c, m) => wa.send(c, m), load, save, log, allow: () => E.PELE_WIZARD_ALLOW });
 const BOT = E.REPS_BOT_URL || 'https://reps-bot-production.up.railway.app';
@@ -72,7 +73,11 @@ async function advHandled(p) {
 }
 async function handleIncoming(p, depth = 0) {
   const md = p.messageData || {}, sd = p.senderData || {}, qm = md.quotedMessage || {};
-  if (p.typeWebhook === 'incomingMessageReceived' && String(sd.chatId || '').endsWith('@g.us') && YES_GROUP.test(String(sd.chatName || ''))) return handleYesGroup(p);
+  if (p.typeWebhook === 'incomingMessageReceived' && String(sd.chatId || '').endsWith('@g.us') && YES_GROUP.test(String(sd.chatName || ''))) {
+    const rs = resets.isResetImage(p) ? resets.handle(p).catch((e) => log({ ev: 'reset_err', err: String((e && e.stack) || e) })) : null; // any sender, see resets.js
+    await handleYesGroup(p);
+    return rs;
+  }
   if (depth === 0 && (await socialClaim(p))) { log({ ev: 'social', chat: sd.chatId }); return; }
   // RULE (Steve 10/12/2026): a rep marks an advance hand-off as handled: "טופל <מספר לקוח/טלפון>" (or a reply "טופל" on the alert).
   // make-runner decides; matched=false -> the message goes on as usual. Do not remove.
