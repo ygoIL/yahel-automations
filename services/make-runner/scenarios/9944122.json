@@ -68,7 +68,7 @@
      "qs": [
       {
        "key": "$filter",
-       "value": "receivedDateTime ge {{formatDate(addDays(now; -3); \"YYYY-MM-DDTHH:mm:ss\"; \"UTC\")}}Z"
+       "value": "receivedDateTime ge {{formatDate(addDays(now; -2); \"YYYY-MM-DDTHH:mm:ss\"; \"UTC\")}}Z"
       },
       {
        "key": "$select",
@@ -76,11 +76,11 @@
       },
       {
        "key": "$top",
-       "value": "200"
+       "value": "1000"
       },
       {
        "key": "$orderby",
-       "value": "receivedDateTime asc"
+       "value": "receivedDateTime desc"
       }
      ],
      "url": "/v1.0/me/mailFolders/inbox/messages",
@@ -111,7 +111,7 @@
      "language": "javascript",
      "inputFormat": "editor",
      "dependencies": [],
-     "codeEditorJavascript": "// input.msgs = Graph messages (value array)\nconst items = [];\nfor (const m of (input.msgs || [])) {\n  const from = String(((m.from || {}).emailAddress || {}).address || '').toLowerCase();\n  if (!from.endsWith('pelephone.co.il')) continue;\n  const subj = String(m.subject || '');\n  const num = (subj.match(/(?<!\\d)(\\d{5,9})(?!\\d)/) || [])[1];\n  if (!num) continue;\n  let pv = String(m.bodyPreview || '');\n  pv = pv.split(/בברכה|From:|מאת:/)[0];\n  if (!/ללא\\s*מענה|אין\\s*מענה|לא\\s*ענה|לא\\s*עונה|לא\\s*זמין|לא\\s*השגנו|לא\\s*הצלחנו\\s*להשיג/.test(pv)) continue;\n  items.push({custNum: num, at: String(m.receivedDateTime || ''), text: pv.replace(/\\s+/g, ' ').trim().slice(0, 120), msgId: m.id});\n}\nreturn {count: items.length, items};\n"
+     "codeEditorJavascript": "// input.msgs = Graph messages (value array)\nconst items = [];\nfor (const m of (input.msgs || [])) {\n  const from = String(((m.from || {}).emailAddress || {}).address || '').toLowerCase();\n  if (!from.endsWith('pelephone.co.il')) continue;\n  const subj = String(m.subject || '');\n  const num = (subj.match(/(?<!\\d)(\\d{5,9})(?!\\d)/) || [])[1];\n  if (!num) continue;\n  let pv = String(m.bodyPreview || '');\n  pv = pv.split(/בברכה|From:|מאת:/)[0];\n  if (!/ללא\\s*מענה|אין\\s*מענה|לא\\s*ענה|לא\\s*עונה|לא\\s*זמין|לא\\s*השגנו|לא\\s*הצלחנו\\s*להשיג/.test(pv)) continue;\n  // RULE (Yardiv 31/12/2026): only a pure \"no answer\" stays here. A reply that also says lines were ported, a call-back time or\n  // \"not now\" (\"4 הופעלו, האחרון לא ענה, מחר אתקשר\") is explained to the rep by the Pelephone replies job (src/pele-porting). Keep in sync with its classify.js. Do not remove.\n  if (/בוצע|בוצעו|הופעל|הופעלו|נויד|נוידו|חובר|חוברו|קו\\s*פעיל|קווים\\s*פעילים|כבר\\s*פעיל|נסרק|הושלם|מחר|אתקשר|נתקשר|אחזור|נחזור|יחזרו|נקבע|קבענו|חזרה|משמרת\\s*ערב|בשעה|\\d{1,2}:\\d{2}|להעביר\\s*ל|תחזור|יחזור|לא\\s*רלוונטי|תעדכן|יעדכן|יעדכנו|לא\\s*מעוניי?נ|ביטל|לא\\s*מתאים|לא\\s*עכשיו|לא\\s*יכול/.test(pv)) continue;\n  items.push({custNum: num, at: String(m.receivedDateTime || ''), text: pv.replace(/\\s+/g, ' ').trim().slice(0, 120), msgId: m.id});\n}\nreturn {count: items.length, items};\n"
     },
     "module": "code:ExecuteCode",
     "version": 1,
@@ -339,7 +339,7 @@
      "language": "javascript",
      "inputFormat": "editor",
      "dependencies": [],
-     "codeEditorJavascript": "// inputs: custNum, at, text, prevCount, prevLast, prevHistory, rec (fields from 193282 search), ranges, reps\nconst norm = s => String(s || '').replace(/\\s+/g, ' ').trim();\nconst digits = s => String(s || '').replace(/\\D/g, '');\nconst pad = n => String(n).padStart(2, '0');\nconst fmt = new Intl.DateTimeFormat('en-GB', {timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});\nconst stamp = t => { const p = {}; for (const x of fmt.formatToParts(new Date(t))) p[x.type] = x.value; return p.day + '/' + p.month + ' ' + p.hour + ':' + p.minute; };\nconst custNum = digits(input.custNum);\nconst at = String(input.at || '');\nif (input.prevLast && at && new Date(at) <= new Date(input.prevLast)) return {action: 'skip'};\nconst count = (parseInt(input.prevCount, 10) || 0) + 1;\nlet hit = null;\nfor (const vr of (input.ranges || [])) {\n  const tab = String((vr.valueRange || {}).range || '').split('!')[0].replace(/^'|'$/g, '');\n  const vals = (vr.valueRange && vr.valueRange.values) || [];\n  for (let i = 1; i < vals.length; i++) {\n    const r = vals[i];\n    if (digits(r[9]) === custNum) hit = {tab, row: i + 1, name: norm(r[2]), phone: digits(r[3]).replace(/^972/, '').replace(/^0/, ''), rep: norm(r[0]), qty: parseInt(r[14], 10) || 0};\n  }\n}\nconst rec = input.rec || {};\nlet local9 = digits(rec.phone).replace(/^972/, '').replace(/^0/, '') || (hit ? hit.phone : '');\nconst name = norm(rec.custName) || (hit ? hit.name : '') || 'לקוח';\nconst ALIAS = {'אוסי': 'אוסי גיאן', 'עמית אראל': 'עמית הראל', 'אופק פ': 'אופק'};\nlet repRows = input.reps || [];\nif (repRows.length && repRows[0] && repRows[0].valueRange) repRows = repRows[0].valueRange.values || [];\nconst reps = [];\nfor (const r of repRows.slice(1)) { const n = norm(r[0]); let p = digits(r[1]).replace(/^972/, '').replace(/^0/, ''); if (n && /^5\\d{8}$/.test(p)) reps.push({name: n, wa: '972' + p}); }\nfunction findRep(raw) {\n  let n = norm(raw); if (!n) return null; if (ALIAS[n]) n = ALIAS[n];\n  let h = reps.find(r => r.name === n); if (h) return h;\n  const f = reps.filter(r => r.name.split(' ')[0] === n.split(' ')[0]); return f.length === 1 ? f[0] : null;\n}\nlet repWa = digits(rec.repWa), repName = norm(rec.repName);\nif (!/^9725\\d{8}$/.test(repWa) && hit) { const r = findRep(hit.rep); if (r) { repWa = r.wa; repName = r.name; } else repName = hit.rep; }\nlet toYarden = false;\nif (!/^9725\\d{8}$/.test(repWa)) { repWa = '972544604246'; toYarden = true; }\nconst phone = local9 ? '0' + local9 : '';\nconst wa = local9 ? '972' + local9 : '';\nlet action;\nif (!phone) action = 'nophone';\nelse if (count <= 3) action = 'first';\nelse action = 'again';\nconst who = '👤 ' + name + ' (לקוח ' + custNum + ')' + (phone ? '\\n📞 ' + phone : '') + (hit && hit.qty > 1 ? '\\n📱 ' + hit.qty + ' קווים' : '');\nlet msg;\nif (action === 'first') msg = '📵 פלאפון ניסו להשיג את הלקוח לניוד ולא היה מענה' + (count > 1 ? ' (ניסיון ' + count + ' מתוך 3)' : '') + '\\n' + who + '\\n\\n✉️ שלחתי ללקוח הודעה לבחור מתי לחזור אליו - כשיבחר תקבל/י עדכון.\\n📧 מייל חדש לניודים יישלח רק באישור שלך: אחרי שתתאם/י שעה, שלח/י לבוט: ניוד ' + phone + ' <שעה>';\nelse if (action === 'again') msg = '📵 שוב ללא מענה מפלאפון (פעם ' + count + ')\\n' + who + '\\n\\n⚠️ הלקוח כבר קיבל 3 הודעות תיאום ולא ענה לפלאפון - לא שולח לו עוד. צריך לטפל ידנית: להתקשר אליו, לתאם שעה ולשלוח לבוט: ניוד ' + phone + ' <שעה>';\nelse msg = '📵 פלאפון כתבו \"ללא מענה\" על לקוח ' + custNum + ', אבל לא מצאתי אותו בדוח מכר פלאפון. צריך לטפל ידנית.';\nif (toYarden && action !== 'nophone') msg = '⚠️ לא נמצא טלפון לנציג' + (repName ? ' \"' + repName + '\"' : '') + ' - ההודעה עברה אליך:\\n\\n' + msg;\nconst st = stamp(at || Date.now());\nconst sheetBody = hit ? JSON.stringify({valueInputOption: 'RAW', data: [\n  {range: \"'\" + hit.tab + \"'!AC1\", values: [['ללא מענה']]},\n  {range: \"'\" + hit.tab + \"'!AC\" + hit.row, values: [['ללא מענה ' + st + (count > 3 ? ' (פעם ' + count + ') - לטיפול נציג' : ' - נשלחה הודעת תיאום ללקוח (' + count + '/3)')]]}\n]}) : '';\nconst first = name.split(' ')[0];\nreturn {action, count, custNum, wa, phone, name, first, repName, repWa, msg, sheetBody, hasRow: !!hit,\n  history: (String(input.prevHistory || '') + ' | ' + st + ' ללא מענה').replace(/^ \\| /, '')};\n"
+     "codeEditorJavascript": "// inputs: custNum, at, text, prevCount, prevLast, prevHistory, rec (fields from 193282 search), ranges, reps\nconst norm = s => String(s || '').replace(/\\s+/g, ' ').trim();\nconst digits = s => String(s || '').replace(/\\D/g, '');\nconst pad = n => String(n).padStart(2, '0');\nconst fmt = new Intl.DateTimeFormat('en-GB', {timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});\nconst stamp = t => { const p = {}; for (const x of fmt.formatToParts(new Date(t))) p[x.type] = x.value; return p.day + '/' + p.month + ' ' + p.hour + ':' + p.minute; };\nconst custNum = digits(input.custNum);\nconst at = String(input.at || '');\nif (input.prevLast && at && new Date(at) <= new Date(input.prevLast)) return {action: 'skip'};\nconst count = (parseInt(input.prevCount, 10) || 0) + 1;\nlet hit = null;\nfor (const vr of (input.ranges || [])) {\n  const tab = String((vr.valueRange || {}).range || '').split('!')[0].replace(/^'|'$/g, '');\n  const vals = (vr.valueRange && vr.valueRange.values) || [];\n  for (let i = 1; i < vals.length; i++) {\n    const r = vals[i];\n    if (digits(r[9]) === custNum) hit = {tab, row: i + 1, name: norm(r[2]), phone: digits(r[3]).replace(/^972/, '').replace(/^0/, ''), rep: norm(r[0]), qty: parseInt(r[14], 10) || 0};\n  }\n}\nconst rec = input.rec || {};\nlet local9 = digits(rec.phone).replace(/^972/, '').replace(/^0/, '') || (hit ? hit.phone : '');\nconst name = norm(rec.custName) || (hit ? hit.name : '') || 'לקוח';\nconst ALIAS = {'אוסי': 'אוסי גיאן', 'עמית אראל': 'עמית הראל', 'אופק פ': 'אופק'};\nlet repRows = input.reps || [];\nif (repRows.length && repRows[0] && repRows[0].valueRange) repRows = repRows[0].valueRange.values || [];\nconst reps = [];\nfor (const r of repRows.slice(1)) { const n = norm(r[0]); let p = digits(r[1]).replace(/^972/, '').replace(/^0/, ''); if (n && /^5\\d{8}$/.test(p)) reps.push({name: n, wa: '972' + p}); }\nfunction findRep(raw) {\n  let n = norm(raw); if (!n) return null; if (ALIAS[n]) n = ALIAS[n];\n  let h = reps.find(r => r.name === n); if (h) return h;\n  const f = reps.filter(r => r.name.split(' ')[0] === n.split(' ')[0]); return f.length === 1 ? f[0] : null;\n}\nlet repWa = digits(rec.repWa), repName = norm(rec.repName);\nif (!/^9725\\d{8}$/.test(repWa) && hit) { const r = findRep(hit.rep); if (r) { repWa = r.wa; repName = r.name; } else repName = hit.rep; }\nlet toYarden = false;\nif (!/^9725\\d{8}$/.test(repWa)) { repWa = '972544604246'; toYarden = true; }\nconst phone = local9 ? '0' + local9 : '';\nconst wa = local9 ? '972' + local9 : '';\nlet action;\nif (!phone) action = 'nophone';\nelse if (count <= 3) action = 'first';\nelse action = 'again';\nconst who = '👤 ' + name + ' (לקוח ' + custNum + ')' + (phone ? '\\n📞 ' + phone : '') + (hit && hit.qty > 1 ? '\\n📱 ' + hit.qty + ' קווים' : '');\nlet msg;\n// RULE (Yardiv 31/12/2026): every Pelephone answer to the rep says which request it answers and Pelephone's own words. Do not remove.\nconst ctx = (rec.sentAt ? '\\n📤 הבקשה נשלחה לפלאפון ב-' + stamp(rec.sentAt) : '') + '\\n💬 מה פלאפון כתבו: \"' + norm(input.text) + '\"';\nif (action === 'first') msg = '📵 פלאפון ניסו להשיג את הלקוח לניוד ולא היה מענה' + (count > 1 ? ' (ניסיון ' + count + ' מתוך 3)' : '') + '\\n' + who + ctx + '\\n\\n✉️ שלחתי ללקוח הודעה לבחור מתי לחזור אליו - כשיבחר תקבל/י עדכון.\\n📧 מייל חדש לניודים יישלח רק באישור שלך: אחרי שתתאם/י שעה, שלח/י לבוט: ניוד ' + phone + ' <שעה>';\nelse if (action === 'again') msg = '📵 שוב ללא מענה מפלאפון (פעם ' + count + ')\\n' + who + ctx + '\\n\\n⚠️ הלקוח כבר קיבל 3 הודעות תיאום ולא ענה לפלאפון - לא שולח לו עוד. צריך לטפל ידנית: להתקשר אליו, לתאם שעה ולשלוח לבוט: ניוד ' + phone + ' <שעה>';\nelse msg = '📵 פלאפון כתבו \"ללא מענה\" על לקוח ' + custNum + ', אבל לא מצאתי אותו בדוח מכר פלאפון. צריך לטפל ידנית.';\nif (toYarden && action !== 'nophone') msg = '⚠️ לא נמצא טלפון לנציג' + (repName ? ' \"' + repName + '\"' : '') + ' - ההודעה עברה אליך:\\n\\n' + msg;\nconst st = stamp(at || Date.now());\nconst sheetBody = hit ? JSON.stringify({valueInputOption: 'RAW', data: [\n  {range: \"'\" + hit.tab + \"'!AC1\", values: [['ללא מענה']]},\n  {range: \"'\" + hit.tab + \"'!AC\" + hit.row, values: [['ללא מענה ' + st + (count > 3 ? ' (פעם ' + count + ') - לטיפול נציג' : ' - נשלחה הודעת תיאום ללקוח (' + count + '/3)')]]}\n]}) : '';\nconst first = name.split(' ')[0];\nreturn {action, count, custNum, wa, phone, name, first, repName, repWa, msg, sheetBody, hasRow: !!hit,\n  history: (String(input.prevHistory || '') + ' | ' + st + ' ללא מענה').replace(/^ \\| /, '')};\n"
     },
     "module": "code:ExecuteCode",
     "version": 1,
@@ -464,8 +464,10 @@
         },
         "mapper": {
          "limit": "1",
-         "cFieldId": 14028645,
-         "cFieldValue": "{{10.result.wa}}"
+         "cFieldId": "",
+         "cFieldValue": "{{10.result.wa}}",
+         "alsoByPhone": "true",
+         "cFieldName": "WA ID"
         },
         "module": "manychat:FindSubscriberByCustomField",
         "version": 1,
@@ -476,8 +478,9 @@
          }
         },
         "parameters": {
-         "__IMTCONN__": 13316809
-        }
+         "__IMTCONN__": "pele"
+        },
+        "emptyAsBundle": true
        },
        {
         "id": 29,
@@ -520,6 +523,11 @@
                "value": "{{10.result.repWa}}",
                "action": "set_field_value",
                "field_name": "טלפון נציג פלאפון"
+              },
+              {
+               "value": "{{10.result.wa}}",
+               "action": "set_field_value",
+               "field_name": "WA ID"
               }
              ],
              "subscriberId": "{{20.id}}"
@@ -533,13 +541,13 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
+             "__IMTCONN__": "pele"
             }
            },
            {
             "id": 22,
             "mapper": {
-             "flowName": "content20261005113116_816896",
+             "flowName": "content20261231130858_472998",
              "subscriberId": "{{20.id}}"
             },
             "module": "manychat:SendFlow",
@@ -564,7 +572,7 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
+             "__IMTCONN__": "pele"
             }
            }
           ]
@@ -586,14 +594,14 @@
             },
             "mapper": {
              "email": "",
-             "phone": "{{10.result.wa}}",
+             "phone": "+{{10.result.wa}}",
              "gender": "",
              "lastName": "",
              "firstName": "{{10.result.name}}",
              "hasOptInSms": true,
              "consentPhrase": "true",
              "hasOptInEmail": true,
-             "whatsAppPhone": "{{10.result.wa}}"
+             "whatsAppPhone": "+{{10.result.wa}}"
             },
             "module": "manychat:CreateSubscriber",
             "onerror": [
@@ -617,7 +625,7 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
+             "__IMTCONN__": "pele"
             }
            },
            {
@@ -643,9 +651,14 @@
                "value": "{{10.result.repWa}}",
                "action": "set_field_value",
                "field_name": "טלפון נציג פלאפון"
+              },
+              {
+               "value": "{{10.result.wa}}",
+               "action": "set_field_value",
+               "field_name": "WA ID"
               }
              ],
-             "subscriberId": "{{24.data.id}}"
+             "subscriberId": "{{24.id}}"
             },
             "module": "manychat:PerformAction",
             "version": 1,
@@ -656,14 +669,21 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
-            }
+             "__IMTCONN__": "pele"
+            },
+            "onerror": [
+             {
+              "id": 906,
+              "module": "builtin:Ignore",
+              "version": 1
+             }
+            ]
            },
            {
             "id": 27,
             "mapper": {
-             "flowName": "content20261005113116_816896",
-             "subscriberId": "{{24.data.id}}"
+             "flowName": "content20261231130858_472998",
+             "subscriberId": "{{24.id}}"
             },
             "module": "manychat:SendFlow",
             "onerror": [
@@ -687,7 +707,7 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
+             "__IMTCONN__": "pele"
             }
            }
           ]

@@ -152,6 +152,11 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/dedupe/pinned') { // GET list / POST {"names":["..."]} – campaigns Steve asked to prioritize
       const G = require('./guard'); if (req.method === 'POST') G.setPinned(body.names); return send(res, 200, { pinned: G.pinned() });
     }
+    if (u.pathname.startsWith('/admin/pele-replies')) { // Pelephone porting answers → rep + report + follow-ups: GET status, POST run (?dry=1 default, &since=ISO, &reprocess=1, &notify=0 = report only)
+      const PR = require('./pele-porting');
+      if (req.method === 'POST') return send(res, 200, await PR.run({ dry: u.searchParams.get('dry') !== '0', since: u.searchParams.get('since') || undefined, reprocess: u.searchParams.get('reprocess') === '1', notify: u.searchParams.get('notify') !== '0', log }).catch((e) => ({ status: 'error', error: String(e.message || e) })));
+      return send(res, 200, PR.status());
+    }
     if (u.pathname.startsWith('/admin/mutradim')) { // מוטרדים → dialer blocked list: GET status, POST run (?dry=1 default, &since=ISO, &reprocess=1), POST mode {"mode":"live"}
       const M = require('./mutradim');
       if (u.pathname === '/admin/mutradim/mode' && req.method === 'POST') return send(res, 200, { mode: M.setMode(body.mode) });
@@ -234,6 +239,7 @@ require('./feed149').start(); // 149: daily refusals-from-a-week-ago in, 179 off
 require('./retention').start(); // שימורים: open rows of 'שימורים לטלי' → dialer campaign "שימורים", statuses back, summary tab
 require('./dialer/repstatus').start(log); // סטטוס נציגים 12:28 / 17:28 from the dialer (was a Claude task on the Mac reading ToChat)
 require('./invoices').start(log);
+require('./pele-porting').start(log); // תשובות פלאפון על מיילי ניוד → הסבר לנציג, עדכון הדוח ותזכורות מעקב (Yardiv 31/12/2026)
 require('./mutradim').start(log); // מוטרדים: complaint mails from Yoran/Shachar → Yahel Dialer blocked list, every 30 min (replaces 10024934 / 10089395) // Yahel Finance: invoices from 4 mailboxes → Drive archive + Master sheet (daily 10:00 + historical backfill)
 // ---- nightly advance report (הקדמות למחר שלא אושרו → הנהלה מצומצם, 20:00) ----
 let advBusy = false;

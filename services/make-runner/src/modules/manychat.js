@@ -1,5 +1,6 @@
 // ManyChat API (https://api.manychat.com). Key per Make connection id: MANYCHAT_KEY_<connId>, fallback MANYCHAT_API_KEY.
-const key = (m) => process.env['MANYCHAT_KEY_' + ((m.parameters || {}).__IMTCONN__ || '')] || process.env.MANYCHAT_API_KEY;
+// connection "pele" = the Pelephone account (fb4568822), key MANYCHAT_PELE_API_KEY (Pelephone porting messages to customers)
+const key = (m) => { const c = String((m.parameters || {}).__IMTCONN__ || ''); return process.env['MANYCHAT_KEY_' + c] || (c === 'pele' ? process.env.MANYCHAT_PELE_API_KEY : '') || process.env.MANYCHAT_API_KEY; };
 async function mc(m, method, path, body, qs) {
   const u = new URL('https://api.manychat.com' + path); for (const [k, v] of Object.entries(qs || {})) if (v !== undefined && v !== '') u.searchParams.set(k, v);
   const r = await fetch(u, { method, headers: { Authorization: 'Bearer ' + key(m), 'Content-Type': 'application/json', Accept: 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -8,6 +9,15 @@ async function mc(m, method, path, body, qs) {
   return j.data;
 }
 const W = { write: true, dryResult: () => ({}) };
+const fieldCache = {};
+async function fieldId(m, name) {
+  const k = String((m.parameters || {}).__IMTCONN__ || '') + '|' + name;
+  if (fieldCache[k]) return fieldCache[k];
+  const list = await mc(m, 'GET', '/fb/page/getCustomFields');
+  const f = (Array.isArray(list) ? list : []).find((x) => String(x.name).trim() === name);
+  if (f) fieldCache[k] = f.id;
+  return f ? f.id : '';
+}
 // A satisfaction flow a scenario sends is also recorded in the dialer's WhatsApp conversation, so the rep
 // sees the question before the customer's bare "3" or "4" (Yardiv 16/12/2026: reps saw a rating "from
 // nowhere"). flow ns -> the dialer's automatic-message key (its label is set in the dialer, migration 0185).
@@ -35,8 +45,19 @@ function recordFlow(m, sub, ns) {
 module.exports = (reg) => {
   reg('manychat:GetSubscriberInfo', { run: (mp, p, { m }) => mc(m, 'GET', '/fb/subscriber/getInfo', null, { subscriber_id: mp.subscriberId }) });
   reg('manychat:FindSubscriberByCustomField', { multi: true, run: async (mp, p, { m }) => {
-    const d = await mc(m, 'GET', '/fb/subscriber/findByCustomField', null, { field_id: mp.cFieldId, field_value: mp.cFieldValue });
-    const a = Array.isArray(d) ? d : d ? [d] : []; const lim = Number(mp.limit) || a.length; return a.slice(0, lim);
+    // cFieldName (ours): the field's name instead of its id (looked up once per account), e.g. "WA ID" in the Pelephone account
+    if (!mp.cFieldId && mp.cFieldName) mp = { ...mp, cFieldId: await fieldId(m, mp.cFieldName) };
+    // no cFieldId (an account without a "WA ID" field): by phone only (alsoByPhone)
+    const d = mp.cFieldId ? await mc(m, 'GET', '/fb/subscriber/findByCustomField', null, { field_id: mp.cFieldId, field_value: mp.cFieldValue }) : [];
+    let a = Array.isArray(d) ? d : d ? [d] : [];
+    // alsoByPhone (ours): the "WA ID" field may hold +972…, or be empty while the contact exists by phone – look there before creating one
+    if (!a.some((x) => x && x.id) && (mp.alsoByPhone === true || mp.alsoByPhone === 'true')) {
+      const plus = '+' + String(mp.cFieldValue).replace(/^\+/, '');
+      const d2 = mp.cFieldId ? await mc(m, 'GET', '/fb/subscriber/findByCustomField', null, { field_id: mp.cFieldId, field_value: plus }) : [];
+      a = (Array.isArray(d2) ? d2 : d2 ? [d2] : []).filter((x) => x && x.id);
+      if (!a.length) { try { const d3 = await mc(m, 'GET', '/fb/subscriber/findBySystemField', null, { phone: plus }); if (d3 && d3.id) a = [d3]; } catch { /* no such contact */ } }
+    }
+    const lim = Number(mp.limit) || a.length; return a.slice(0, lim);
   } });
   reg('manychat:FindSubscriberByName', { multi: true, run: async (mp, p, { m }) => { const d = await mc(m, 'GET', '/fb/subscriber/findByName', null, { name: mp.name }); return Array.isArray(d) ? d : []; } });
   reg('manychat:FindSubscriberBySystemField', { multi: true, run: async (mp, p, { m }) => { const d = await mc(m, 'GET', '/fb/subscriber/findBySystemField', null, { email: mp.email, phone: mp.phone }); return d ? [d] : []; } });
