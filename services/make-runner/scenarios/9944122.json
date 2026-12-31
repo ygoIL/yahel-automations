@@ -464,9 +464,9 @@
         },
         "mapper": {
          "limit": "1",
-         "cFieldId": 14028645,
+         "cFieldId": "",
          "cFieldValue": "{{10.result.wa}}",
-         "alsoByPhone": true
+         "alsoByPhone": "true"
         },
         "module": "manychat:FindSubscriberByCustomField",
         "version": 1,
@@ -477,7 +477,7 @@
          }
         },
         "parameters": {
-         "__IMTCONN__": 13316809
+         "__IMTCONN__": "pele"
         },
         "emptyAsBundle": true
        },
@@ -535,13 +535,13 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
+             "__IMTCONN__": "pele"
             }
            },
            {
             "id": 22,
             "mapper": {
-             "flowName": "content20261005113116_816896",
+             "flowName": "content20261231130858_472998",
              "subscriberId": "{{20.id}}"
             },
             "module": "manychat:SendFlow",
@@ -566,7 +566,7 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
+             "__IMTCONN__": "pele"
             }
            }
           ]
@@ -588,14 +588,14 @@
             },
             "mapper": {
              "email": "",
-             "phone": "{{10.result.wa}}",
+             "phone": "+{{10.result.wa}}",
              "gender": "",
              "lastName": "",
              "firstName": "{{10.result.name}}",
              "hasOptInSms": true,
              "consentPhrase": "true",
              "hasOptInEmail": true,
-             "whatsAppPhone": "{{10.result.wa}}"
+             "whatsAppPhone": "+{{10.result.wa}}"
             },
             "module": "manychat:CreateSubscriber",
             "onerror": [
@@ -619,7 +619,7 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
+             "__IMTCONN__": "pele"
             }
            },
            {
@@ -658,7 +658,7 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
+             "__IMTCONN__": "pele"
             },
             "onerror": [
              {
@@ -671,7 +671,7 @@
            {
             "id": 27,
             "mapper": {
-             "flowName": "content20261005113116_816896",
+             "flowName": "content20261231130858_472998",
              "subscriberId": "{{24.id}}"
             },
             "module": "manychat:SendFlow",
@@ -696,7 +696,7 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
+             "__IMTCONN__": "pele"
             }
            }
           ]
