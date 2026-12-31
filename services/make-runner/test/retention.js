@@ -154,9 +154,9 @@ const sheetsRoutes = () => {
   route(/spreadsheets\/[^/]+\?ranges=/, () => [200, { sheets: [{ data: [{ startRow: 0, rowData: [{}, { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.3, blue: 0.3 } } }] }, {}, { values: [{ effectiveFormat: { backgroundColor: { red: 0.7, green: 0.9, blue: 0.7 } } }] }] }] }] }]);
   route(/values:batchUpdate/, (u, b) => { writes.push(...b.data); return [200, {}]; });
   const mk = await R.markFallen({ now: new Date('2026-12-17T08:00:00Z') });
-  assert.strictEqual(mk.marked, 2, JSON.stringify(writes));
-  assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'דצמבר 2026'!W2", '⏳ 17/12 | ישיר לטלי'], ["'דצמבר 2026'!W3", '⏳ 17/12 | ישיר לטלי'], ["'דצמבר 2026'!W7", '➡️ כבר בשימורים']]);
-  writes = []; assert.strictEqual((await R.markFallen({ dry: true, now: new Date('2026-12-17T08:00:00Z') })).marked, 2); assert.strictEqual(writes.length, 0);
+  assert.strictEqual(mk.marked, 1, JSON.stringify(writes)); // owner 31/12/2026: 'לקוח ביטל' in 'הערות' alone marks nobody
+  assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'דצמבר 2026'!W2", '⏳ 17/12 | ישיר לטלי']]);
+  writes = []; assert.strictEqual((await R.markFallen({ dry: true, now: new Date('2026-12-17T08:00:00Z') })).marked, 1); assert.strictEqual(writes.length, 0);
 
   // the month tabs are sorted by the back office: a customer is found by customer number / phone, columns by header (owner 17/12/2026)
   assert.strictEqual(R.dateKey('יום שישי 18 דצמבר 2026'), 20261218); assert.strictEqual(R.dateKey('18/12/2026'), 20261218); assert.strictEqual(R.dateKey(''), 0);
@@ -182,8 +182,9 @@ const sheetsRoutes = () => {
   const T2 = [HEAD, tr('אדום', '050-1000001', '4000001'), tr('יעקב זמל', '050-6566023', '3111377'), tr('עבר', '050-1000003', '4000003'), tr('בוטל', '050-1000004', '4000004'), tr('נפל yes', '050-1000005', '4000005'), tr('בטיפול', '050-1000006', '4000006', 'בטיפול')];
   const pk = { ["'דצמבר 2026'!W107"]: { leadId: 'LZ7', phone: '0506566023' } };
   const rv = await R.dropRevalid(T2, pk, { now: new Date('2026-12-17T08:00:00Z') });
-  assert.deepStrictEqual(rv.list.map((x) => x.name), ['יעקב זמל'], JSON.stringify(rv));
-  assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'שימורים לטלי'!G3", 'לא רלוונטי'], ["'שימורים לטלי'!H3", 'העסקה חזרה לתקינה 17.12 (התקנה 18/12) – הוצא משימורים אוטומטית']]);
+  assert.deepStrictEqual(rv.list.map((x) => x.name), ['יעקב זמל', 'בוטל'], JSON.stringify(rv));
+  assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'שימורים לטלי'!G3", 'לא רלוונטי'], ["'שימורים לטלי'!H3", 'העסקה חזרה לתקינה 17.12 (התקנה 18/12) – הוצא משימורים אוטומטית'],
+    ["'שימורים לטלי'!G5", 'לא רלוונטי'], ["'שימורים לטלי'!H5", 'העסקה חזרה לתקינה 17.12 (התקנה 18/12) – הוצא משימורים אוטומטית']]); // a word in 'הערות' alone keeps nobody in
   const patch = calls.find((c) => /public\/leads\/LZ7/.test(c.url));
   assert.ok(patch && patch.method === 'PATCH' && /^לא להתקשר/.test(patch.body.note) && patch.body.priority === 0, JSON.stringify(patch));
   assert.strictEqual(pk["'דצמבר 2026'!W107"].revalid, '17.12');
@@ -192,7 +193,7 @@ const sheetsRoutes = () => {
   routes = []; writes = []; calls = [];
   const MH = ['', 'תאריך מכירה', 'שם לקוח', 'נייד', 'תאריך התקנה', '', 'מספר לקוח', 'נציג מוכר', '', '', '', '', '', '', '', '', '', '', 'הערות', '', '', '', 'הסבר נציג', '', 'תיעוד yes'];
   const mr = (name, phone, o = {}) => { const r = Array(25).fill(''); r[1] = o.sold ?? '10/12/2026'; r[2] = name; r[3] = phone; r[7] = 'שרון'; r[18] = o.notes || ''; r[22] = o.expl || ''; r[24] = o.yes || ''; return r; };
-  const dec = [MH, mr('אדום בשניהם', '050-2000001'), mr('אדום רק חדש', '050-2000002', { expl: '⏳ 17/12 | ישיר לטלי' }), mr('תקין', '050-2000003'), mr('בוטל בהערות', '050-2000004', { notes: 'הלקוח ביטל' })];
+  const dec = [MH, mr('אדום בשניהם', '050-2000001'), mr('אדום רק חדש', '050-2000002', { expl: '⏳ 17/12 | ישיר לטלי' }), mr('תקין', '050-2000003'), mr('נפל וכבר נשמר', '050-2000004', { notes: 'הלקוח ביטל', yes: '🔴 נפל 10/12' }), mr('בוטל רק בהערות', '050-2000007', { notes: 'yes 30/12: בוטל – להקים מחדש' })];
   const nov = [MH, mr('נפל ב-yes', '050-2000005', { sold: 'יום חמישי 5 נובמבר 2026', yes: '🔴 ביטול', expl: 'יקר לו (נציג 20/11)' })];
   route(/values\/'דצמבר 2026'!A1:Z1500/, () => [200, { values: dec }]);
   route(/values\/'נובמבר 2026'!A1:Z1500/, () => [200, { values: nov }]);
