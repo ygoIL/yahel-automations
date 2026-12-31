@@ -26,7 +26,8 @@
      "limit": "1",
      "cFieldId": "",
      "cFieldValue": "{{1.wa}}",
-     "alsoByPhone": "true"
+     "alsoByPhone": "true",
+     "cFieldName": "WA ID"
     },
     "emptyAsBundle": true
    },
@@ -82,6 +83,11 @@
            "value": "",
            "action": "unset_field_value",
            "field_name": "זמן חזרה פלאפון"
+          },
+          {
+           "value": "{{1.wa}}",
+           "action": "set_field_value",
+           "field_name": "WA ID"
           }
          ],
          "subscriberId": "{{ifempty(1.id; 2.id)}}"
@@ -97,6 +103,18 @@
         "mapper": {
          "flowName": "content20261231130858_472998",
          "subscriberId": "{{ifempty(1.id; 2.id)}}"
+        },
+        "filter": {
+         "name": "לשלוח",
+         "conditions": [
+          [
+           {
+            "a": "{{1.noflow}}",
+            "b": "true",
+            "o": "text:notequal"
+           }
+          ]
+         ]
         }
        }
       ]
@@ -166,6 +184,11 @@
            "value": "",
            "action": "unset_field_value",
            "field_name": "זמן חזרה פלאפון"
+          },
+          {
+           "value": "{{1.wa}}",
+           "action": "set_field_value",
+           "field_name": "WA ID"
           }
          ],
          "subscriberId": "{{6.id}}"
@@ -181,6 +204,18 @@
         "mapper": {
          "flowName": "content20261231130858_472998",
          "subscriberId": "{{6.id}}"
+        },
+        "filter": {
+         "name": "לשלוח",
+         "conditions": [
+          [
+           {
+            "a": "{{1.noflow}}",
+            "b": "true",
+            "o": "text:notequal"
+           }
+          ]
+         ]
         }
        }
       ]
