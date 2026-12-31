@@ -13,6 +13,9 @@ const E = process.env;
 const STATE = 'jobs/recruit-reject';
 const DAY = 86400000;
 const COL = 'החלטה', SENT = 'הודעת דחייה', ID = 'מזהה ליד', NAME = 'שם', PHONE = 'טלפון';
+// a row Tali added by hand (not from Facebook) has no lead id: its phone is its key (owner 31/12)
+const keyOf = (x, at) => String(x[at(ID)] || '').trim() || ((p) => (p.length >= 9 ? 'ידני-' + p.slice(-9) : ''))(String(x[at(PHONE)] == null ? '' : x[at(PHONE)]).replace(/\D/g, ''));
+
 const NO = /^\s*לא\s*התקבל/;
 const mode = () => (E.REJECT_MODE || 'live').toLowerCase();
 const AT = () => { const [h, m] = String(E.REJECT_TIME || '17:00').split(':').map(Number); return h * 60 + (m || 0); };
@@ -55,7 +58,7 @@ async function run({ sheets, id, tab, now = Date.now(), dry = false, force = fal
   const [head = [], ...rows] = (r.body && r.body.values) || [];
   const h = head.map((x) => String(x).trim()); const at = (k) => h.indexOf(k);
   if ([COL, SENT, ID, PHONE].some((k) => at(k) < 0)) return { status: 'no-columns' };
-  const list = rows.map((x, i) => ({ row: i + 2, id: String(x[at(ID)] || '').trim(), name: x[at(NAME)], phone: String(x[at(PHONE)] || '').replace(/\D/g, ''), no: NO.test(String(x[at(COL)] || '')), done: String(x[at(SENT)] || '').trim() }))
+  const list = rows.map((x, i) => ({ row: i + 2, id: keyOf(x, at), name: x[at(NAME)], phone: String(x[at(PHONE)] || '').replace(/\D/g, ''), no: NO.test(String(x[at(COL)] || '')), done: String(x[at(SENT)] || '').trim() }))
     .filter((x) => x.no && !x.done && x.id && !st.sent[x.id]);
   const res = { status: 'done', dry, due: list.length, sent: 0, failed: 0, bad: 0 };
   if (dry) return res;
