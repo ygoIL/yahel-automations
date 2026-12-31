@@ -37,6 +37,12 @@ http.createServer(async (req, res) => {
     if (hm) {
       const sc = scenarios.byHook(hm[1]); const mode = sc && scenarios.mode(sc);
       const raw = await readBody(req);
+      // Pelephone's ManyChat Default Reply: the customer's text → the dialer's Pelephone channel. Handled here only.
+      const WAp = require('./dialer/whatsapp');
+      if (WAp.peleInboundHook() && hm[1] === WAp.peleInboundHook()) {
+        if (req.method === 'POST') WAp.inbound(parseBody(raw, req.headers['content-type'], u.searchParams), 'pele').then((r) => r && r.sent && log({ ev: 'dialer_wa_in', account: 'pele', conversationId: r.conversationId })).catch((e) => log({ ev: 'dialer_wa_in_err', account: 'pele', err: String(e.message || e).slice(0, 300) }));
+        return send(res, 200, 'Accepted');
+      }
       // A customer's free text from ManyChat also goes to the dialer's WhatsApp panel (src/dialer/whatsapp.js),
       // beside whatever the scenario on this hook does with it. Never blocks or fails the hook.
       const WA = require('./dialer/whatsapp');
@@ -67,6 +73,11 @@ http.createServer(async (req, res) => {
       let payload; try { payload = JSON.parse(raw.toString('utf8')); } catch { return send(res, 400, { error: 'bad json' }); }
       try { const out = await DE.handle(payload, req.headers['x-yahel-delivery']); return send(res, 200, { ok: true, ...out }); }
       catch (e) { log({ ev: 'dialer_event_err', event: payload && payload.event, err: String(e && e.stack || e) }); return send(res, 500, { error: String(e.message || e).slice(0, 200) }); } // the dialer retries
+    }
+    // replies of recruiting candidates to the WhatsApp questionnaire, from wa-gateway (key = GATEWAY_KEY)
+    if (u.pathname === '/recruit/reply' && req.method === 'POST' && E.GATEWAY_KEY && u.searchParams.get('key') === E.GATEWAY_KEY) {
+      const b = parseBody(await readBody(req), 'application/json', []);
+      return send(res, 200, await require('./recruit-leads/screen').reply(b).catch((e) => { log({ ev: 'recruit_reply_err', err: String(e.message || e).slice(0, 200) }); return { handled: true, error: true }; }));
     }
     // read-only list of blocked reps for scenarios still in Make (key = GATEWAY_KEY, already in those blueprints)
     if (u.pathname === '/blocked-reps' && E.GATEWAY_KEY && u.searchParams.get('key') === E.GATEWAY_KEY) { const B = require('./blocked-reps'); const n = await B.names(); return send(res, 200, { names: n, joined: '|' + n.join('|') + '|' }); }
@@ -148,6 +159,11 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/dedupe/pinned') { // GET list / POST {"names":["..."]} – campaigns Steve asked to prioritize
       const G = require('./guard'); if (req.method === 'POST') G.setPinned(body.names); return send(res, 200, { pinned: G.pinned() });
     }
+    if (u.pathname.startsWith('/admin/pele-replies')) { // Pelephone porting answers → rep + report + follow-ups: GET status, POST run (?dry=1 default, &since=ISO, &reprocess=1, &notify=0 = report only)
+      const PR = require('./pele-porting');
+      if (req.method === 'POST') return send(res, 200, await PR.run({ dry: u.searchParams.get('dry') !== '0', since: u.searchParams.get('since') || undefined, reprocess: u.searchParams.get('reprocess') === '1', notify: u.searchParams.get('notify') !== '0', log }).catch((e) => ({ status: 'error', error: String(e.message || e) })));
+      return send(res, 200, PR.status());
+    }
     if (u.pathname.startsWith('/admin/mutradim')) { // מוטרדים → dialer blocked list: GET status, POST run (?dry=1 default, &since=ISO, &reprocess=1), POST mode {"mode":"live"}
       const M = require('./mutradim');
       if (u.pathname === '/admin/mutradim/mode' && req.method === 'POST') return send(res, 200, { mode: M.setMode(body.mode) });
@@ -165,6 +181,8 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/admin/dialer/shikuf') return send(res, 200, await require('./dialer/shikuf').lookup({ phones: u.searchParams.get('phones'), names: u.searchParams.get('names'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only call lookup for the שיקופים bot (TASK_KEY)
     if (u.pathname === '/admin/dialer/attendance') return send(res, 200, await require('./dialer/attendance').days({ date: u.searchParams.get('date'), from: u.searchParams.get('from'), to: u.searchParams.get('to') }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 300) }))); // read-only first/last call per rep per day for the attendance tasks (TASK_KEY)
     if (u.pathname === '/admin/repstatus') return send(res, 200, req.method === 'POST' ? await require('./dialer/repstatus')[u.searchParams.get('push') === '1' ? 'runPush' : 'run']({ slot: u.searchParams.get('slot') || undefined, dry: u.searchParams.get('dry') !== '0', force: u.searchParams.get('force') === '1' }).catch((e) => ({ status: 'error', error: String(e.message || e) })) : require('./dialer/repstatus').status()); // סטטוס נציגים (POST: dry by default, dry=0 sends; push=1 = the 16:00 group-only message)
+    if (u.pathname === '/admin/recruit-reject') { const RJ = require('./recruit-leads/reject'); if (req.method !== 'POST') return send(res, 200, RJ.status()); const SH = require('./recruit-leads/sheet'); return send(res, 200, await RJ.run({ sheets: require('./google').sheets, id: SH.SHEET(), tab: SH.TAB(), force: true, dry: u.searchParams.get('dry') !== '0' }).catch((e) => ({ status: 'error', error: String(e.message || e) }))); } // "לא התקבל" messages: GET status, POST runs now (dry by default, dry=0 sends)
+    if (u.pathname === '/admin/recruit-screen') { const S = require('./recruit-leads/screen'); if (req.method !== 'POST') return send(res, 200, S.status()); if (u.searchParams.get('resend') === '1') return send(res, 200, await S.resendCC()); return send(res, 200, await S.startOne(body)); } // WhatsApp questionnaire: GET status, POST {"phone","name"} opens one to that phone now (test), POST ?resend=1 sends finished ones to SCREEN_CC once
     if (u.pathname === '/admin/recruit-leads') { const R = require('./recruit-leads'); if (req.method !== 'POST') return send(res, 200, R.status()); return send(res, 200, u.searchParams.get('test') === '1' ? await R.test() : await R.run({ dry: u.searchParams.get('dry') !== '0' }).catch((e) => ({ status: 'error', error: String(e.message || e) }))); } // recruiting form leads → WhatsApp (POST: dry by default, dry=0 sends, test=1 one test message to each phone)
     if (u.pathname === '/admin/contest') { const K = require('./contest'); if (req.method !== 'POST') return send(res, 200, K.status()); const q = u.searchParams; return send(res, 200, await K.run({ write: q.get('write') === '1', send: q.get('send') === '1', month: q.get('month') || undefined, final: q.get('final') === '1' ? true : undefined }).catch((e) => ({ status: 'error', error: String(e.message || e) }))); } // תחרות מכירות (POST: dry by default, write=1 the sheet tab, send=1 the group)
     if (u.pathname === '/admin/talkpace') return send(res, 200, req.method === 'POST' ? await require('./dialer/talkpace').run({ dry: u.searchParams.get('dry') !== '0', force: u.searchParams.get('force') === '1' }).catch((e) => ({ status: 'error', error: String(e.message || e) })) : require('./dialer/talkpace').status()); // קצב שיחה 12:30 to the reps group (POST: dry by default, dry=0 sends)
@@ -232,6 +250,7 @@ require('./retention').start(); // שימורים: open rows of 'שימורים 
 require('./dialer/repstatus').start(log); // סטטוס נציגים 12:28 / 17:28 from the dialer (was a Claude task on the Mac reading ToChat)
 require('./recruit-leads').start(log); // לידים מטופס הגיוס בפייסבוק → וואטסאפ למנהלים
 require('./invoices').start(log);
+require('./pele-porting').start(log); // תשובות פלאפון על מיילי ניוד → הסבר לנציג, עדכון הדוח ותזכורות מעקב (Yardiv 31/12/2026)
 require('./mutradim').start(log); // מוטרדים: complaint mails from Yoran/Shachar → Yahel Dialer blocked list, every 30 min (replaces 10024934 / 10089395) // Yahel Finance: invoices from 4 mailboxes → Drive archive + Master sheet (daily 10:00 + historical backfill)
 // ---- nightly advance report (הקדמות למחר שלא אושרו → הנהלה מצומצם, 20:00) ----
 let advBusy = false;

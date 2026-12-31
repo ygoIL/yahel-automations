@@ -20,8 +20,16 @@ assert.deepStrictEqual([a.business, a.direction, a.status], ['global', 'income',
 // Anthropic SRTYZFII-0006: right name, wrong company number -> review, never assigned
 a = R.assign(ex({ supplier_name: 'Anthropic', supplier_id: null, recipient_name: 'Yahel Global Outsourcing LTD', recipient_id: '517394259', invoice_number: 'SRTYZFII-0006' }));
 assert.strictEqual(a.status, 'review'); assert.strictEqual(a.business, null); assert.ok(a.reason.includes('517394259'));
-// Truecaller: recipient unclear -> review
+// Truecaller: paid with the company card -> owner rule says Global
 a = R.assign(ex({ supplier_name: 'Truecaller', supplier_id: null, recipient_name: 'Yarden', recipient_id: null, doc_type: 'foreign_invoice', currency: 'USD' }));
+assert.strictEqual(a.business, 'global');
+// invoice-number owner rule beats the printed ID
+a = R.assign(ex({ supplier_name: 'קולקס מערכות בע"מ', supplier_id: '517350252', recipient_name: 'יהל תקשורת', recipient_id: '206984015', invoice_number: '10009', doc_type: 'tax_invoice' }));
+assert.strictEqual(a.business, 'global'); assert.strictEqual(a.byRule, true);
+a = R.assign(ex({ supplier_name: 'קולקס מערכות בע"מ', supplier_id: '517350252', recipient_name: 'יהל תקשורת', recipient_id: '206984015', invoice_number: '20018', doc_type: 'tax_invoice' }));
+assert.strictEqual(a.business, 'tikshoret');
+// unknown foreign supplier with unclear recipient -> review
+a = R.assign(ex({ supplier_name: 'Zorblax', supplier_id: null, recipient_name: 'Yarden', recipient_id: null, doc_type: 'foreign_invoice', currency: 'USD' }));
 assert.strictEqual(a.status, 'review');
 // HeyGen to "Yahel Global" without an Israeli ID -> assigned by exact name, medium confidence
 a = R.assign(ex({ supplier_name: 'HeyGen', supplier_id: null, recipient_name: 'Yahel Global', recipient_id: null, doc_type: 'foreign_invoice', currency: 'USD', total: 15 }));
@@ -183,7 +191,7 @@ assert.ok(!sch.due(S10, '2026-12-19T08:00:30Z', new Date('2026-12-19T12:00:00Z')
     R._setVendorRules([{ match: 'הוט מובייל', business: 'personal' }, { match: 'on e', business: 'personal' }, { recipient: 'שלום כהן', business: 'global' }]);
     assert.notStrictEqual(R.RULES_VERSION(), v0);
     const p = R.assign({ ...base, supplier_name: 'הוט מובייל בע"מ', recipient_name: '', recipient_id: '012345678' });
-    assert.strictEqual(p.status, 'personal'); assert.deepStrictEqual(R.driveTarget({}, p).path, ['מסמכים פרטיים']);
+    assert.strictEqual(p.status, 'personal'); assert.deepStrictEqual(R.driveTarget({}, p).path, ['אישיות']);
     assert.strictEqual(R.assign({ ...base, supplier_name: 'Solution Energy', recipient_name: '' }).status, 'review');
     assert.strictEqual(R.assign({ ...base, supplier_name: 'ON-E', recipient_name: '' }).status, 'personal');
     assert.strictEqual(R.assign({ ...base, supplier_name: 'הוט מובייל', recipient_name: 'ירדן בן שלוש' }).status, 'personal');
@@ -225,6 +233,22 @@ assert.ok(!sch.due(S10, '2026-12-19T08:00:30Z', new Date('2026-12-19T12:00:00Z')
   assert.strictEqual(R.supplierKey({ supplier_name: 'Celonis Inc. (Make)' }), R.supplierKey({ supplier_name: 'Celonis Inc.' }));
   assert.strictEqual(R.supplierKey({ supplier_name: 'טוצ\'אט בע"מ' }), R.supplierKey({ supplier_name: 'טוצ\'אט' }));
   assert.notStrictEqual(R.supplierKey({ supplier_name: 'Coca Cola' }), R.supplierKey({ supplier_name: 'Cola' }));
+  // recipient number only in the extractor's notes, printed as 51735945-1
+  { const base = { is_accounting_document: true, doc_type: 'tax_invoice', date: '2026-11-14', supplier_name: 'כרמל פתרונות תוכנה', supplier_id: '514000000' };
+    const g = R.assign({ ...base, recipient_name: 'לקוח', recipient_id: null, notes: 'Recipient ID printed as 51735945-1 (ע.מ/ת.ז) is not standard' });
+    assert.strictEqual(g.business, 'global'); assert.strictEqual(g.byRule, true);
+    const c = R.assign({ ...base, recipient_name: 'יהל תקשורת', recipient_id: null, notes: 'Recipient ID printed as 51735945-1' });
+    assert.strictEqual(c.status, 'review');
+    const t = R.assign({ ...base, recipient_name: 'יהל תקשורת', recipient_id: '206984015', notes: 'mentions 517359451' });
+    assert.strictEqual(t.business, 'tikshoret'); }
+
+  // rule limited to an invoice number / a date range
+  { R._setVendorRules([{ match: 'acme', number: 'A-2', business: 'global' }, { match: 'acme', from: '2026-12-01', business: 'personal' }]);
+    const b = { is_accounting_document: true, doc_type: 'foreign_invoice', supplier_name: 'Acme Inc', recipient_name: 'יהל תקשורת' };
+    assert.strictEqual(R.assign({ ...b, invoice_number: 'A-1', date: '2026-11-01' }).business, 'tikshoret');
+    assert.strictEqual(R.assign({ ...b, invoice_number: 'a-2', date: '2026-12-05' }).business, 'global');
+    assert.strictEqual(R.assign({ ...b, invoice_number: 'A-3', date: '2026-12-05' }).status, 'personal');
+    R._setVendorRules(require('../src/invoices/vendor-rules.json')); }
 
   // report text
   const txt = I.summaryText({ kind: 'daily', saved: [{ business: 'global', direction: 'expense', total: 499, currency: 'ILS' }, { business: 'global', direction: 'expense', total: 15, currency: 'USD' }], reviews: ['Anthropic: x'], failed: [], stats: { dup: 2 } });

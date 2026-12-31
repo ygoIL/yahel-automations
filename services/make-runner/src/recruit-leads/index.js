@@ -9,6 +9,10 @@
 // Every lead is also added to the managers' Google Sheet (sheet.js), after the sends, so a sheet problem never holds back a WhatsApp.
 const store = require('../store');
 const sheet = require('./sheet');
+const screen = require('./screen');
+const reject = require('./reject');
+const invite = require('./invite');
+const startRemind = require('./start-remind');
 
 const E = process.env;
 const STATE = 'jobs/recruit-leads';
@@ -104,15 +108,25 @@ async function run({ dry = true, now = Date.now(), deps = {} } = {}) {
         st.done[l.id] = { at: l.created_time, to: got }; store.save(STATE, st); // after every send: a restart never repeats it
       }
     }
+    let handled = null; // lead ids the managers already gave a status in the sheet (the questionnaire skips them)
     if (!dry && sheetOn()) {
       try {
         const io = { sheets: deps.sheets, post: deps.post || ((path, body) => graph(path, {}, body)), now };
         const list = leads.map(({ lead: l, questions }) => ({ id: l.id, at: l.created_time, ad: l.ad_name, ...parse(l, questions) }));
         const { added, rows } = await sheet.sync(list, st.rows, io);
+        handled = new Set(rows.filter((r) => r.status).map((r) => r.id));
         store.save(STATE, st); // before the events: an error there must not lose what was written
         st.sheet = { ok: true, at: res.at, added }; res.added = added;
         const f = await sheet.feedback(rows, st.rows, st.crm, io); st.sheet.meta = f.off ? 'off' : f.sent; res.meta = f.sent;
       } catch (e) { st.sheet = { ...st.sheet, ok: false, failedAt: res.at, error: String(e.message || e).slice(0, 200) }; res.sheetError = st.sheet.error; }
+    }
+    if (!dry && screen.status().mode !== 'off') { // the WhatsApp questionnaire to new candidates (screen.js); never holds back the rest
+      try {
+        const list = leads.map(({ lead: l, questions }) => ({ id: l.id, at: l.created_time, ...parse(l, questions) }));
+        const s = await (deps.screen || screen).startNew(list, { now, handled }); const w = await (deps.screen || screen).sweep({ now });
+        res.screen = { ...s, ...w };
+        if (sheetOn()) { const m = await (deps.screen || screen).sheetSync({ sheets: deps.sheets || require('../google').sheets, id: sheet.SHEET(), tab: sheet.TAB() }); if (m.marked) res.screen.marked = m.marked; }
+      } catch (e) { res.screenError = String(e.message || e).slice(0, 200); }
     }
     if (!dry) {
       for (const [id, d] of Object.entries(st.done)) if (Date.parse(d.at) < now - KEEP_DAYS * 86400000) delete st.done[id];
@@ -147,11 +161,42 @@ function start(log = (o) => console.log(JSON.stringify(o))) {
   const tick = () => {
     if (mode() === 'off' || !configured() || busy) return;
     run({ dry: mode() === 'dry' })
-      .then((r) => { const st = state(); if (st.errors) { st.errors = 0; store.save(STATE, st); } if (r.pending || r.added || r.meta || r.sheetError) log({ ev: 'recruit_leads', ...r }); })
+      .then((r) => { const st = state(); if (st.errors) { st.errors = 0; store.save(STATE, st); } if (r.pending || r.added || r.meta || r.sheetError || r.screenError || (r.screen && (r.screen.started || r.screen.late || r.screen.error || r.screen.marked))) log({ ev: 'recruit_leads', ...r }); })
       .catch((e) => { log({ ev: 'recruit_leads_err', err: String(e.message || e).slice(0, 200) }); return onError(e).catch(() => {}); });
   };
+  // "לא התקבל" messages (reject.js): checked every minute, runs once a day at 17:00; separate from the leads run
+  let rejecting = false;
+  const rtick = () => {
+    if (rejecting || reject.mode() === 'off' || !sheetOn() || !E.GATEWAY_KEY) return;
+    rejecting = true;
+    reject.run({ sheets: require('../google').sheets, id: sheet.SHEET(), tab: sheet.TAB(), dry: reject.mode() === 'dry' })
+      .then((r) => { if (r.status !== 'not-due') log({ ev: 'recruit_reject', ...r }); })
+      .catch((e) => log({ ev: 'recruit_reject_err', err: String(e.message || e).slice(0, 200) }))
+      .finally(() => { rejecting = false; });
+  };
+  // interview invites (invite.js): every minute, as soon as Tali writes מועד ראיון
+  let inviting = false;
+  const itick = () => {
+    if (inviting || invite.mode() === 'off' || !sheetOn() || !E.GATEWAY_KEY) return;
+    inviting = true;
+    invite.run({ sheets: require('../google').sheets, id: sheet.SHEET(), tab: sheet.TAB(), dry: invite.mode() === 'dry' })
+      .then((r) => { if (r.sent || r.bad || r.failed || r.status !== 'done') log({ ev: 'recruit_invite', ...r }); })
+      .catch((e) => log({ ev: 'recruit_invite_err', err: String(e.message || e).slice(0, 200) }))
+      .finally(() => { inviting = false; });
+  };
+  // start-date reminders to the managers (start-remind.js)
+  let reminding = false;
+  const stick = () => {
+    if (reminding || startRemind.mode() === 'off' || !sheetOn() || !E.GATEWAY_KEY) return;
+    reminding = true;
+    startRemind.run({ sheets: require('../google').sheets, id: sheet.SHEET(), tab: sheet.TAB(), dry: startRemind.mode() === 'dry' })
+      .then((r) => { if (r.sent || r.failed || !['done', 'not-due'].includes(r.status)) log({ ev: 'recruit_start', ...r }); })
+      .catch((e) => log({ ev: 'recruit_start_err', err: String(e.message || e).slice(0, 200) }))
+      .finally(() => { reminding = false; });
+  };
+  setInterval(() => { rtick(); itick(); stick(); }, 60000);
   timer = setInterval(tick, EVERY()); setTimeout(tick, 20000);
 }
-const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, forms: FORMS(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, sheet: st.sheet || (sheetOn() ? null : 'off'), lastOk: st.lastOk || null, last: st.last || null }; };
+const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, forms: FORMS(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, sheet: st.sheet || (sheetOn() ? null : 'off'), lastOk: st.lastOk || null, last: st.last || null, screen: screen.status(), reject: reject.status(), invite: invite.status(), start: startRemind.status() }; };
 
-module.exports = { run, start, status, test, message, onError, fetchLeads };
+module.exports = { run, start, status, test, message, onError, fetchLeads, parse };

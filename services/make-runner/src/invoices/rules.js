@@ -12,7 +12,7 @@ const BUSINESSES = [
       'ירדן בן שלוש', 'בן שלוש ירדן', 'yarden ben shlush', 'yarden ben shlosh', 'yarden ben shalosh', 'yarden benshlush', 'ben shlush yarden'] },
 ];
 const REVIEW_FOLDER = '1VkIGk6bqDZ3sHZdG8Bk3mTEfYj5lCfR5'; // מסמכים לבירור
-const PERSONAL_PATH = ['מסמכים פרטיים']; // under the archive root: kept, never counted
+const PERSONAL_PATH = ['אישיות']; // under the archive root: kept, never counted
 
 // Owner rules for documents that carry neither business's name nor number (vendor-rules.json;
 // INVOICES_VENDOR_RULES can add more as JSON). Each rule is {match, business} for the issuer (supplier) name or
@@ -29,14 +29,25 @@ let VENDOR_RULES = loadVendorRules();
 // carry יהל גלובל's own number. They are kept (never deleted) in their own folder, not counted, not for review.
 const RELEVANT_FROM = process.env.INVOICES_RELEVANT_FROM || '2025-01-01';
 const OLD_PATH = ['לא רלוונטי - לפני 2025'];
-const RULES_VERSION = () => crypto.createHash('sha256').update(JSON.stringify([VENDOR_RULES, BUSINESSES.map((b) => b.names), RELEVANT_FROM])).digest('hex').slice(0, 12);
+const RULES_VERSION = () => crypto.createHash('sha256').update(JSON.stringify([VENDOR_RULES, BUSINESSES.map((b) => b.names), RELEVANT_FROM, 'notes-id-1', 'number-rule-1'])).digest('hex').slice(0, 12);
 const ruleHit = (pat, name, id) => (/^\d+$/.test(String(pat)) ? !!id && String(pat) === id : !!name && (' ' + name + ' ').includes(' ' + norm(pat) + ' ')); // whole words
+// Optional limits on a rule: number (exact invoice numbers, a string or a list), from / to (document date, inclusive).
+// Rules with a number come first, so a decision on one invoice beats a general rule for the same supplier.
+const cleanNo = (s) => String(s == null ? '' : s).replace(/\s+/g, '').replace(/^#/, '').toUpperCase();
+const inScope = (r, ex) => {
+  if (r.number && ![].concat(r.number).map(cleanNo).includes(cleanNo(ex.invoice_number))) return false;
+  const d = String(ex.date || '');
+  if (r.from && !(d && d >= r.from)) return false;
+  if (r.to && !(d && d <= r.to)) return false;
+  return true;
+};
 function vendorRule(ex) {
   const rn = norm(ex.recipient_name), rid = digits(ex.recipient_id), sn = norm(ex.supplier_name), sid = digits(ex.supplier_id);
+  const rules = VENDOR_RULES.filter((r) => inScope(r, ex)).sort((a, b) => (b.number ? 1 : 0) - (a.number ? 1 : 0));
   // A supplier rule wins: "this supplier is private" holds even when the bill carries the owner's name.
-  const sup = VENDOR_RULES.find((r) => r.match && ruleHit(r.match, sn, sid));
-  if (sup) return { ...sup, kind: 'ספק' };
-  const rec = VENDOR_RULES.find((r) => r.recipient && ruleHit(r.recipient, rn, rid));
+  const sup = rules.find((r) => r.match && ruleHit(r.match, sn, sid));
+  if (sup) return { ...sup, kind: sup.number ? 'חשבונית' : 'ספק' };
+  const rec = rules.find((r) => r.recipient && ruleHit(r.recipient, rn, rid));
   return rec ? { ...rec, match: rec.recipient, kind: 'נמען' } : null;
 }
 const ROOT_FOLDER = '1Thv87jGjqpkJbi7Sv0zw8vFrvweKkEiX';
@@ -114,6 +125,25 @@ function decide(ex) {
   const r = (business, direction, status, confidence, reason) => ({ business: business && business.key, direction, status, confidence, reason });
   if (issuer && recip) return r(null, null, 'review', 'low', `מסמך בין שני העסקים (${issuer.short} → ${recip.short})`);
   if (issuer) return r(issuer, credit ? 'credit' : 'income', 'ok', 'high', `הונפק ע"י ${issuer.short} (${issuer.id})`);
+  // The extractor sometimes leaves recipient_id empty when the number is printed unusually ("51735945-1") and only
+  // mentions it in its notes: take one of our numbers from there when exactly one business matches.
+  // An owner decision about one specific invoice number beats the ID printed on it (e.g. reissued to the other business).
+  const nr = vendorRule(ex);
+  if (nr && nr.number) {
+    if (nr.business === 'personal') return { business: null, direction: null, status: 'personal', confidence: 'medium', byRule: true, reason: `מסמך פרטי לפי כלל חשבונית (${nr.match})` };
+    const nb = BUSINESSES.find((x) => x.key === nr.business);
+    return { ...r(nb, credit ? 'credit' : 'expense', 'ok', 'medium', `שויך לפי החלטת בעל העסק על חשבונית זו (${nr.match} → ${nb.short})`), byRule: true };
+  }
+  if (!recip && !digits(ex.recipient_id)) {
+    const inNotes = [...new Set((String(ex.notes || '').match(/\d[\d\- ]{7,12}\d/g) || []).map(digits))]
+      .map((n) => bizById(n)).filter(Boolean);
+    const one = [...new Set(inNotes.map((b) => b.key))];
+    if (one.length === 1) {
+      const b = inNotes[0];
+      if (recipName && recipName.key !== b.key) return { ...r(null, null, 'review', 'low', `שם הנמען ${recipName.short} אבל במסמך מודפס המספר ${b.id} של ${b.short}`), byRule: true };
+      return { ...r(b, credit ? 'credit' : 'expense', 'ok', 'high', `הנמען ${b.short} (${b.id}, מספר מודפס בפורמט חריג)`), byRule: true };
+    }
+  }
   if (recip) {
     if (recipName && recipName.key !== recip.key) return r(null, null, 'review', 'low', `שם הנמען ${recipName.short} אבל המספר ${recip.id} שייך ל${recip.short}`);
     return r(recip, credit ? 'credit' : 'expense', 'ok', 'high', `הנמען ${recip.short} (${recip.id})`);

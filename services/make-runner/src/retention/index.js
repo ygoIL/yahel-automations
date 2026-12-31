@@ -84,7 +84,7 @@ async function monthTab(tab, cache) {
   if (cache && cache.has(tab)) return cache.get(tab);
   let v = null;
   try { v = ((await google.sheets({ url: `/spreadsheets/${SHEET()}/values/${encodeURIComponent(q(tab) + '!A1:Z1500')}` })).body || {}).values || []; }
-  catch (e) { log({ ev: 'retention_month_err', tab, err: String(e.message || e).slice(0, 200) }); }
+  catch (e) { if (cache && /Unable to parse range/i.test(String(e.message || e) + JSON.stringify(e.body || ''))) cache.set('missing|' + tab, true); log({ ev: 'retention_month_err', tab, err: String(e.message || e).slice(0, 200) }); }
   let mt = null;
   if (v) {
     const c = monthCols((v[0] || []).map(norm)); const byCust = new Map(); const byPhone = new Map();
@@ -130,7 +130,21 @@ function dateKey(s) {
 // way: the mark that moves a deal to the tab, a deal the rep explained, and the list load into the campaign. The dialer
 // keeps the same hours for the falls it gets (its setting "זמן המתנה לפני שימורים"). store 'since': 'month tab|phone' → when first seen.
 const waitMs = () => { const h = Number(E.RETENTION_WAIT_HOURS); return (E.RETENTION_WAIT_HOURS && h >= 0 ? h : 24) * 3600000; };
-const isFallen = (mt, r, color) => isRed(color) || CANCELLED.test(mt.at(r, 'notes')) || YES_FALLEN(mt.at(r, 'yes'));
+// Owner 31/12/2026 ("מי שבאדום", "אני לא רוצה שנציגים ייפגעו"): only a red customer name means the deal fell. Words in 'הערות'
+// ("בוטל – להקים מחדש") and the daily yes report brought in customers whose deal was alive, and took them from their rep.
+const isFallen = (mt, r, color) => isRed(color);
+// Is any row of this customer (number or phone) red, in this month's or last month's tab? null = could not be read. A month
+// whose tab was not opened yet (the 1st of the month) is skipped.
+async function redAnywhere(cust, phone, cache, now = new Date()) {
+  const n = digits(cust); const ph = D.normPhone(phone);
+  let read = 0;
+  for (const tab of recentTabs(now)) {
+    const mt = await monthTab(tab, cache); if (!mt) { if (cache.get('missing|' + tab)) continue; return null; }
+    const colors = await nameColors(mt); if (!colors.length) return null; read++;
+    if (mt.v.some((r, i) => i && r && isRed(colors[i]) && ((n.length >= 6 && digits(mt.at(r, 'cust')) === n) || (ph && D.normPhone(mt.at(r, 'phone')) === ph)))) return true;
+  }
+  return read ? false : null;
+}
 const recentTabs = (now) => { const p = ilParts(now); return [0, 1].map((k) => { const d = new Date(+p.year, +p.month - 1 - k, 1); return MONTHS[d.getMonth()] + ' ' + d.getFullYear(); }); };
 // ripe(tab, phone): the wait is over; a deal seen for the first time starts its wait now. save() keeps the new ones.
 function waits(now = new Date()) {
@@ -254,9 +268,9 @@ async function adoptFallen(rows, { dry, cache = new Map() }) {
   const add = [];
   for (const tab of tabs) {
     const mt = await monthTab(tab, cache); if (!mt || mt.c.expl < 0) continue;
-    const hW = mt.c.expl;
+    const hW = mt.c.expl; const colors = await nameColors(mt);
     mt.v.forEach((r, i) => {
-      if (!i || !r) return; const w = norm(r[hW]); if (!/\(נציג \d{1,2}\/\d{1,2}\)/.test(w)) return;
+      if (!i || !r || !isRed(colors[i])) return; const w = norm(r[hW]); if (!/\(נציג \d{1,2}\/\d{1,2}\)/.test(w)) return;
       const cust = digits(mt.at(r, 'cust')); const ph = D.normPhone(mt.at(r, 'phone'));
       const cell = `'${tab}'!${colL(hW)}${i + 1}`; const src = cust || ph ? cell + '#' + (cust || ph) : cell; // '#customer': rowKey is never shared
       if (cust || ph ? inMonth.has(tab + '|c:' + cust) || inMonth.has(tab + '|p:' + ph) : have.has(cell)) return;
@@ -293,7 +307,7 @@ async function reprioritize(rows, pushed) {
 
 // ---- 0) mark the fallen / cancelled deals of this month and last month (owner 17/12/2026, last month added 21/12/2026) ----
 // Scenario 9903495 marks them only Sun–Thu at 09:00, together with the reps' goal messages. Here the same rule runs
-// every 10 minutes: a deal whose name cell (C) is red, or whose 'הערות' says it was cancelled, and
+// every 10 minutes: a deal whose name cell (C) is red (only red since 31/12/2026), and
 // whose 'הסבר נציג' is empty gets '⏳ DD/MM | ישיר לטלי' once the 24 hours passed (owner 25/12/2026; before: at once). Scenario 10132298 moves it to the tab at its next hourly run.
 const isRed = (c) => { if (!c) return false; const r = c.red || 0, g = c.green || 0, b = c.blue || 0; return r > 0.8 && g < 0.6 && b < 0.6; };
 const CANCELLED = /בוטל|ביטול|ביטל|לא מעוניין/;
@@ -311,9 +325,12 @@ async function markFallen({ dry, now = new Date(), cache = new Map() } = {}) {
     const mt = await monthTab(tab, cache); if (!mt) continue;
     if (mt.c.expl < 0) { log({ ev: 'retention_mark_no_column', tab }); (out.noColumn = out.noColumn || []).push(tab); continue; }
     const colors = await nameColors(mt);
-    const writes = []; let already = 0;
+    const writes = []; const unmarks = []; let already = 0;
     mt.v.forEach((r, i) => {
-      if (!i || !r || !mt.at(r, 'rep') || !mt.at(r, 'name') || mt.at(r, 'expl')) return;
+      if (!i || !r || !mt.at(r, 'rep') || !mt.at(r, 'name')) return;
+      // the red was taken back before the hourly run moved the deal to Tali: the mark goes too, the customer stays with the rep
+      if (colors.length && !isRed(colors[i]) && /^⏳.*ישיר לטלי/.test(mt.at(r, 'expl'))) { unmarks.push({ range: q(tab) + '!' + colL(mt.c.expl) + (i + 1), values: [['']] }); return; }
+      if (mt.at(r, 'expl')) return;
       if (!isFallen(mt, r, colors[i])) return;
       const c = digits(mt.at(r, 'cust')); const ph = D.normPhone(mt.at(r, 'phone'));
       const known = (c && inTab.has('c:' + c)) || (ph && inTab.has('p:' + ph));
@@ -321,6 +338,7 @@ async function markFallen({ dry, now = new Date(), cache = new Map() } = {}) {
       if (known) already++;
       writes.push({ range: q(tab) + '!' + colL(mt.c.expl) + (i + 1), values: [[known ? '➡️ כבר בשימורים' : mark]] });
     });
+    if (unmarks.length && !dry) { await writeCells(unmarks); log({ ev: 'retention_mark_taken_back', tab, count: unmarks.length }); }
     if (writes.length && !dry) { await writeCells(writes); log({ ev: 'retention_marked', tab, count: writes.length - already, already }); }
     out.marked += writes.length - already; out.already += already;
   }
@@ -329,31 +347,32 @@ async function markFallen({ dry, now = new Date(), cache = new Map() } = {}) {
 }
 
 // ---- 0b) a deal that is fine again leaves the campaign (owner 17/12/2026: 050-6566023 was rescheduled and still called) ----
-// A row nobody worked yet (no status in G) whose deal in the month tab is no longer red, not cancelled in 'הערות', not
-// fallen in 'תיעוד yes' (🔴 / בוטל), and has an install date from today on → G 'לא רלוונטי' with the reason. Its lead in the
+// An open row (not שומר / לא שומר / לא רלוונטי) whose customer has no red row any more, installed (green) included, → G 'לא רלוונטי' with the reason, and the
+// "הלקוח כבר לא של הנציג" in the month tab is cleared: the customer is the rep's again (owner 31/12/2026). Its lead in the
 // dialer cannot be closed through the API: its note starts with 'לא להתקשר' and its priority goes to the bottom.
 const YES_FALLEN = (y) => { const a = norm(y).split(' || ')[0]; return /^🔴/.test(a) || /בוטל|ביטול|ביטל/.test(a); };
+const AUTO_OUT = 'הוצא משימורים אוטומטית';
 async function dropRevalid(rows, pushed, { dry, now = new Date(), cache = new Map() } = {}) {
-  const p = ilParts(now); const today = +p.year * 10000 + +p.month * 100 + +p.day;
   const writes = []; const dropped = [];
   for (let i = 1; i < rows.length; i++) {
-    const r = rows[i]; if (!r || norm(r[C.status])) continue;
+    const r = rows[i]; if (!r || FINAL.test(norm(r[C.status]))) continue;
     if (!norm(r[C.name]) && !norm(r[C.phone])) continue;
     const age = monthAge(r, now); if (age < 0 || age > 1) continue;
     const tab = rowTab(r); if (!tab) continue;
     const mt = await monthTab(tab, cache); const j = findDeal(mt, r[C.cust], r[C.phone]); if (j < 0) continue;
     const d = mt.v[j]; const inst = dateKey(mt.at(d, 'inst'));
-    if (!inst || inst < today || CANCELLED.test(mt.at(d, 'notes')) || YES_FALLEN(mt.at(d, 'yes'))) continue;
-    if (isRed((await nameColors(mt))[j])) continue;
-    const instTxt = String(inst % 100) + '/' + String(Math.floor(inst / 100) % 100);
-    const note = 'העסקה חזרה לתקינה ' + dm(now) + ' (התקנה ' + instTxt + ') – הוצא משימורים אוטומטית';
+    if ((await redAnywhere(r[C.cust], r[C.phone], cache, now)) !== false) continue;
+    const instTxt = inst ? String(inst % 100) + '/' + String(Math.floor(inst / 100) % 100) : '';
+    const fine = 'העסקה חזרה לתקינה ' + dm(now) + (instTxt ? ' (התקנה ' + instTxt + ')' : '');
+    const note = fine + ' – ' + AUTO_OUT;
+    if (mt.c.expl >= 0 && /^➡/.test(mt.at(d, 'expl'))) writes.push({ range: q(tab) + '!' + colL(mt.c.expl) + (j + 1), values: [['']] });
     writes.push({ range: q(TAB) + '!' + colL(C.status) + (i + 1), values: [['לא רלוונטי']] });
     writes.push({ range: q(TAB) + '!' + colL(C.note) + (i + 1), values: [[[norm(r[C.note]), note].filter(Boolean).join(' / ')]] });
     r[C.status] = 'לא רלוונטי';
     dropped.push({ row: i + 1, name: norm(r[C.name]), phone: norm(r[C.phone]), inst: instTxt });
     const pk = pushed[rowKey(r)];
     if (!dry && pk && pk.leadId && !pk.closed) {
-      try { await D.ok('/public/leads/' + encodeURIComponent(pk.leadId), { method: 'PATCH', body: { note: 'לא להתקשר – העסקה חזרה לתקינה ' + dm(now) + ' (התקנה ' + instTxt + '). לסגור את הליד.', priority: 0 } }); pk.prio = 0; pk.revalid = dm(now); }
+      try { await D.ok('/public/leads/' + encodeURIComponent(pk.leadId), { method: 'PATCH', body: { note: 'לא להתקשר – ' + fine + '. לסגור את הליד.', priority: 0 } }); pk.prio = 0; pk.revalid = dm(now); }
       catch (e) { log({ ev: 'retention_revalid_patch_err', leadId: pk.leadId, status: e.status }); }
     }
   }
@@ -363,7 +382,7 @@ async function dropRevalid(rows, pushed, { dry, now = new Date(), cache = new Ma
 
 // ---- shadow run (owner 17/12/2026, "מאשר"): retention is moving to the dialer's own flow (yahel-dialer docs/77 §7) ----
 // For a week before the switch this only compares, and sends nothing: who the new flow would mark as fallen straight
-// from the month tabs (red name cell, cancelled in 'הערות', fallen in 'תיעוד yes'; this month and last month) against
+// from the month tabs (red name cell; this month and last month) against
 // who the sheet flow keeps open in 'שימורים לטלי'. A customer only the new flow has is labelled by why the sheet flow
 // does not have them yet ('⏳' = still in the rep's 24 h, an explanation = adopted next round, else other).
 const shadowOn = () => (E.RETENTION_SHADOW || 'on').toLowerCase() !== 'off';
@@ -376,7 +395,7 @@ async function shadowCompare({ now = new Date(), cache = new Map(), rows = null 
     const colors = await nameColors(mt);
     mt.v.forEach((r, i) => {
       if (!i || !r || !mt.at(r, 'rep') || !mt.at(r, 'name')) return;
-      if (!(isRed(colors[i]) || CANCELLED.test(mt.at(r, 'notes')) || YES_FALLEN(mt.at(r, 'yes')))) return;
+      if (!isFallen(mt, r, colors[i])) return;
       const ph = D.normPhone(mt.at(r, 'phone')); if (!ph || fresh.has(ph)) return;
       fresh.set(ph, { tab, name: mt.at(r, 'name'), phone: mt.at(r, 'phone'), expl: mt.at(r, 'expl') });
     });
@@ -405,12 +424,11 @@ async function shadowCompare({ now = new Date(), cache = new Map(), rows = null 
 }
 
 // ---- the switch (owner 24/12/2026, "כן, מתחילים בשלבים"): fallen deals go to the dialer's own flow (yahel-dialer docs/77) ----
-// RETENTION_FALLS = off (default) | dry | live. Live: every deal of this month and last month that fell (red name cell,
-// cancelled in 'הערות', fallen in 'תיעוד yes') goes once to POST /public/deal-falls, as soon as it is seen: the dialer
+// RETENTION_FALLS = off (default) | dry | live. Live: every deal of this month and last month that fell (red name cell) goes once to POST /public/deal-falls, as soon as it is seen: the dialer
 // waits the center's hours (24, owner 25/12/2026), then moves the customer's open leads and opens the retention lead itself.
 // Never sent: a deal already final ('שומר' / 'לא רלוונטי' in 'שימורים לטלי' for that sale month, or '✅' in 'הסבר נציג'):
 // a new fall would reopen a closed retention lead (shadow run 17/12/2026: 14 such deals).
-// A deal that was sent and is fine again (not red, not cancelled, not fallen in yes, install date from today on) goes to
+// A deal that was sent and is fine again (no red row of that customer) goes to
 // POST /public/deal-falls/cancel, which removes the retention lead while nobody worked it yet.
 // RETENTION_BULK = on (default) | off: the old bulk load of 'שימורים לטלי' into the campaign (off at the last stage).
 const fallsMode = () => (E.RETENTION_FALLS || 'off').toLowerCase();
@@ -431,11 +449,10 @@ const shortFallNote = (mt, r, tab) => ['שימור מדוח המכר', 'חודש
 async function syncFalls({ now = new Date(), cache = new Map(), rows = null, dry = null } = {}) {
   const fm = fallsMode(); if (fm === 'off' && dry !== true) return { status: 'off' };
   dry = dry === true || fm !== 'live'; // a dry look is always allowed; sending only when RETENTION_FALLS=live
-  const p = ilParts(now); const today = +p.year * 10000 + +p.month * 100 + +p.day;
-  const tabs = [0, 1].map((k) => { const d = new Date(+p.year, +p.month - 1 - k, 1); return MONTHS[d.getMonth()] + ' ' + d.getFullYear(); });
+  const tabs = recentTabs(now);
   rows = rows || (await readTab());
   const final = new Set(); // 'tab|c:customer' / 'tab|p:phone' of rows already final in 'שימורים לטלי'
-  rows.forEach((r, i) => { if (!i || !r || !/^(שומר|לא רלוונטי)/.test(norm(r[C.status]))) return; const t = rowTab(r); const c = digits(r[C.cust]); const ph = D.normPhone(r[C.phone]); if (c) final.add(t + '|c:' + c); if (ph) final.add(t + '|p:' + ph); });
+  rows.forEach((r, i) => { if (!i || !r || !/^(שומר|לא רלוונטי)/.test(norm(r[C.status])) || (/^לא רלוונטי/.test(norm(r[C.status])) && norm(r[C.note]).includes(AUTO_OUT))) return; const t = rowTab(r); const c = digits(r[C.cust]); const ph = D.normPhone(r[C.phone]); if (c) final.add(t + '|c:' + c); if (ph) final.add(t + '|p:' + ph); });
   const sent = st('falls', {});
   const out = { status: dry ? 'dry' : 'ok', tabs, fallen: 0, sent: 0, existing: 0, skippedFinal: 0, noDate: 0, cancelled: 0, failed: [], toSend: [], toCancel: [] };
   let calls = 0;
@@ -451,9 +468,9 @@ async function syncFalls({ now = new Date(), cache = new Map(), rows = null, dry
       if (!fell) {
         // fine again: take the fall back (once)
         if (!was || !was.fallId || was.fine || !colors.length) continue; // colours not read: nothing is taken back
-        // still in its 24 hours: no longer red is enough, they never entered; later also a new installation date
-        const waiting = was.state === 'WAITING' && now - new Date(was.at) < waitMs();
-        const inst = dateKey(mt.at(r, 'inst')); if (!waiting && (!inst || inst < today)) continue;
+        // Owner 31/12/2026: no longer red is enough, unless another row of the same customer is red (two deals, one phone).
+        if ((await redAnywhere('', ph, cache, now)) !== false) continue;
+        const inst = dateKey(mt.at(r, 'inst'));
         const instTxt = inst ? (inst % 100) + '/' + (Math.floor(inst / 100) % 100) : '';
         const note = 'העסקה חזרה לתקינה ' + dm(now) + (instTxt ? ' (התקנה ' + instTxt + ')' : '');
         if (dry) { out.toCancel.push({ tab, name: mt.at(r, 'name'), phone: ph, inst: instTxt }); continue; }
@@ -463,7 +480,7 @@ async function syncFalls({ now = new Date(), cache = new Map(), rows = null, dry
         continue;
       }
       out.fallen++;
-      if (was) continue;
+      if (was && !was.fine) continue; // red again after it was fine: sent again
       const c = digits(mt.at(r, 'cust'));
       if (/^✅/.test(mt.at(r, 'expl')) || (c && final.has(tab + '|c:' + c)) || final.has(tab + '|p:' + ph)) { out.skippedFinal++; continue; }
       // The sale's day (24/12/2026: without it the dialer marked the NEW sale of two customers who had bought again).
