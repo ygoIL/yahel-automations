@@ -159,6 +159,7 @@ http.createServer(async (req, res) => {
       return send(res, 200, M.status());
     }
     if (u.pathname === '/admin/upload-guard') return send(res, 200, store.load('jobs/upload-guard', []).slice(0, Number(u.searchParams.get('n')) || 20));
+    if (u.pathname === '/admin/feed149') { const F = require('./feed149'); if (req.method !== 'POST') return send(res, 200, F.status()); const dry = u.searchParams.get('dry') !== '0'; F.run({ dry, log }).catch((e) => log({ ev: 'feed149_err', err: String(e.message || e).slice(0, 300) })); return send(res, 202, { started: true, dry, see: 'GET /admin/feed149' }); } // 149 daily feed: POST runs now in the background (dry by default; dry=0 writes only when FEED149_MODE=live)
     if (u.pathname === '/admin/noanswer/runs') return send(res, 200, store.load('jobs/noanswer-runs', []).slice(0, Number(u.searchParams.get('n')) || 10));
     if (u.pathname === '/admin/noanswer/log') return send(res, 200, store.load('jobs/noanswer-log', []).slice(0, Number(u.searchParams.get('n')) || 200));
     if (u.pathname === '/admin/advance-report/run' && req.method === 'POST') return send(res, 200, await runAdvanceReport({ dry: u.searchParams.get('dry') !== '0', today: u.searchParams.get('today') === '1' })); // ?dry=1 (default) / dry=0; &today=1 = morning (today) report
@@ -229,6 +230,7 @@ setInterval(() => {
 require('./dialer/events').start();
 require('./dialer/shikuf').start(); // local index of answered dialer calls for the שיקופים bot
 require('./dialer/talkpace').start(log); // קצב שיחה: Sun–Thu 12:30 talk-share message to the yes reps group
+require('./feed149').start(); // 149: daily refusals-from-a-week-ago in, 179 offer to הזדמנות שניה, worn-out out
 require('./retention').start(); // שימורים: open rows of 'שימורים לטלי' → dialer campaign "שימורים", statuses back, summary tab
 require('./dialer/repstatus').start(log); // סטטוס נציגים 12:28 / 17:28 from the dialer (was a Claude task on the Mac reading ToChat)
 require('./invoices').start(log);
