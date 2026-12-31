@@ -130,7 +130,9 @@ function dateKey(s) {
 // way: the mark that moves a deal to the tab, a deal the rep explained, and the list load into the campaign. The dialer
 // keeps the same hours for the falls it gets (its setting "זמן המתנה לפני שימורים"). store 'since': 'month tab|phone' → when first seen.
 const waitMs = () => { const h = Number(E.RETENTION_WAIT_HOURS); return (E.RETENTION_WAIT_HOURS && h >= 0 ? h : 24) * 3600000; };
-const isFallen = (mt, r, color) => isRed(color) || CANCELLED.test(mt.at(r, 'notes')) || YES_FALLEN(mt.at(r, 'yes'));
+// Owner 31/12/2026 ("מאשר הכל"): a deal fell only when its name cell is red or the daily yes report says so. Words in 'הערות' bring
+// nobody in: "yes 30/12: בוטל – להקים מחדש" (an order reopened) took a live customer from their rep. Do not add them back.
+const isFallen = (mt, r, color) => isRed(color) || YES_FALLEN(mt.at(r, 'yes'));
 const recentTabs = (now) => { const p = ilParts(now); return [0, 1].map((k) => { const d = new Date(+p.year, +p.month - 1 - k, 1); return MONTHS[d.getMonth()] + ' ' + d.getFullYear(); }); };
 // ripe(tab, phone): the wait is over; a deal seen for the first time starts its wait now. save() keeps the new ones.
 function waits(now = new Date()) {
@@ -293,7 +295,7 @@ async function reprioritize(rows, pushed) {
 
 // ---- 0) mark the fallen / cancelled deals of this month and last month (owner 17/12/2026, last month added 21/12/2026) ----
 // Scenario 9903495 marks them only Sun–Thu at 09:00, together with the reps' goal messages. Here the same rule runs
-// every 10 minutes: a deal whose name cell (C) is red, or whose 'הערות' says it was cancelled, and
+// every 10 minutes: a deal whose name cell (C) is red, or that fell in 'תיעוד yes' (never by words in 'הערות', owner 31/12/2026), and
 // whose 'הסבר נציג' is empty gets '⏳ DD/MM | ישיר לטלי' once the 24 hours passed (owner 25/12/2026; before: at once). Scenario 10132298 moves it to the tab at its next hourly run.
 const isRed = (c) => { if (!c) return false; const r = c.red || 0, g = c.green || 0, b = c.blue || 0; return r > 0.8 && g < 0.6 && b < 0.6; };
 const CANCELLED = /בוטל|ביטול|ביטל|לא מעוניין/;
@@ -329,7 +331,7 @@ async function markFallen({ dry, now = new Date(), cache = new Map() } = {}) {
 }
 
 // ---- 0b) a deal that is fine again leaves the campaign (owner 17/12/2026: 050-6566023 was rescheduled and still called) ----
-// A row nobody worked yet (no status in G) whose deal in the month tab is no longer red, not cancelled in 'הערות', not
+// A row nobody worked yet (no status in G) whose deal in the month tab is no longer red, not
 // fallen in 'תיעוד yes' (🔴 / בוטל), and has an install date from today on → G 'לא רלוונטי' with the reason. Its lead in the
 // dialer cannot be closed through the API: its note starts with 'לא להתקשר' and its priority goes to the bottom.
 const YES_FALLEN = (y) => { const a = norm(y).split(' || ')[0]; return /^🔴/.test(a) || /בוטל|ביטול|ביטל/.test(a); };
@@ -343,7 +345,7 @@ async function dropRevalid(rows, pushed, { dry, now = new Date(), cache = new Ma
     const tab = rowTab(r); if (!tab) continue;
     const mt = await monthTab(tab, cache); const j = findDeal(mt, r[C.cust], r[C.phone]); if (j < 0) continue;
     const d = mt.v[j]; const inst = dateKey(mt.at(d, 'inst'));
-    if (!inst || inst < today || CANCELLED.test(mt.at(d, 'notes')) || YES_FALLEN(mt.at(d, 'yes'))) continue;
+    if (!inst || inst < today || YES_FALLEN(mt.at(d, 'yes'))) continue;
     if (isRed((await nameColors(mt))[j])) continue;
     const instTxt = String(inst % 100) + '/' + String(Math.floor(inst / 100) % 100);
     const note = 'העסקה חזרה לתקינה ' + dm(now) + ' (התקנה ' + instTxt + ') – הוצא משימורים אוטומטית';
@@ -363,7 +365,7 @@ async function dropRevalid(rows, pushed, { dry, now = new Date(), cache = new Ma
 
 // ---- shadow run (owner 17/12/2026, "מאשר"): retention is moving to the dialer's own flow (yahel-dialer docs/77 §7) ----
 // For a week before the switch this only compares, and sends nothing: who the new flow would mark as fallen straight
-// from the month tabs (red name cell, cancelled in 'הערות', fallen in 'תיעוד yes'; this month and last month) against
+// from the month tabs (red name cell, fallen in 'תיעוד yes'; this month and last month) against
 // who the sheet flow keeps open in 'שימורים לטלי'. A customer only the new flow has is labelled by why the sheet flow
 // does not have them yet ('⏳' = still in the rep's 24 h, an explanation = adopted next round, else other).
 const shadowOn = () => (E.RETENTION_SHADOW || 'on').toLowerCase() !== 'off';
@@ -376,7 +378,7 @@ async function shadowCompare({ now = new Date(), cache = new Map(), rows = null 
     const colors = await nameColors(mt);
     mt.v.forEach((r, i) => {
       if (!i || !r || !mt.at(r, 'rep') || !mt.at(r, 'name')) return;
-      if (!(isRed(colors[i]) || CANCELLED.test(mt.at(r, 'notes')) || YES_FALLEN(mt.at(r, 'yes')))) return;
+      if (!isFallen(mt, r, colors[i])) return;
       const ph = D.normPhone(mt.at(r, 'phone')); if (!ph || fresh.has(ph)) return;
       fresh.set(ph, { tab, name: mt.at(r, 'name'), phone: mt.at(r, 'phone'), expl: mt.at(r, 'expl') });
     });
@@ -406,11 +408,11 @@ async function shadowCompare({ now = new Date(), cache = new Map(), rows = null 
 
 // ---- the switch (owner 24/12/2026, "כן, מתחילים בשלבים"): fallen deals go to the dialer's own flow (yahel-dialer docs/77) ----
 // RETENTION_FALLS = off (default) | dry | live. Live: every deal of this month and last month that fell (red name cell,
-// cancelled in 'הערות', fallen in 'תיעוד yes') goes once to POST /public/deal-falls, as soon as it is seen: the dialer
+// fallen in 'תיעוד yes') goes once to POST /public/deal-falls, as soon as it is seen: the dialer
 // waits the center's hours (24, owner 25/12/2026), then moves the customer's open leads and opens the retention lead itself.
 // Never sent: a deal already final ('שומר' / 'לא רלוונטי' in 'שימורים לטלי' for that sale month, or '✅' in 'הסבר נציג'):
 // a new fall would reopen a closed retention lead (shadow run 17/12/2026: 14 such deals).
-// A deal that was sent and is fine again (not red, not cancelled, not fallen in yes, install date from today on) goes to
+// A deal that was sent and is fine again (not red, not fallen in yes, install date from today on) goes to
 // POST /public/deal-falls/cancel, which removes the retention lead while nobody worked it yet.
 // RETENTION_BULK = on (default) | off: the old bulk load of 'שימורים לטלי' into the campaign (off at the last stage).
 const fallsMode = () => (E.RETENTION_FALLS || 'off').toLowerCase();
