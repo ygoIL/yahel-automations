@@ -101,7 +101,7 @@
          "__IMTCONN__": "pele"
         },
         "mapper": {
-         "flowName": "content20261231130858_472998",
+         "flowName": "{{ifempty(1.flow; \"content20261231130858_472998\")}}",
          "subscriberId": "{{ifempty(1.id; 2.id)}}"
         },
         "filter": {
@@ -202,7 +202,7 @@
          "__IMTCONN__": "pele"
         },
         "mapper": {
-         "flowName": "content20261231130858_472998",
+         "flowName": "{{ifempty(1.flow; \"content20261231130858_472998\")}}",
          "subscriberId": "{{6.id}}"
         },
         "filter": {
