@@ -37,6 +37,7 @@ if(!(w.length===1&&w[0].range==="'דצמבר 2026'!K3"&&/שומר ע"י סתיו
   const one=say(row('4000021','050-5000001')), two=say(row('4000021','050-5000001'),row('4000022','050-5000002'));
   if(!(one.length===1&&one[0].includes('היי טלי, נכנס לקוח חדש:\n')&&two.length===1&&two[0].includes('היי טלי, נכנסו 2 לקוחות חדשים:\n')&&!/לא ענה/.test(one[0]+two[0]))) { console.error('FAIL message to Tali',JSON.stringify([one,two])); process.exit(1); }
   console.log('retention-scenario message to Tali ok');
+}
 // Owner 31/12/2026: only red (marked '⏳ | ישיר לטלי' by make-runner) goes to Tali. A fall in the daily yes report or 'בוטל' in 'הערות' alone moves nobody.
 {
   const rows=[H,['','','נפל רק ב-yes','050-6000001','','','4000031','שרון','','🔴 נפל 04/12 – ביקש לדחות || yes 04/12/26',''],
