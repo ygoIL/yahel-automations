@@ -27,7 +27,8 @@
      "cFieldId": "",
      "cFieldValue": "{{1.wa}}",
      "alsoByPhone": "true"
-    }
+    },
+    "emptyAsBundle": true
    },
    {
     "id": 3,
