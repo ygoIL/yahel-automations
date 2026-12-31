@@ -50,7 +50,7 @@
          "conditions": [
           [
            {
-            "a": "{{2.id}}",
+            "a": "{{ifempty(1.id; 2.id)}}",
             "o": "exist"
            }
           ]
@@ -84,7 +84,7 @@
            "field_name": "זמן חזרה פלאפון"
           }
          ],
-         "subscriberId": "{{2.id}}"
+         "subscriberId": "{{ifempty(1.id; 2.id)}}"
         }
        },
        {
@@ -96,7 +96,7 @@
         },
         "mapper": {
          "flowName": "content20261231130858_472998",
-         "subscriberId": "{{2.id}}"
+         "subscriberId": "{{ifempty(1.id; 2.id)}}"
         }
        }
       ]
@@ -115,7 +115,7 @@
          "conditions": [
           [
            {
-            "a": "{{2.id}}",
+            "a": "{{ifempty(1.id; 2.id)}}",
             "o": "notexist"
            }
           ]
