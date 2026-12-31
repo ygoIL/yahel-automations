@@ -155,7 +155,7 @@
          "bodyType": "collection",
          "contents": [
           {
-           "text": "הלקוח מבקש הקדמה לתאריך {{formatDate(parseDate(2.short_date; \"YYYY-MM-DD\"); \"D/M\")}} שעות {{replace(2.new_slot; \":00\"; \"\")}}"
+           "text": "{{ifempty(2.email_text; \"הלקוח מבקש הקדמה לתאריך \" + formatDate(parseDate(2.short_date; \"YYYY-MM-DD\"); \"D/M\") + \" שעות \" + replace(2.new_slot; \":00\"; \"\"))}}"
           }
          ]
         },
