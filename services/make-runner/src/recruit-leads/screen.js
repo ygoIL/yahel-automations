@@ -78,6 +78,7 @@ async function gw(path, body) {
   } catch (e) { return { ok: false, error: String(e.message || e).slice(0, 200) }; }
 }
 const realDeps = { send: (phone, message) => gw('/send', { phone, message }), watch: (phone, hours) => gw('/recruit/watch', { phone, hours }),
+  yesText: (sid, message) => yes.text(sid, message),
   yesStart: (phone, name) => yes.send('screen', phone, name, yes.clearAnswers()), yesAnswers: (sid) => yes.answers(sid), channel: () => yes.channel() };
 const viaYes = (deps) => (deps.channel ? deps.channel() : 'green') === 'yes';
 // Summaries to ירדן / טלי go on the Yahel line; one that fails waits in st.outbox and is sent again on a later run.
@@ -177,6 +178,28 @@ async function reply({ phone, text }, { now = Date.now(), deps = realDeps } = {}
   return { handled: true, done: 'finished', good: good(c) };
 }
 
+// A candidate (tagged contact) wrote free text to the yes number (owner 31/12: "שאם מישהו ענה להודעה, אז יהיה איזה הסבר
+// כזה על שזה מטעם יהל תקשורת ... שהוא יבין מי מדבר איתו"). The yes Default Reply sends it to the dialer hook; for a
+// candidate we answer who we are (once in 12h), pass the message to ירדן, and keep it out of the reps' dialer.
+const WHO = 'היי, כאן יהל תקשורת, המוקד בנהריה 👋\nאנחנו מוקד מכירות מורשה של yes, ולכן אנחנו כותבים מהמספר הרשמי של yes.\nהשארת אצלנו פנייה במודעת דרושים לתפקיד נציג/ת מכירות, ואנחנו חוזרים אליך לגביה.\nההודעה שלך הועברה לצוות הגיוס שלנו, ומישהו יחזור אליך בהקדם 🙏';
+async function yesReply({ sid, phone, name, text }, { now = Date.now(), deps = realDeps } = {}) {
+  const st = state(); const ph = p9(phone); const t = String(text || '').trim();
+  const c = st.c[ph] || Object.values(st.c).find((x) => x.sid && String(x.sid) === String(sid));
+  st.who = st.who || {}; const out = { handled: true };
+  if (c && !c.done && STOP.test(t)) {
+    c.done = 'stopped'; c.doneAt = new Date(now).toISOString(); store.save(STATE, st);
+    try { await deps.yesText(sid, BYE); } catch (e) { out.error = String(e.message || e).slice(0, 200); }
+    await tell(st, deps, TO(), summary(c, { stopped: true })); store.save(STATE, st); return { ...out, done: 'stopped' };
+  }
+  if (!st.who[ph] || now - Date.parse(st.who[ph]) > 12 * HOUR) {
+    const open = c && !c.done && c.step === 0 && c.via === 'yes';
+    try { await deps.yesText(sid, WHO + (open ? '\n\nאם עוד לא ענית על השאלון הקצר, אפשר ללחוץ למעלה על "כן, מתחילים".' : '')); st.who[ph] = new Date(now).toISOString(); out.explained = true; }
+    catch (e) { out.error = String(e.message || e).slice(0, 200); }
+  }
+  if (t) await tell(st, deps, TO(), `💬 מועמד/ת כתב/ה למספר של yes\nשם: ${(c && c.name) || name || 'לא ידוע'}\nטלפון: 0${ph}\n"${t.slice(0, 500)}"`);
+  store.save(STATE, st); return out;
+}
+
 // Every run: questionnaires on the yes number — read the answers the ManyChat flow saved on the contact.
 async function poll({ now = Date.now(), deps = realDeps } = {}) {
   const st = state(); const out = { checked: 0, finished: 0, stopped: 0 };
@@ -261,4 +284,4 @@ async function sheetSync({ sheets, id, tab } = {}) {
 
 const status = () => { const st = state(); const all = Object.values(st.c); return { mode: mode(), channel: yes.status(), outbox: (st.outbox || []).length, viaYes: all.filter((c) => c.via === 'yes').length, since: st.since || null, to: '…' + TO().slice(-4), cc: CC().map((p) => '…' + p.slice(-4)), today: st.day, open: all.filter((c) => !c.done).length, finished: all.filter((c) => c.done === 'finished').length, good: all.filter((c) => c.done === 'finished' && good(c)).length, timeout: all.filter((c) => c.done === 'timeout').length, stopped: all.filter((c) => c.done === 'stopped').length }; };
 
-module.exports = { poll, startNew, startOne, resendCC, sheetSync, mark, colA1, reply, sweep, status, pick, opening, ask, summary, inWindow, formOk, Q };
+module.exports = { yesReply, WHO, poll, startNew, startOne, resendCC, sheetSync, mark, colA1, reply, sweep, status, pick, opening, ask, summary, inWindow, formOk, Q };

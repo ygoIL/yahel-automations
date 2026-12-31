@@ -67,6 +67,11 @@ async function inbound(body, account = 'yes') {
   let text = String((body && body.last_input_text) || '').trim();
   if (!text || text.includes('{{')) text = String(info.last_input_text || '').trim();
   if (repeated(`${account}|${id}|${text}`)) return { skipped: 'repeat' };
+  // a recruiting candidate (tagged by recruit-leads/yes.js) is not a customer: explain who we are, tell ירדן, not the dialer
+  if (account === 'yes' && require('../recruit-leads/yes').isCandidate(info)) {
+    const r = await require('../recruit-leads/screen').yesReply({ sid: id, phone, name: info.first_name || info.name, text });
+    log({ ev: 'recruit_yes_reply', subscriber: id, ...r }); return { skipped: 'recruit', ...r };
+  }
   const name = String(info.first_name || info.name || '').trim().slice(0, 120);
   const msg = { channelId: wa.channel(), from: phone, messageId: `mc${account === 'pele' ? 'p' : ''}-${id}-${Date.now()}`, text: text.slice(0, 8000), kind: text ? 'TEXT' : 'OTHER', contactRef: id };
   if (name) msg.name = name;
