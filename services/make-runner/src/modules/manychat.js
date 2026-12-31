@@ -9,6 +9,15 @@ async function mc(m, method, path, body, qs) {
   return j.data;
 }
 const W = { write: true, dryResult: () => ({}) };
+const fieldCache = {};
+async function fieldId(m, name) {
+  const k = String((m.parameters || {}).__IMTCONN__ || '') + '|' + name;
+  if (fieldCache[k]) return fieldCache[k];
+  const list = await mc(m, 'GET', '/fb/page/getCustomFields');
+  const f = (Array.isArray(list) ? list : []).find((x) => String(x.name).trim() === name);
+  if (f) fieldCache[k] = f.id;
+  return f ? f.id : '';
+}
 // A satisfaction flow a scenario sends is also recorded in the dialer's WhatsApp conversation, so the rep
 // sees the question before the customer's bare "3" or "4" (Yardiv 16/12/2026: reps saw a rating "from
 // nowhere"). flow ns -> the dialer's automatic-message key (its label is set in the dialer, migration 0185).
@@ -36,7 +45,9 @@ function recordFlow(m, sub, ns) {
 module.exports = (reg) => {
   reg('manychat:GetSubscriberInfo', { run: (mp, p, { m }) => mc(m, 'GET', '/fb/subscriber/getInfo', null, { subscriber_id: mp.subscriberId }) });
   reg('manychat:FindSubscriberByCustomField', { multi: true, run: async (mp, p, { m }) => {
-    // no cFieldId (an account without a "WA ID" field, e.g. Pelephone): by phone only (alsoByPhone)
+    // cFieldName (ours): the field's name instead of its id (looked up once per account), e.g. "WA ID" in the Pelephone account
+    if (!mp.cFieldId && mp.cFieldName) mp = { ...mp, cFieldId: await fieldId(m, mp.cFieldName) };
+    // no cFieldId (an account without a "WA ID" field): by phone only (alsoByPhone)
     const d = mp.cFieldId ? await mc(m, 'GET', '/fb/subscriber/findByCustomField', null, { field_id: mp.cFieldId, field_value: mp.cFieldValue }) : [];
     let a = Array.isArray(d) ? d : d ? [d] : [];
     // alsoByPhone (ours): the "WA ID" field may hold +972…, or be empty while the contact exists by phone – look there before creating one

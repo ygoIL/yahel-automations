@@ -209,7 +209,8 @@
      "limit": "1",
      "cFieldId": "",
      "cFieldValue": "{{7.wa}}",
-     "alsoByPhone": "true"
+     "alsoByPhone": "true",
+     "cFieldName": "WA ID"
     },
     "module": "manychat:FindSubscriberByCustomField",
     "version": 1,
@@ -265,6 +266,11 @@
            "value": "{{7.repWa}}",
            "action": "set_field_value",
            "field_name": "טלפון נציג פלאפון"
+          },
+          {
+           "value": "{{7.wa}}",
+           "action": "set_field_value",
+           "field_name": "WA ID"
           }
          ],
          "subscriberId": "{{8.id}}"
@@ -432,6 +438,11 @@
            "value": "{{7.repWa}}",
            "action": "set_field_value",
            "field_name": "טלפון נציג פלאפון"
+          },
+          {
+           "value": "{{7.wa}}",
+           "action": "set_field_value",
+           "field_name": "WA ID"
           }
          ],
          "subscriberId": "{{13.id}}"
