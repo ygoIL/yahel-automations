@@ -17,6 +17,10 @@ const mode = () => (E.REJECT_MODE || 'live').toLowerCase();
 const AT = () => { const [h, m] = String(E.REJECT_TIME || '17:00').split(':').map(Number); return h * 60 + (m || 0); };
 const MAX = () => Number(E.REJECT_MAX_PER_DAY) || 40;
 const GATEWAY = () => (E.WA_GATEWAY_URL || 'https://wa-gateway-production-3ddb70bf.up.railway.app').replace(/\/$/, '');
+// The bot line must be connected: a send while it is logged out only piles up in Green's queue and goes out in one burst later.
+async function lineUp() {
+  try { const r = await fetch(`${GATEWAY()}/health`, { signal: AbortSignal.timeout(15000) }); const j = await r.json(); return /^authorized/.test(String((j.wa || {}).last_state || '')); } catch { return false; }
+}
 const state = () => ({ sent: {}, ...store.load(STATE, {}) });
 
 const firstName = (n) => { const f = String(n || '').trim().split(/\s+/)[0] || ''; return /^[\p{L}'-]{2,}$/u.test(f) ? f : ''; };
@@ -54,6 +58,7 @@ async function run({ sheets, id, tab, now = Date.now(), dry = false, force = fal
     .filter((x) => x.no && !x.done && x.id && !st.sent[x.id]);
   const res = { status: 'done', dry, due: list.length, sent: 0, failed: 0, bad: 0 };
   if (dry) return res;
+  if (!(await (deps.lineUp || lineUp)())) return { ...res, status: 'line-down' }; // tried again next minute
   const t = ilNow(now);
   for (const x of list) {
     if (res.sent >= MAX()) break;
