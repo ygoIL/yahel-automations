@@ -20,4 +20,8 @@ const out = code(6)({ vr, tabs, colors, sharky: '[]' });
 const w = JSON.parse(out.writeBody).data.filter((x) => x.range.startsWith(`'${tab}'`));
 // Owner 25/12/2026: only 24 hours after the deal turned red. make-runner's retention writes the '⏳' mark when they are over (test/retention.js), never this scenario.
 assert.deepStrictEqual(w.map((x) => x.range), [], JSON.stringify(w));
+// Owner 31/12/2026: only red takes a deal out of the goals; 'לקוח ביטל' in 'הערות' of a deal that is not red does not.
+assert.ok(Object.values(JSON.parse(out.dbg).perTab).some((x) => String(x).startsWith(tab + ':3/')), out.dbg);
+{ const red2 = JSON.parse(colors); red2[0].data[0].rowData[1] = red2[0].data[0].rowData[2]; const o2 = code(6)({ vr, tabs, colors: JSON.stringify(red2), sharky: '[]' });
+  assert.ok(Object.values(JSON.parse(o2.dbg).perTab).some((x) => String(x).startsWith(tab + ':2/')), o2.dbg); }
 console.log('goals-columns ok');
