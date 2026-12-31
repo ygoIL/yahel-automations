@@ -135,6 +135,40 @@ const cell = { campaignName: 'סלולר', trackName: 'סלולר', customerName
   assert.strictEqual(inMsg.body.channelId, 'ch-pele'); assert.strictEqual(inMsg.body.from, '972521112233');
   assert.ok(calls.filter((c) => /manychat/.test(c.url)).every((c) => c.auth === 'Bearer mc-pele'));
 
+  // 11. "הודעת אימות" button (VERIFY): the track's own account and flow, the customer's name field set
+  // flows not set: nothing sent (yes ignored as unknown, Pelephone "no flow")
+  r = await DE.handle({ event: 'QUICK_ACTION', data: { ...cell, trackName: 'יס', leadId: 'V0', action: 'verify', actionLabel: 'הודעת אימות' } }, 'v0');
+  assert.strictEqual(r.ignored, 'unknown-action');
+  r = await DE.handle({ event: 'QUICK_ACTION', data: { ...cell, leadId: 'V0p', action: 'verify', actionLabel: 'הודעת אימות' } }, 'v0p');
+  assert.strictEqual(r.skipped, 'pele-no-flow');
+  Object.assign(process.env, { DIALER_VERIFY_FLOW_NS: 'content_yes_verify', DIALER_PELE_VERIFY_FLOW_NS: 'content_pele_verify', MANYCHAT_CUSTNAME_FIELD: '31', MANYCHAT_PELE_CUSTNAME_FIELD: '41' });
+  mcRoutes();
+  r = await DE.handle({ event: 'QUICK_ACTION', data: { ...cell, leadId: 'V1', action: 'verify', actionLabel: 'הודעת אימות' } }, 'v1');
+  assert.strictEqual(r.sent, true); assert.strictEqual(r.action, 'VERIFY'); assert.strictEqual(r.account, 'pele');
+  assert.ok(calls.filter((c) => /manychat/.test(c.url)).every((c) => c.auth === 'Bearer mc-pele'));
+  assert.strictEqual(calls.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content_pele_verify');
+  assert.ok(!calls.some((c) => /addTag/.test(c.url)));
+  const sets = calls.filter((c) => /setCustomField/.test(c.url)).map((c) => c.body);
+  assert.deepStrictEqual(sets, [{ subscriber_id: 555, field_id: 999, field_value: 'נופר' }, { subscriber_id: 555, field_id: 41, field_value: 'רונית' }]);
+  await new Promise((x) => setTimeout(x, 10));
+  assert.strictEqual(calls.find((c) => /whatsapp\/auto/.test(c.url)).body.key, 'VERIFY');
+  // a double press within 10 minutes: once
+  r = await DE.handle({ event: 'QUICK_ACTION', data: { ...cell, leadId: 'V1', action: 'verify', actionLabel: 'הודעת אימות' } }, 'v1b');
+  assert.strictEqual(r.skipped, 'already-sent');
+  // yes customer → yes account and flow; no name → fallback "לך"
+  mcRoutes();
+  r = await DE.handle({ event: 'QUICK_ACTION', data: { ...cell, trackName: 'יס', customerName: '', leadId: 'V2', action: 'verify', actionLabel: 'הודעת אימות' } }, 'v2');
+  assert.strictEqual(r.sent, true); assert.strictEqual(r.account, 'yes');
+  assert.ok(calls.filter((c) => /manychat/.test(c.url)).every((c) => c.auth === 'Bearer mc-yes'));
+  assert.strictEqual(calls.find((c) => /sendFlow/.test(c.url)).body.flow_ns, 'content_yes_verify');
+  assert.deepStrictEqual(calls.filter((c) => /setCustomField/.test(c.url)).map((c) => c.body).pop(), { subscriber_id: 555, field_id: 31, field_value: 'לך' });
+  assert.ok(!calls.some((c) => /addTag/.test(c.url)));
+  // the FOLLOWUP button does not set the customer-name field
+  mcRoutes();
+  r = await DE.handle({ event: 'QUICK_ACTION', data: { ...cell, trackName: 'יס', leadId: 'V3', action: 'FOLLOWUP', actionLabel: 'פולואפ' } }, 'v3');
+  assert.ok(!calls.some((c) => /setCustomField/.test(c.url) && c.body.field_id === 31));
+  assert.strictEqual(DE.status().verify.peleFlow, true);
+
   assert.strictEqual(DE.status().pele.account, true);
   console.log('pele-flows: all passed');
   require('fs').rmSync(process.env.DATA_DIR, { recursive: true, force: true });
