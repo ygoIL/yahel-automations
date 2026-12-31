@@ -129,7 +129,14 @@ function windowOf(now, ageDays, prevTo) {
   return from < to ? { from: new Date(from).toISOString(), to: new Date(to).toISOString() } : null;
 }
 
-async function run({ dry: forceDry = false, now = Date.now(), log = () => {} } = {}) {
+let active = false; // one run at a time, whoever starts it (admin POST or the scheduler)
+async function run(o = {}) {
+  if (active) return { skipped: 'already running' };
+  active = true;
+  try { return await runOnce(o); } finally { active = false; }
+}
+
+async function runOnce({ dry: forceDry = false, now = Date.now(), log = () => {} } = {}) {
   const c = cfg(); const m = mode();
   const res = { at: new Date(now).toISOString(), mode: forceDry || m !== 'live' ? 'dry' : 'live', window: null,
     in: { candidates: 0, refused: {}, would: 0, added: 0, skipped: {}, errors: [], byPriority: {} },
@@ -184,7 +191,7 @@ async function run({ dry: forceDry = false, now = Date.now(), log = () => {} } =
 const SCHEDULE = () => ({ type: 'daily', time: cfg().time, restrict: [{ days: [0, 1, 2, 3, 4] }] });
 let busy = false; let timer = null; let lastErr = null;
 async function tick(log = (o) => console.log(JSON.stringify(o))) {
-  if (busy || mode() === 'off') return;
+  if (busy || active || mode() === 'off') return;
   const pend = store.load('jobs/feed149-pending', {}); // a run cut by a restart in the last 6 hours goes on (lookups are cached)
   const resume = pend.at && Date.now() - Date.parse(pend.at) < 6 * 3600000;
   if (!resume && !scheduler.due(SCHEDULE(), scheduler.lastRun('feed149'))) return;
@@ -194,6 +201,6 @@ async function tick(log = (o) => console.log(JSON.stringify(o))) {
   finally { busy = false; }
 }
 function start() { if (timer) return; setTimeout(() => tick(), 90000); timer = setInterval(() => tick(), 5 * 60000); }
-const status = () => ({ mode: mode(), config: cfg(), lastRun: scheduler.lastRun('feed149') || null, lastErr, running: busy, pending: store.load('jobs/feed149-pending', {}), cached: Object.keys(store.load('jobs/feed149-cache', {}).recs || {}).length, state: store.load('jobs/feed149-state', {}), runs: store.load('jobs/feed149-runs', []).slice(0, 5) });
+const status = () => ({ mode: mode(), config: cfg(), lastRun: scheduler.lastRun('feed149') || null, lastErr, running: active, pending: store.load('jobs/feed149-pending', {}), cached: Object.keys(store.load('jobs/feed149-cache', {}).recs || {}).length, state: store.load('jobs/feed149-state', {}), runs: store.load('jobs/feed149-runs', []).slice(0, 5) });
 
 module.exports = { run, tick, start, status, refuse, byPhone, objection, priorityOf, windowOf, inNote, jumpNote, JUMP, mode };
