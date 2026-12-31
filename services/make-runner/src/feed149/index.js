@@ -86,11 +86,26 @@ function inNote(p) {
 }
 const jumpNote = (p) => `להציע 179 ש"ח קבוע לשנה ללא הגבלה. סירב ב-149 לפני שבוע בגלל המחיר: ${p.obj.slice(0, 160)}`;
 
-async function lookAll(list, n = 1) {
-  const out = new Map(); let i = 0;
-  await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => {
-    while (i < list.length) { const p = list[i++]; try { out.set(p.phone, await D.customer(p.phone) || { found: false }); } catch (e) { out.set(p.phone, { error: String(e.message).slice(0, 120) }); } await sleep(450); }
+// Live records, cached per day in the store so a run cut by a restart (deploys happen often) goes on where it
+// stopped. Only the fields refuse() reads are kept.
+const slim = (r) => (!r || r.error) ? r : { found: r.found !== false, customer: r.customer && { blocked: !!r.customer.blocked, doNotCall: !!r.customer.doNotCall, blockedInTracks: r.customer.blockedInTracks || [] },
+  openLeads: (r.openLeads || []).map((l) => ({ campaignId: l.campaignId })), closedLeads: (r.closedLeads || []).map((l) => ({ campaignId: l.campaignId, category: l.category, closedAt: l.closedAt })) };
+async function lookAll(list, day, n = 2) {
+  const cache = store.load('jobs/feed149-cache', {});
+  const recs = cache.day === day ? cache.recs || {} : {};
+  const out = new Map(); const todo = [];
+  for (const p of list) if (recs[p.phone] && !recs[p.phone].error) out.set(p.phone, recs[p.phone]); else todo.push(p);
+  let i = 0; let since = 0;
+  const save = () => store.save('jobs/feed149-cache', { day, recs: Object.fromEntries(out) });
+  await Promise.all(Array.from({ length: Math.min(n, todo.length) }, async () => {
+    while (i < todo.length) {
+      const p = todo[i++];
+      try { out.set(p.phone, slim(await D.customer(p.phone) || { found: false })); } catch (e) { out.set(p.phone, { error: String(e.message).slice(0, 120) }); }
+      if (++since >= 50) { since = 0; save(); }
+      await sleep(300);
+    }
   }));
+  save();
   return out;
 }
 
@@ -122,6 +137,7 @@ async function run({ dry: forceDry = false, now = Date.now(), log = () => {} } =
     out: { candidates: 0, would: 0, added: 0, skipped: {}, errors: [] } };
   if (m === 'off' && !forceDry) return res;
   const dry = res.mode === 'dry';
+  store.save('jobs/feed149-pending', { at: res.at, dry });
   const state = store.load('jobs/feed149-state', {});
   const w = windowOf(now, c.ageDays, state.to);
   res.window = w;
@@ -133,7 +149,7 @@ async function run({ dry: forceDry = false, now = Date.now(), log = () => {} } =
     // 1. IN
     others.sort((a, b) => priorityOf(b) - priorityOf(a) || b.talk - a.talk);
     const inList = others.slice(0, Math.ceil(c.maxIn * 1.5)); res.in.candidates = others.length;
-    const recs = await lookAll(inList.concat(own));
+    const recs = await lookAll(inList.concat(own), w.to);
     const ins = [];
     for (const p of inList) {
       const rec = recs.get(p.phone); const why = rec && rec.error ? 'error' : refuse(rec, { never: c.target, now, ageDays: c.ageDays });
@@ -159,6 +175,7 @@ async function run({ dry: forceDry = false, now = Date.now(), log = () => {} } =
   const worn = open.filter((l) => l.statusCode === 'NEW' && !l.followUpAt && Number(l.attempts || 0) >= c.wornAttempts).slice(0, c.maxWorn);
   res.out.candidates = worn.length;
   await bulk(c.worn, worn.map((l) => ({ phone: l.phone, priority: -10, note: `הועבר מ-149 אחרי ${l.attempts} ניסיונות בלי מענה`, ...(l.customerName ? { firstName: l.customerName } : {}) })), 'שחוקים מ-149', dry, res.out);
+  store.save('jobs/feed149-pending', {});
   const runs = store.load('jobs/feed149-runs', []); runs.unshift(res); if (runs.length > 60) runs.length = 60; store.save('jobs/feed149-runs', runs);
   log({ ev: 'feed149_done', mode: res.mode, in: res.in.added || res.in.would, jump: res.jump.added || res.jump.would, out: res.out.added || res.out.would });
   return res;
@@ -168,13 +185,15 @@ const SCHEDULE = () => ({ type: 'daily', time: cfg().time, restrict: [{ days: [0
 let busy = false; let timer = null; let lastErr = null;
 async function tick(log = (o) => console.log(JSON.stringify(o))) {
   if (busy || mode() === 'off') return;
-  if (!scheduler.due(SCHEDULE(), scheduler.lastRun('feed149'))) return;
+  const pend = store.load('jobs/feed149-pending', {}); // a run cut by a restart in the last 6 hours goes on (lookups are cached)
+  const resume = pend.at && Date.now() - Date.parse(pend.at) < 6 * 3600000;
+  if (!resume && !scheduler.due(SCHEDULE(), scheduler.lastRun('feed149'))) return;
   busy = true;
-  try { scheduler.markRun('feed149', new Date().toISOString()); await run({ log }); lastErr = null; }
+  try { if (!resume) scheduler.markRun('feed149', new Date().toISOString()); await run({ log, dry: resume ? !!pend.dry : false }); lastErr = null; }
   catch (e) { lastErr = { at: new Date().toISOString(), err: String(e.message || e).slice(0, 300) }; log({ ev: 'feed149_err', err: lastErr.err }); }
   finally { busy = false; }
 }
-function start() { if (timer) return; timer = setInterval(() => tick(), 5 * 60000); }
-const status = () => ({ mode: mode(), config: cfg(), lastRun: scheduler.lastRun('feed149') || null, lastErr, state: store.load('jobs/feed149-state', {}), runs: store.load('jobs/feed149-runs', []).slice(0, 5) });
+function start() { if (timer) return; setTimeout(() => tick(), 90000); timer = setInterval(() => tick(), 5 * 60000); }
+const status = () => ({ mode: mode(), config: cfg(), lastRun: scheduler.lastRun('feed149') || null, lastErr, running: busy, pending: store.load('jobs/feed149-pending', {}), cached: Object.keys(store.load('jobs/feed149-cache', {}).recs || {}).length, state: store.load('jobs/feed149-state', {}), runs: store.load('jobs/feed149-runs', []).slice(0, 5) });
 
 module.exports = { run, tick, start, status, refuse, byPhone, objection, priorityOf, windowOf, inNote, jumpNote, JUMP, mode };
