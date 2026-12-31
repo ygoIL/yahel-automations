@@ -62,4 +62,4 @@ async function feedback(rows, known, sent, { now = Date.now(), post } = {}) {
   return { sent: list.length };
 }
 
-module.exports = { sync, feedback, events, serial, FIT };
+module.exports = { sync, feedback, events, serial, FIT, SHEET, TAB };

@@ -191,6 +191,34 @@ async function resendCC({ deps = realDeps } = {}) {
   return { sent };
 }
 
+// ---- the managers' leads sheet (owner 31/12/2026: "קובץ מועמדים" Tali follows) ----
+// Column שאלון gets the questionnaire state and one column per question gets the answer, on the row of the lead id.
+// Columns are found by their header (missing header = not written); only cells whose value changed are written.
+const SHEET_COL = 'שאלון';
+const mark = (c) => !c.done ? '⏳ ממתין לתשובות' : c.done === 'finished' ? (good(c) ? '✅ מתאים לראיון' : '⚠️ פחות מתאים') : c.done === 'timeout' ? '⌛ לא השלים' : '⛔ לא רלוונטי';
+const cellsOf = (c) => ({ [SHEET_COL]: mark(c), ...Object.fromEntries(Q.map((q) => [q.label, c.answers[q.key] == null ? (c.raw[q.key] || '') : q.opts[c.answers[q.key]]])) });
+const colA1 = (i) => { let s = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + ((i - 1) % 26)) + s; return s; };
+async function sheetSync({ sheets, id, tab } = {}) {
+  const st = state(); const todo = Object.values(st.c).filter((c) => c.lead && c.lead !== 'test' && c.sheet !== JSON.stringify(cellsOf(c)));
+  if (!todo.length) return { marked: 0 };
+  const range = (a1) => encodeURIComponent(`'${tab}'!${a1}`);
+  const r = await sheets({ url: `/spreadsheets/${id}/values/${range('A:Z')}` });
+  const [head = [], ...rows] = (r.body && r.body.values) || [];
+  const h = head.map((x) => String(x).trim()); const idCol = h.indexOf('מזהה ליד');
+  if (idCol < 0 || !h.includes(SHEET_COL)) return { marked: 0, off: 'no column' };
+  const rowOf = new Map(rows.map((x, i) => [String(x[idCol] || '').trim(), i + 2]));
+  const data = []; const done = [];
+  for (const c of todo) {
+    const row = rowOf.get(String(c.lead)); if (!row) continue; // not in the sheet yet: next run
+    for (const [k, v] of Object.entries(cellsOf(c))) { const i = h.indexOf(k); if (i >= 0) data.push({ range: `'${tab}'!${colA1(i)}${row}`, values: [[v]] }); }
+    done.push(c);
+  }
+  if (data.length) await sheets({ url: `/spreadsheets/${id}/values:batchUpdate`, method: 'POST', body: { valueInputOption: 'RAW', data } });
+  for (const c of done) c.sheet = JSON.stringify(cellsOf(c));
+  store.save(STATE, st);
+  return { marked: done.length };
+}
+
 const status = () => { const st = state(); const all = Object.values(st.c); return { mode: mode(), since: st.since || null, to: '…' + TO().slice(-4), cc: CC().map((p) => '…' + p.slice(-4)), today: st.day, open: all.filter((c) => !c.done).length, finished: all.filter((c) => c.done === 'finished').length, good: all.filter((c) => c.done === 'finished' && good(c)).length, timeout: all.filter((c) => c.done === 'timeout').length, stopped: all.filter((c) => c.done === 'stopped').length }; };
 
-module.exports = { startNew, startOne, resendCC, reply, sweep, status, pick, opening, ask, summary, inWindow, formOk, Q };
+module.exports = { startNew, startOne, resendCC, sheetSync, mark, colA1, reply, sweep, status, pick, opening, ask, summary, inWindow, formOk, Q };
