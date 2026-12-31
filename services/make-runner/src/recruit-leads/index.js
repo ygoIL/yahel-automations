@@ -11,6 +11,7 @@ const store = require('../store');
 const sheet = require('./sheet');
 const screen = require('./screen');
 const reject = require('./reject');
+const invite = require('./invite');
 
 const E = process.env;
 const STATE = 'jobs/recruit-leads';
@@ -172,9 +173,19 @@ function start(log = (o) => console.log(JSON.stringify(o))) {
       .catch((e) => log({ ev: 'recruit_reject_err', err: String(e.message || e).slice(0, 200) }))
       .finally(() => { rejecting = false; });
   };
-  setInterval(rtick, 60000);
+  // interview invites (invite.js): every minute, as soon as Tali writes מועד ראיון
+  let inviting = false;
+  const itick = () => {
+    if (inviting || invite.mode() === 'off' || !sheetOn() || !E.GATEWAY_KEY) return;
+    inviting = true;
+    invite.run({ sheets: require('../google').sheets, id: sheet.SHEET(), tab: sheet.TAB(), dry: invite.mode() === 'dry' })
+      .then((r) => { if (r.sent || r.bad || r.failed || r.status !== 'done') log({ ev: 'recruit_invite', ...r }); })
+      .catch((e) => log({ ev: 'recruit_invite_err', err: String(e.message || e).slice(0, 200) }))
+      .finally(() => { inviting = false; });
+  };
+  setInterval(() => { rtick(); itick(); }, 60000);
   timer = setInterval(tick, EVERY()); setTimeout(tick, 20000);
 }
-const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, forms: FORMS(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, sheet: st.sheet || (sheetOn() ? null : 'off'), lastOk: st.lastOk || null, last: st.last || null, screen: screen.status(), reject: reject.status() }; };
+const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, forms: FORMS(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, sheet: st.sheet || (sheetOn() ? null : 'off'), lastOk: st.lastOk || null, last: st.last || null, screen: screen.status(), reject: reject.status(), invite: invite.status() }; };
 
 module.exports = { run, start, status, test, message, onError, fetchLeads, parse };
