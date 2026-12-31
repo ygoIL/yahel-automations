@@ -16,7 +16,11 @@ const WORDNUM = { 'אחד': 1, 'אחת': 1, 'שניים': 2, 'שתיים': 2, '�
 // The new part of a reply (before the quoted thread / signature).
 function replyPart(preview) {
   let s = String(preview || '').split(/\r?\n\s*(?:From:|מאת:|-----|_{5,}|Sent from|נשלח מ)|\s(?:From:|מאת:)\s|בברכה|תודה רבה,?\s*\r?\n/)[0];
-  return s.replace(/\s+/g, ' ').trim();
+  s = s.replace(/\s+/g, ' ').trim();
+  // signature on the same line in the preview: "בוצע שי ויזגן | צוות ..." → drop the name before the first "|"
+  const bar = s.indexOf('|');
+  if (bar > 0) { const w = s.slice(0, bar).trim().split(' '); s = (w.length > 2 ? w.slice(0, -2) : w.slice(0, 1)).join(' '); }
+  return s.trim();
 }
 function count(t) {
   const n = (x) => (/^\d+$/.test(x) ? +x : WORDNUM[x]);
