@@ -82,6 +82,18 @@ const lead = (id, phone, at, answers = { 'גיל 18 ומעלה': 'כן', 'שעו
   await S.startNew([lead('f', '0507777777', mon - 500)], { now: mon + 200000, deps });
   assert.strictEqual(out.length, 1, 'cap of 1 a day');
 
+  // the leads sheet: שאלון + answers on the lead's row, columns by header, only what changed
+  assert.strictEqual(S.colA1(0), 'A'); assert.strictEqual(S.colA1(26), 'AA');
+  const grid = [['נכנס', 'שם', 'מזהה ליד', 'שאלון', 'ניסיון במכירות', 'לפחות שנה'], ['x', 'דנה', 'e', ''], ['x', 'אחר', 'zzz', '']];
+  const writes = [];
+  const sheets = async (o) => { if (o.method === 'POST') { writes.push(...o.body.data); return { body: {} }; } return { body: { values: grid } }; };
+  let m = await S.sheetSync({ sheets, id: 'S', tab: 'לידים' });
+  assert.strictEqual(m.marked, 1, 'only e is kept and in the sheet');
+  assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'לידים'!D2", '⏳ ממתין לתשובות'], ["'לידים'!E2", ''], ["'לידים'!F2", '']]);
+  writes.length = 0; m = await S.sheetSync({ sheets, id: 'S', tab: 'לידים' }); assert.strictEqual(writes.length, 0, 'nothing changed');
+  await S.reply({ phone: '0506666666', text: '1' }, { deps }); writes.length = 0;
+  await S.sheetSync({ sheets, id: 'S', tab: 'לידים' }); assert.deepStrictEqual(writes.map((w) => w.values[0][0]), ['⏳ ממתין לתשובות', 'כן, בתחום התקשורת', ''], 'an answer is written');
+
   // the same phone never gets a second opening, even after its conversation was forgotten
   process.env.SCREEN_MAX_PER_DAY = '40'; out = [];
   await S.startNew([lead('a2', '0502222222', mon + 500)], { now: mon + 400000, deps }); assert.strictEqual(out.length, 0);

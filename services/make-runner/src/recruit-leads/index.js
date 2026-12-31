@@ -122,6 +122,7 @@ async function run({ dry = true, now = Date.now(), deps = {} } = {}) {
         const list = leads.map(({ lead: l, questions }) => ({ id: l.id, at: l.created_time, ...parse(l, questions) }));
         const s = await (deps.screen || screen).startNew(list, { now, handled }); const w = await (deps.screen || screen).sweep({ now });
         res.screen = { ...s, ...w };
+        if (sheetOn()) { const m = await (deps.screen || screen).sheetSync({ sheets: deps.sheets || require('../google').sheets, id: sheet.SHEET(), tab: sheet.TAB() }); if (m.marked) res.screen.marked = m.marked; }
       } catch (e) { res.screenError = String(e.message || e).slice(0, 200); }
     }
     if (!dry) {
@@ -157,7 +158,7 @@ function start(log = (o) => console.log(JSON.stringify(o))) {
   const tick = () => {
     if (mode() === 'off' || !configured() || busy) return;
     run({ dry: mode() === 'dry' })
-      .then((r) => { const st = state(); if (st.errors) { st.errors = 0; store.save(STATE, st); } if (r.pending || r.added || r.meta || r.sheetError || r.screenError || (r.screen && (r.screen.started || r.screen.late || r.screen.error))) log({ ev: 'recruit_leads', ...r }); })
+      .then((r) => { const st = state(); if (st.errors) { st.errors = 0; store.save(STATE, st); } if (r.pending || r.added || r.meta || r.sheetError || r.screenError || (r.screen && (r.screen.started || r.screen.late || r.screen.error || r.screen.marked))) log({ ev: 'recruit_leads', ...r }); })
       .catch((e) => { log({ ev: 'recruit_leads_err', err: String(e.message || e).slice(0, 200) }); return onError(e).catch(() => {}); });
   };
   timer = setInterval(tick, EVERY()); setTimeout(tick, 20000);
