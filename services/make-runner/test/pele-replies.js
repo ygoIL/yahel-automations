@@ -26,6 +26,9 @@ assert.strictEqual(k('לא רלוונטי לעכשיו, הלקוחה תעדכן'
 assert.strictEqual(k('ביקשה מהנציג ב 18 להעביר למשמרת ערב').kind, 'scheduled');
 assert.strictEqual(k('לטיפולך').kind, 'forward');
 assert.strictEqual(k('תנסי שוב בבקשה').kind, 'forward');
+assert.strictEqual(C.replyPart('4 הופעלו , האחרון לא ענה . מחר אתקשר שי ויזגן | צוות שת"פים | 050'), '4 הופעלו , האחרון לא ענה . מחר אתקשר');
+assert.strictEqual(k('לטיפולך רועי טיב | אחראי משמרת').kind, 'forward');
+assert.strictEqual(k('בוצע שי ויזגן | צוות').kind, 'done');
 // 9944122 keeps only pure no-answer
 assert.ok(C.forNoAnswerScenario('אין מענה'));
 assert.ok(!C.forNoAnswerScenario('4 הופעלו , האחרון לא ענה . מחר אתקשר'));

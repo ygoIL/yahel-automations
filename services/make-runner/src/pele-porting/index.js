@@ -103,7 +103,7 @@ async function readMail(since, maxPages = 15) {
 }
 
 // ---- deciding what a reply means for this customer ----
-function decide(c, row, now) {
+function decide(c, row, now, at = now) {
   const O = row ? row.qty : 0; const N = row ? row.ported : 0;
   let newN = null;
   if (c.kind === 'done') newN = O || null;
@@ -118,8 +118,9 @@ function decide(c, row, now) {
   // follow-up: when Pelephone named a time use it, else next work day 10:00 (notnow: 2 work days)
   let follow = null;
   if (!allDone && c.kind !== 'forward' && c.kind !== 'noanswer') {
-    const named = c.follows ? W.parse(c.text, now) : null;
+    const named = c.follows ? W.parse(c.text, at) : null;
     let t = named ? named.t + (c.kind === 'scheduled' || c.kind === 'partial' ? 60 * 60e3 : 0) : (c.kind === 'notnow' ? W.nextWorkDay(now, 10, 0, 2) : W.nextWorkDay(now, 10, 0, 1));
+    if (t < now + 30 * 60e3) t = now + 2 * 3600e3; // the named time already passed (an older answer): check soon
     t = W.toWindow(t, { allowFriday: true });
     follow = { t, text: W.text(t, now), named: !!named, namedT: named ? named.t : null, pelephoneCalls: c.follows && /אתקשר|נתקשר|אחזור|נחזור|יחזרו|נקבע|קבענו|חזרה|משמרת|להעביר/.test(c.text) };
   }
@@ -209,7 +210,9 @@ async function run({ dry = false, since, notify = true, reprocess = false, now =
     if (!dry) seen[m.id] = new Date(now).toISOString();
     if (c.kind === 'forward' || c.kind === 'noanswer') { item.skip = c.kind === 'noanswer' ? 'scenario 9944122' : 'forward'; continue; }
     const row = rowFor(rows, m.cust); const req = reqFor(reqs, m.cust);
-    const d = decide(c, row, now);
+    const d = decide(c, row, now, new Date(m.at).getTime());
+    // several answers on one customer in this batch: only the newest one is sent to the rep (the older ones are recorded)
+    const newer = todo.some((x) => x !== m && x.cust === m.cust && String(x.at) > String(m.at) && !['forward', 'noanswer'].includes(C.classify(x.preview).kind));
     item.row = row ? row.tab + '!' + row.row : null; item.newN = d.newN; item.allDone = d.allDone; item.follow = d.follow && d.follow.text;
     last.records[m.cust] = { at: m.at, text: c.text.slice(0, 300), kind: d.allDone ? 'done' : c.kind, calls: !!(d.follow && d.follow.pelephoneCalls) };
     if (row) {
@@ -226,6 +229,7 @@ async function run({ dry = false, since, notify = true, reprocess = false, now =
     if (d.follow) {
       follows.records[m.cust] = { custNum: m.cust, due: new Date(d.follow.t).toISOString(), dueText: d.follow.text, src: 'pelephone', reason: (d.follow.pelephoneCalls ? 'פלאפון אמרו שיחזרו ללקוח' : c.kind === 'notnow' ? 'הלקוח אמר לפלאפון שזה לא מתאים לו עכשיו' : 'פלאפון ענו') + ': "' + c.text.slice(0, 120) + '"', repWa, repName, name: (row && row.name) || (req && req.custName) || '', phone: (row && row.phone ? '0' + row.phone : '') || (req && req.phone) || '', createdAt: new Date(now).toISOString() };
     } else if (d.allDone) delete follows.records[m.cust];
+    if (newer) { item.skip = 'newer answer in this run'; continue; }
     if (notify && !dry) { try { await (deps.sendWa || sendWa)(repWa, msg); item.sent = true; } catch (e) { item.error = String(e.message || e).slice(0, 200); res.errors.push(item.error); } }
     else item.msg = msg;
   }
