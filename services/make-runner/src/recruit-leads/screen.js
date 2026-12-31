@@ -186,7 +186,7 @@ async function poll({ now = Date.now(), deps = realDeps } = {}) {
     out.checked++;
     Q.forEach((q, i) => { const v = f['rc_' + q.key]; if (!v || c.answers[q.key] != null) return; const n = pick(i, v); if (n == null) c.raw[q.key] = v.slice(0, 120); else c.answers[q.key] = n; });
     c.step = Q.filter((q) => c.answers[q.key] != null || c.raw[q.key]).length;
-    const how = /^stop/i.test(f.rc_done || '') ? 'stopped' : (f.rc_done === '1' || c.step === Q.length) ? 'finished' : null;
+    const how = (/^stop/i.test(f.rc_done || '') || Q.some((q) => STOP.test(f['rc_' + q.key] || ''))) ? 'stopped' : (f.rc_done === '1' || c.step === Q.length) ? 'finished' : null;
     if (!how) { store.save(STATE, st); continue; }
     c.done = how; c.doneAt = new Date(now).toISOString(); store.save(STATE, st); out[how]++;
     await tell(st, deps, TO(), summary(c, { stopped: how === 'stopped' }));

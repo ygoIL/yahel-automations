@@ -12,7 +12,7 @@ const R = require('../src/recruit-leads/reject');
   const mc = async (m, p, b) => { calls.push([p, b]); if (p.endsWith('createSubscriber')) return { id: 77 }; return {}; };
   let r = await Y.send('invite', '0501111111', 'דנה כהן', { recruit_when: 'מחר בשעה 11:00' }, { mc, find: async () => null });
   assert.deepStrictEqual(r, { ok: true, sid: 77 });
-  assert.deepStrictEqual(calls.filter((c) => c[0].endsWith('ByName')).map((c) => [c[1].field_name, c[1].field_value]), [['interview_candidate', 'דנה'], ['recruit_when', 'מחר בשעה 11:00']]);
+  assert.deepStrictEqual(calls.filter((c) => c[0].endsWith('setCustomFieldByName')).map((c) => [c[1].field_name, c[1].field_value]), [['interview_candidate', 'דנה'], ['recruit_when', 'מחר בשעה 11:00']]);
   assert.deepStrictEqual(calls.at(-1), ['/fb/sending/sendFlow', { subscriber_id: 77, flow_ns: 'flowI' }]);
   assert.strictEqual((await Y.send('invite', '123', 'x', {}, { mc })).error, 'phone');
 
@@ -41,4 +41,20 @@ const R = require('../src/recruit-leads/reject');
   const ys = []; r = await R.run({ sheets, id: 'S', tab: 't', now: Date.parse('2027-01-03T15:05:00Z'), deps: { channel: () => 'yes', gapMs: 0, yesSend: async (k, p, n) => { ys.push([k, p, n]); return { ok: true }; }, lineUp: async () => false } });
   assert.deepStrictEqual(ys, [['reject', '0501111111', 'דנה']]); assert.strictEqual(r.sent, 1);
   console.log('recruit-yes: ok');
+})().catch((e) => { console.error(e); process.exit(1); });
+
+// tag + STOP typed as an answer
+(async () => {
+  const assert = require('assert');
+  const Y = require('../src/recruit-leads/yes');
+  process.env.RECRUIT_SCREEN_FLOW_NS = process.env.RECRUIT_SCREEN_FLOW_NS || 'ns_test';
+  const calls = [];
+  const r = await Y.send('screen', '0501234567', 'דנה כהן', {}, { find: async () => 77, mc: async (m, path, body) => { calls.push([path, body]); return {}; } });
+  assert.ok(r.ok, JSON.stringify(r));
+  const tag = calls.find((c) => c[0] === '/fb/subscriber/addTagByName');
+  assert.ok(tag && tag[1].tag_name === 'מועמד גיוס יהל', 'tags the candidate');
+  assert.ok(calls.findIndex((c) => c[0] === '/fb/subscriber/addTagByName') < calls.findIndex((c) => c[0] === '/fb/sending/sendFlow'), 'tag before the flow');
+  const r2 = await Y.send('screen', '0501234567', 'דנה', {}, { find: async () => 77, mc: async (m, path) => { if (path.includes('addTag')) throw new Error('Tag not found'); return {}; } });
+  assert.ok(r2.ok, 'a tag error does not block the message');
+  console.log('recruit-yes tag ok');
 })().catch((e) => { console.error(e); process.exit(1); });
