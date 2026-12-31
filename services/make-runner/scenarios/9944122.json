@@ -464,8 +464,9 @@
         },
         "mapper": {
          "limit": "1",
-         "cFieldId": 14028645,
-         "cFieldValue": "{{10.result.wa}}"
+         "cFieldId": "",
+         "cFieldValue": "{{10.result.wa}}",
+         "alsoByPhone": "true"
         },
         "module": "manychat:FindSubscriberByCustomField",
         "version": 1,
@@ -476,8 +477,9 @@
          }
         },
         "parameters": {
-         "__IMTCONN__": 13316809
-        }
+         "__IMTCONN__": "pele"
+        },
+        "emptyAsBundle": true
        },
        {
         "id": 29,
@@ -533,13 +535,13 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
+             "__IMTCONN__": "pele"
             }
            },
            {
             "id": 22,
             "mapper": {
-             "flowName": "content20261005113116_816896",
+             "flowName": "content20261231130858_472998",
              "subscriberId": "{{20.id}}"
             },
             "module": "manychat:SendFlow",
@@ -564,7 +566,7 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
+             "__IMTCONN__": "pele"
             }
            }
           ]
@@ -586,14 +588,14 @@
             },
             "mapper": {
              "email": "",
-             "phone": "{{10.result.wa}}",
+             "phone": "+{{10.result.wa}}",
              "gender": "",
              "lastName": "",
              "firstName": "{{10.result.name}}",
              "hasOptInSms": true,
              "consentPhrase": "true",
              "hasOptInEmail": true,
-             "whatsAppPhone": "{{10.result.wa}}"
+             "whatsAppPhone": "+{{10.result.wa}}"
             },
             "module": "manychat:CreateSubscriber",
             "onerror": [
@@ -617,7 +619,7 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
+             "__IMTCONN__": "pele"
             }
            },
            {
@@ -645,7 +647,7 @@
                "field_name": "טלפון נציג פלאפון"
               }
              ],
-             "subscriberId": "{{24.data.id}}"
+             "subscriberId": "{{24.id}}"
             },
             "module": "manychat:PerformAction",
             "version": 1,
@@ -656,14 +658,21 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
-            }
+             "__IMTCONN__": "pele"
+            },
+            "onerror": [
+             {
+              "id": 906,
+              "module": "builtin:Ignore",
+              "version": 1
+             }
+            ]
            },
            {
             "id": 27,
             "mapper": {
-             "flowName": "content20261005113116_816896",
-             "subscriberId": "{{24.data.id}}"
+             "flowName": "content20261231130858_472998",
+             "subscriberId": "{{24.id}}"
             },
             "module": "manychat:SendFlow",
             "onerror": [
@@ -687,7 +696,7 @@
              }
             },
             "parameters": {
-             "__IMTCONN__": 13316809
+             "__IMTCONN__": "pele"
             }
            }
           ]

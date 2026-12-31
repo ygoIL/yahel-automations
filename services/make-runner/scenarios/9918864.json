@@ -225,7 +225,7 @@
      "shareCookies": false,
      "parseResponse": true,
      "allowRedirects": true,
-     "stopOnHttpError": true,
+     "stopOnHttpError": false,
      "bodyDataStructure": 656096,
      "dataStructureBodyContent": {
       "chatId": "{{3.result.repWa}}@c.us",

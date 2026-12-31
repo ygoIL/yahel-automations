@@ -1,0 +1,191 @@
+{
+ "id": 9990001,
+ "name": "Claude - פלאפון: שליחת הודעת סימים לרשימה (מהמספר של פלאפון, ידני)",
+ "scheduling": {
+  "type": "on-demand"
+ },
+ "blueprint": {
+  "flow": [
+   {
+    "id": 1,
+    "module": "builtin:BasicFeeder",
+    "version": 1,
+    "mapper": {
+     "array": "{{var.input.items}}"
+    },
+    "parameters": {}
+   },
+   {
+    "id": 2,
+    "module": "manychat:FindSubscriberByCustomField",
+    "version": 1,
+    "parameters": {
+     "__IMTCONN__": "pele"
+    },
+    "mapper": {
+     "limit": "1",
+     "cFieldId": "",
+     "cFieldValue": "{{1.wa}}",
+     "alsoByPhone": "true"
+    }
+   },
+   {
+    "id": 3,
+    "module": "builtin:BasicRouter",
+    "version": 1,
+    "mapper": null,
+    "routes": [
+     {
+      "flow": [
+       {
+        "id": 4,
+        "module": "manychat:PerformAction",
+        "version": 1,
+        "parameters": {
+         "__IMTCONN__": "pele"
+        },
+        "filter": {
+         "name": "קיים",
+         "conditions": [
+          [
+           {
+            "a": "{{2.id}}",
+            "o": "exist"
+           }
+          ]
+         ]
+        },
+        "mapper": {
+         "actions": [
+          {
+           "value": "{{1.first}}",
+           "action": "set_field_value",
+           "field_name": "שם לקוח"
+          },
+          {
+           "value": "{{1.name}}",
+           "action": "set_field_value",
+           "field_name": "לקוח פלאפון"
+          },
+          {
+           "value": "{{1.repFirst}}",
+           "action": "set_field_value",
+           "field_name": "נציג פלאפון"
+          },
+          {
+           "value": "{{1.repWa}}",
+           "action": "set_field_value",
+           "field_name": "טלפון נציג פלאפון"
+          },
+          {
+           "value": "",
+           "action": "unset_field_value",
+           "field_name": "זמן חזרה פלאפון"
+          }
+         ],
+         "subscriberId": "{{2.id}}"
+        }
+       },
+       {
+        "id": 5,
+        "module": "manychat:SendFlow",
+        "version": 1,
+        "parameters": {
+         "__IMTCONN__": "pele"
+        },
+        "mapper": {
+         "flowName": "content20261231130858_472998",
+         "subscriberId": "{{2.id}}"
+        }
+       }
+      ]
+     },
+     {
+      "flow": [
+       {
+        "id": 6,
+        "module": "manychat:CreateSubscriber",
+        "version": 1,
+        "parameters": {
+         "__IMTCONN__": "pele"
+        },
+        "filter": {
+         "name": "חדש",
+         "conditions": [
+          [
+           {
+            "a": "{{2.id}}",
+            "o": "notexist"
+           }
+          ]
+         ]
+        },
+        "mapper": {
+         "email": "",
+         "phone": "+{{1.wa}}",
+         "gender": "",
+         "lastName": "",
+         "firstName": "{{1.first}}",
+         "hasOptInSms": true,
+         "consentPhrase": "true",
+         "hasOptInEmail": true,
+         "whatsAppPhone": "+{{1.wa}}"
+        }
+       },
+       {
+        "id": 7,
+        "module": "manychat:PerformAction",
+        "version": 1,
+        "parameters": {
+         "__IMTCONN__": "pele"
+        },
+        "mapper": {
+         "actions": [
+          {
+           "value": "{{1.first}}",
+           "action": "set_field_value",
+           "field_name": "שם לקוח"
+          },
+          {
+           "value": "{{1.name}}",
+           "action": "set_field_value",
+           "field_name": "לקוח פלאפון"
+          },
+          {
+           "value": "{{1.repFirst}}",
+           "action": "set_field_value",
+           "field_name": "נציג פלאפון"
+          },
+          {
+           "value": "{{1.repWa}}",
+           "action": "set_field_value",
+           "field_name": "טלפון נציג פלאפון"
+          },
+          {
+           "value": "",
+           "action": "unset_field_value",
+           "field_name": "זמן חזרה פלאפון"
+          }
+         ],
+         "subscriberId": "{{6.id}}"
+        }
+       },
+       {
+        "id": 8,
+        "module": "manychat:SendFlow",
+        "version": 1,
+        "parameters": {
+         "__IMTCONN__": "pele"
+        },
+        "mapper": {
+         "flowName": "content20261231130858_472998",
+         "subscriberId": "{{6.id}}"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
