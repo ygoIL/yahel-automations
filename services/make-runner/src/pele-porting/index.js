@@ -27,7 +27,7 @@ const LAST_DS = 9944900; // last Pelephone answer per customer number (local), r
 const SEEN = 'jobs/pele-replies-seen';
 const LOG = 'jobs/pele-replies-runs';
 const GATEWAY = 'https://wa-gateway-production-3ddb70bf.up.railway.app';
-const FALLBACK = '972544604246'; // סטיב, when the rep's phone is unknown
+const FALLBACK = '972543282782'; // נופר בן אבו (porting manager since 31/12/2026, was סטיב), when the rep's phone is unknown
 const SCHEDULE = { type: 'indefinitely', interval: 600, restrict: [{ days: [0, 1, 2, 3, 4], time: ['08:00', '20:00'] }, { days: [5], time: ['08:00', '14:00'] }] };
 const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
 const ALIAS = { 'אוסי': 'אוסי גיאן', 'עמית אראל': 'עמית הראל', 'אופק פ': 'אופק' };
@@ -220,7 +220,7 @@ async function run({ dry = false, since, notify = true, reprocess = false, now =
       sheet.push(...sheetData(row, { newN: d.newN, allDone: d.allDone, answer: W.stamp(m.at) + ' ' + c.text.slice(0, 200), followText: d.follow ? W.stamp(d.follow.t) + (d.follow.pelephoneCalls ? ' (פלאפון יחזרו ללקוח)' : ' (תזכורת לנציג)') : (d.allDone ? '' : prev) }));
       if (d.newN !== null) { row.ported = d.newN; if (d.allDone) row.status = 'בוצע'; }
     }
-    // who gets it: the rep that asked (data store) → rep of the row (יעדים) → סטיב
+    // who gets it: the rep that asked (data store) → rep of the row (יעדים) → נופר
     let repWa = digits(req && req.repWa); let repName = norm(req && req.repName);
     if (!/^9725\d{8}$/.test(repWa) && row) { const r = findRep(reps, row.rep); if (r) { repWa = r.wa; repName = r.name; } else repName = row.rep; }
     let msg = repMessage({ c, row, d, req, cust: m.cust, at: m.at, now });
