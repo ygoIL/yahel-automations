@@ -12,6 +12,7 @@ const sheet = require('./sheet');
 const screen = require('./screen');
 const reject = require('./reject');
 const invite = require('./invite');
+const startRemind = require('./start-remind');
 
 const E = process.env;
 const STATE = 'jobs/recruit-leads';
@@ -183,9 +184,19 @@ function start(log = (o) => console.log(JSON.stringify(o))) {
       .catch((e) => log({ ev: 'recruit_invite_err', err: String(e.message || e).slice(0, 200) }))
       .finally(() => { inviting = false; });
   };
-  setInterval(() => { rtick(); itick(); }, 60000);
+  // start-date reminders to the managers (start-remind.js)
+  let reminding = false;
+  const stick = () => {
+    if (reminding || startRemind.mode() === 'off' || !sheetOn() || !E.GATEWAY_KEY) return;
+    reminding = true;
+    startRemind.run({ sheets: require('../google').sheets, id: sheet.SHEET(), tab: sheet.TAB(), dry: startRemind.mode() === 'dry' })
+      .then((r) => { if (r.sent || r.failed || !['done', 'not-due'].includes(r.status)) log({ ev: 'recruit_start', ...r }); })
+      .catch((e) => log({ ev: 'recruit_start_err', err: String(e.message || e).slice(0, 200) }))
+      .finally(() => { reminding = false; });
+  };
+  setInterval(() => { rtick(); itick(); stick(); }, 60000);
   timer = setInterval(tick, EVERY()); setTimeout(tick, 20000);
 }
-const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, forms: FORMS(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, sheet: st.sheet || (sheetOn() ? null : 'off'), lastOk: st.lastOk || null, last: st.last || null, screen: screen.status(), reject: reject.status(), invite: invite.status() }; };
+const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, forms: FORMS(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, sheet: st.sheet || (sheetOn() ? null : 'off'), lastOk: st.lastOk || null, last: st.last || null, screen: screen.status(), reject: reject.status(), invite: invite.status(), start: startRemind.status() }; };
 
 module.exports = { run, start, status, test, message, onError, fetchLeads, parse };
