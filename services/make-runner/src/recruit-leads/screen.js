@@ -192,11 +192,11 @@ async function resendCC({ deps = realDeps } = {}) {
 }
 
 // ---- the managers' leads sheet (owner 31/12/2026: "קובץ מועמדים" Tali follows) ----
-// Column שאלון gets the questionnaire state and one column per question gets the answer, on the row of the lead id.
+// Column שאלון gets the questionnaire result (ממתין / מתאים / לא מתאים / לא השלים) on the row of the lead id.
 // Columns are found by their header (missing header = not written); only cells whose value changed are written.
 const SHEET_COL = 'שאלון';
-const mark = (c) => !c.done ? '⏳ ממתין לתשובות' : c.done === 'finished' ? (good(c) ? '✅ מתאים לראיון' : '⚠️ פחות מתאים') : c.done === 'timeout' ? '⌛ לא השלים' : '⛔ לא רלוונטי';
-const cellsOf = (c) => ({ [SHEET_COL]: mark(c), ...Object.fromEntries(Q.map((q) => [q.label, c.answers[q.key] == null ? (c.raw[q.key] || '') : q.opts[c.answers[q.key]]])) });
+const mark = (c) => !c.done ? 'ממתין' : c.done === 'timeout' ? 'לא השלים' : c.done === 'finished' && good(c) ? 'מתאים' : 'לא מתאים'; // owner 31/12: just this, no answers (green / yellow in the sheet)
+const cellsOf = (c) => ({ [SHEET_COL]: mark(c) });
 const colA1 = (i) => { let s = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + ((i - 1) % 26)) + s; return s; };
 async function sheetSync({ sheets, id, tab } = {}) {
   const st = state(); const todo = Object.values(st.c).filter((c) => c.lead && c.lead !== 'test' && c.sheet !== JSON.stringify(cellsOf(c)));
