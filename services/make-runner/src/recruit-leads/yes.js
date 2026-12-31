@@ -14,6 +14,7 @@ const E = process.env;
 const YES = ACCOUNTS.yes;
 const channel = () => (E.RECRUIT_CHANNEL || 'yes').toLowerCase();
 const FLOW = { screen: () => E.RECRUIT_SCREEN_FLOW_NS || '', invite: () => E.RECRUIT_INVITE_FLOW_NS || '', reject: () => E.RECRUIT_REJECT_FLOW_NS || '' };
+const TAG = () => (E.RECRUIT_TAG == null ? 'מועמד גיוס יהל' : E.RECRUIT_TAG); // tag on every candidate contact (empty = none)
 const NAME = 'interview_candidate', WHEN = 'recruit_when';
 const ANSWERS = ['rc_exp', 'rc_fit', 'rc_drive', 'rc_year', 'rc_done'];
 const to972 = (p) => { const d = String(p || '').replace(/\D/g, '').replace(/^0/, '972'); return /^9725\d{8}$/.test(d) ? d : ''; };
@@ -38,6 +39,7 @@ async function send(kind, phone, name, fields = {}, deps = {}) {
     const sid = await subscriber(p, name, deps);
     const all = { [NAME]: first(name) || '👋', ...fields };
     for (const [k, v] of Object.entries(all)) await call('POST', '/fb/subscriber/setCustomFieldByName', { subscriber_id: sid, field_name: k, field_value: String(v) }, undefined, YES);
+    if (TAG()) try { await call('POST', '/fb/subscriber/addTagByName', { subscriber_id: sid, tag_name: TAG() }, undefined, YES); } catch { /* the tag is a nicety, never block the message */ } // the Default Reply explains "this is יהל תקשורת" to tagged contacts
     await call('POST', '/fb/sending/sendFlow', { subscriber_id: sid, flow_ns: ns }, undefined, YES);
     return { ok: true, sid };
   } catch (e) { return { ok: false, error: String(e.message || e).slice(0, 300) }; }
