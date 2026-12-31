@@ -10,6 +10,7 @@
 const store = require('../store');
 const sheet = require('./sheet');
 const screen = require('./screen');
+const reject = require('./reject');
 
 const E = process.env;
 const STATE = 'jobs/recruit-leads';
@@ -161,8 +162,19 @@ function start(log = (o) => console.log(JSON.stringify(o))) {
       .then((r) => { const st = state(); if (st.errors) { st.errors = 0; store.save(STATE, st); } if (r.pending || r.added || r.meta || r.sheetError || r.screenError || (r.screen && (r.screen.started || r.screen.late || r.screen.error || r.screen.marked))) log({ ev: 'recruit_leads', ...r }); })
       .catch((e) => { log({ ev: 'recruit_leads_err', err: String(e.message || e).slice(0, 200) }); return onError(e).catch(() => {}); });
   };
+  // "לא התקבל" messages (reject.js): checked every minute, runs once a day at 17:00; separate from the leads run
+  let rejecting = false;
+  const rtick = () => {
+    if (rejecting || reject.mode() === 'off' || !sheetOn() || !E.GATEWAY_KEY) return;
+    rejecting = true;
+    reject.run({ sheets: require('../google').sheets, id: sheet.SHEET(), tab: sheet.TAB(), dry: reject.mode() === 'dry' })
+      .then((r) => { if (r.status !== 'not-due') log({ ev: 'recruit_reject', ...r }); })
+      .catch((e) => log({ ev: 'recruit_reject_err', err: String(e.message || e).slice(0, 200) }))
+      .finally(() => { rejecting = false; });
+  };
+  setInterval(rtick, 60000);
   timer = setInterval(tick, EVERY()); setTimeout(tick, 20000);
 }
-const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, forms: FORMS(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, sheet: st.sheet || (sheetOn() ? null : 'off'), lastOk: st.lastOk || null, last: st.last || null, screen: screen.status() }; };
+const status = () => { const st = state(); return { mode: mode(), configured: configured(), hasToken: !!E.FB_LEADS_TOKEN, forms: FORMS(), phones: PHONES().map((p) => '…' + p.slice(-4)), everyMin: EVERY() / 60000, notified: Object.keys(st.done).length, sheet: st.sheet || (sheetOn() ? null : 'off'), lastOk: st.lastOk || null, last: st.last || null, screen: screen.status(), reject: reject.status() }; };
 
 module.exports = { run, start, status, test, message, onError, fetchLeads, parse };
