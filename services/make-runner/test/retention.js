@@ -31,6 +31,7 @@ const sheetsRoutes = () => {
   route(/values\/'שימורים לטלי'!A1:P3000/, () => [200, { values: tab }]);
   route(/values\/'(דצמבר|נובמבר) 2026'!A1:Z1500/, (u) => { const v = []; v[0] = Array(25).fill(''); v[0][24] = 'תיעוד yes (מהדוח היומי)'; v[285] = Array(25).fill(''); v[285][6] = '3108064'; v[285][3] = '054-7711786'; v[285][24] = '🔴 ביטול לבקשת לקוח – מחיר || yes 12/12'; v[0][18] = 'הערות'; v[285][18] = 'לקוח ביקש לבטל, יקר לו'; v[0][10] = 'מה נמכר?'; v[285][10] = 'טריפל 1000'; v[0][22] = 'הסבר נציג (למה ביטל / נפל)';
     if (/דצמבר/.test(u)) { v[299] = Array(25).fill(''); v[299][2] = 'נציג הסביר'; v[299][3] = '050-9999999'; v[299][6] = '3200001'; v[299][7] = 'שרון'; v[299][22] = 'הלקוח התחרט (נציג 12/12)'; } return [200, { values: v }]; });
+  route(/spreadsheets\/[^/]+\?ranges=/, () => [200, { sheets: [{ data: [{ startRow: 0, rowData: Array.from({ length: 300 }, (_, i) => (i === 285 || i === 299 ? { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] } : {})) }] }] }]);
   route(/לוג שיקופים/, () => [200, { values: [['01/12/2026 10:00', 'אגם', '972547711786', 'x', '12:30', 'קמפיין', 'סגר אינטרנט 2500 + טלוויזיה']] }]);
   route(/values:batchUpdate/, (u, b) => { writes.push(...b.data); return [200, {}]; });
 };
@@ -155,7 +156,7 @@ const sheetsRoutes = () => {
   route(/values:batchUpdate/, (u, b) => { writes.push(...b.data); return [200, {}]; });
   const mk = await R.markFallen({ now: new Date('2026-12-17T08:00:00Z') });
   assert.strictEqual(mk.marked, 1, JSON.stringify(writes)); // owner 31/12/2026: 'לקוח ביטל' in 'הערות' alone marks nobody
-  assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'דצמבר 2026'!W2", '⏳ 17/12 | ישיר לטלי']]);
+  assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'דצמבר 2026'!W5", ''], ["'דצמבר 2026'!W2", '⏳ 17/12 | ישיר לטלי']] /* W5 was marked and is not red: the mark goes, the customer stays with the rep */);
   writes = []; assert.strictEqual((await R.markFallen({ dry: true, now: new Date('2026-12-17T08:00:00Z') })).marked, 1); assert.strictEqual(writes.length, 0);
 
   // the month tabs are sorted by the back office: a customer is found by customer number / phone, columns by header (owner 17/12/2026)
@@ -174,6 +175,8 @@ const sheetsRoutes = () => {
   D12.push(dl('אדום', '050-1000001', 'יום שישי 18 דצמבר 2026', '4000001'), dl('יעקב זמל', '050-6566023', 'יום שישי 18 דצמבר 2026', '3111377'),
     dl('עבר', '050-1000003', 'יום שני 7 דצמבר 2026', '4000003'), dl('בוטל', '050-1000004', 'יום שישי 18 דצמבר 2026', '4000004', 'לקוח ביטל'),
     dl('נפל yes', '050-1000005', 'יום שישי 18 דצמבר 2026', '4000005', '', '🔴 נפל 15/12 – צנרת'), dl('בטיפול', '050-1000006', 'יום שישי 18 דצמבר 2026', '4000006'));
+  route(/values\/'נובמבר 2026'!A1:Z1500/, () => { throw new Error('Google API 400: Unable to parse range'); }); // a month whose tab is not there does not stop the exit
+  D12[3][10] = '➡️ הועבר לטלי 7/12 – לקמפיין שימורים, הלקוח כבר לא של הנציג';
   route(/values\/'דצמבר 2026'!A1:Z1500/, () => [200, { values: D12 }]);
   route(/spreadsheets\/[^/]+\?ranges=/, () => [200, { sheets: [{ data: [{ startRow: 0, rowData: [{}, { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] }] }] }] }]);
   route(/values:batchUpdate/, (u, b) => { writes.push(...b.data); return [200, {}]; });
@@ -182,9 +185,12 @@ const sheetsRoutes = () => {
   const T2 = [HEAD, tr('אדום', '050-1000001', '4000001'), tr('יעקב זמל', '050-6566023', '3111377'), tr('עבר', '050-1000003', '4000003'), tr('בוטל', '050-1000004', '4000004'), tr('נפל yes', '050-1000005', '4000005'), tr('בטיפול', '050-1000006', '4000006', 'בטיפול')];
   const pk = { ["'דצמבר 2026'!W107"]: { leadId: 'LZ7', phone: '0506566023' } };
   const rv = await R.dropRevalid(T2, pk, { now: new Date('2026-12-17T08:00:00Z') });
-  assert.deepStrictEqual(rv.list.map((x) => x.name), ['יעקב זמל', 'בוטל'], JSON.stringify(rv));
-  assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'שימורים לטלי'!G3", 'לא רלוונטי'], ["'שימורים לטלי'!H3", 'העסקה חזרה לתקינה 17.12 (התקנה 18/12) – הוצא משימורים אוטומטית'],
-    ["'שימורים לטלי'!G5", 'לא רלוונטי'], ["'שימורים לטלי'!H5", 'העסקה חזרה לתקינה 17.12 (התקנה 18/12) – הוצא משימורים אוטומטית']]); // a word in 'הערות' alone keeps nobody in
+  // owner 31/12/2026: only red keeps a customer in. Installed (past date), a word in 'הערות', a fall in the yes report, already called: all go back to the rep
+  assert.deepStrictEqual(rv.list.map((x) => x.name), ['יעקב זמל', 'עבר', 'בוטל', 'נפל yes', 'בטיפול'], JSON.stringify(rv));
+  const wv = Object.fromEntries(writes.map((w) => [w.range, w.values[0][0]]));
+  assert.ok([3, 4, 5, 6, 7].every((n) => wv["'שימורים לטלי'!G" + n] === 'לא רלוונטי') && !wv["'שימורים לטלי'!G2"], JSON.stringify(wv));
+  assert.strictEqual(wv["'שימורים לטלי'!H3"], 'העסקה חזרה לתקינה 17.12 (התקנה 18/12) – הוצא משימורים אוטומטית');
+  assert.deepStrictEqual([wv["'דצמבר 2026'!K4"], wv["'דצמבר 2026'!K3"]], ['', undefined], 'the text that took the customer from the rep is cleared, only where it was');
   const patch = calls.find((c) => /public\/leads\/LZ7/.test(c.url));
   assert.ok(patch && patch.method === 'PATCH' && /^לא להתקשר/.test(patch.body.note) && patch.body.priority === 0, JSON.stringify(patch));
   assert.strictEqual(pk["'דצמבר 2026'!W107"].revalid, '17.12');
@@ -197,7 +203,10 @@ const sheetsRoutes = () => {
   const nov = [MH, mr('נפל ב-yes', '050-2000005', { sold: 'יום חמישי 5 נובמבר 2026', yes: '🔴 ביטול', expl: 'יקר לו (נציג 20/11)' })];
   route(/values\/'דצמבר 2026'!A1:Z1500/, () => [200, { values: dec }]);
   route(/values\/'נובמבר 2026'!A1:Z1500/, () => [200, { values: nov }]);
-  route(/spreadsheets\/[^/]+\?ranges=/, (u) => [200, { sheets: [{ data: [{ startRow: 0, rowData: /דצמבר/.test(u) ? [{}, { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] }, { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] }] : [] }] }] }]);
+  const RED = { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] };
+  const redRows = (d, n) => (u) => { const on = /דצמבר/.test(u) ? d : n; return [200, { sheets: [{ data: [{ startRow: 0, rowData: Array.from({ length: 8 }, (_, x) => (on.includes(x) ? RED : {})) }] }] }]; };
+  dec.push(mr('נפל רק ב-yes', '050-2000008', { yes: '🔴 נפל 02/12 – ביקש לבטל || yes 02/12/26' })); // white with an old yes note of another deal (איילת, installed 30/12): never in
+  route(/spreadsheets\/[^/]+\?ranges=/, redRows([1, 2, 4], [1, 2]));
   const sr = (name, phone, st = '') => ['2026-12-10 08:00', '', name, phone, 'שרון', 'ההתקנה נפלה (חודש דצמבר 2026)', st, '', '', '', '', '', '', "'דצמבר 2026'", '', 'בקמפיין 10.12'];
   const T3 = [HEAD, sr('אדום בשניהם', '0502000001'), sr('רק בגיליון', '0502000009'), sr('נסגר', '0502000004', 'שומר ✅')];
   const sh = await R.shadowCompare({ now: new Date('2026-12-17T10:00:00Z'), rows: T3 });
@@ -230,13 +239,17 @@ const sheetsRoutes = () => {
   assert.deepStrictEqual([f2.sent, falls.length, fines.length], [0, 0, 0], 'each deal goes once');
   // 050-2000001 is fine again: no longer red, installs on 30/12
   dec[1][4] = '30/12/2026';
-  route(/spreadsheets\/[^/]+\?ranges=/, (u) => [200, { sheets: [{ data: [{ startRow: 0, rowData: /דצמבר/.test(u) ? [{}, {}, { values: [{ effectiveFormat: { backgroundColor: { red: 1, green: 0.2, blue: 0.2 } } }] }] : [] }] }] }]);
+  route(/spreadsheets\/[^/]+\?ranges=/, redRows([2, 4], [1, 2]));
   routes.unshift(routes.pop()); // the new colours first
   const f3 = await R.syncFalls({ now: new Date('2026-12-24T10:00:00Z'), rows: T3 });
   assert.deepStrictEqual([f3.cancelled, fines.map((b) => b.phone)], [1, ['0502000001']], JSON.stringify(f3));
   assert.ok(/העסקה חזרה לתקינה 24.12 \(התקנה 30\/12\)/.test(fines[0].note));
   const f4 = await R.syncFalls({ now: new Date('2026-12-24T11:00:00Z'), rows: T3 });
   assert.deepStrictEqual([f4.cancelled, fines.length, falls.length], [0, 1, 0], 'a cancel goes once');
+  // two deals on one phone: one is fine, the other is red → the customer stays in retention
+  dec.push(mr('עסקה שנייה', '050-2000002')); routes.unshift([/spreadsheets\/[^/]+\?ranges=/, redRows([4, 7], [1, 2])]);
+  const f5 = await R.syncFalls({ now: new Date('2026-12-24T12:00:00Z'), rows: T3 });
+  assert.deepStrictEqual([f5.cancelled, f5.sent], [0, 0], JSON.stringify(f5));
   delete process.env.RETENTION_FALLS;
 
   // owner 21/12/2026: last month's fallen deals are marked too (nine November deals turned red and never went in)
