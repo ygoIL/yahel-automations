@@ -47,9 +47,10 @@ async function send(kind, phone, name, fields = {}, deps = {}) {
 // the questionnaire answers the flow saved on the contact
 async function answers(sid, deps = {}) {
   const info = await (deps.mc || mc)('GET', '/fb/subscriber/getInfo', null, { subscriber_id: sid }, YES);
-  const out = {}; for (const f of (info && info.custom_fields) || []) if (ANSWERS.includes(f.name)) out[f.name] = f.value == null ? '' : String(f.value).trim();
+  const out = {}; for (const f of (info && info.custom_fields) || []) if (ANSWERS.includes(f.name)) out[f.name] = f.value == null || String(f.value).trim() === CLEAR ? '' : String(f.value).trim();
   return out;
 }
-const clearAnswers = () => Object.fromEntries(ANSWERS.map((k) => [k, '']));
+const CLEAR = '-'; // ManyChat rejects an empty field value, so a cleared answer is '-'
+const clearAnswers = () => Object.fromEntries(ANSWERS.map((k) => [k, CLEAR]));
 const status = () => ({ channel: channel(), account: !!YES.key(), flows: Object.fromEntries(Object.entries(FLOW).map(([k, f]) => [k, !!f()])) });
 module.exports = { channel, send, answers, clearAnswers, status, first, to972 };
