@@ -89,10 +89,11 @@ const lead = (id, phone, at, answers = { 'גיל 18 ומעלה': 'כן', 'שעו
   const sheets = async (o) => { if (o.method === 'POST') { writes.push(...o.body.data); return { body: {} }; } return { body: { values: grid } }; };
   let m = await S.sheetSync({ sheets, id: 'S', tab: 'לידים' });
   assert.strictEqual(m.marked, 1, 'only e is kept and in the sheet');
-  assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'לידים'!D2", '⏳ ממתין לתשובות'], ["'לידים'!E2", ''], ["'לידים'!F2", '']]);
+  assert.deepStrictEqual(writes.map((w) => [w.range, w.values[0][0]]), [["'לידים'!D2", 'ממתין']]);
   writes.length = 0; m = await S.sheetSync({ sheets, id: 'S', tab: 'לידים' }); assert.strictEqual(writes.length, 0, 'nothing changed');
   await S.reply({ phone: '0506666666', text: '1' }, { deps }); writes.length = 0;
-  await S.sheetSync({ sheets, id: 'S', tab: 'לידים' }); assert.deepStrictEqual(writes.map((w) => w.values[0][0]), ['⏳ ממתין לתשובות', 'כן, בתחום התקשורת', ''], 'an answer is written');
+  await S.sheetSync({ sheets, id: 'S', tab: 'לידים' }); assert.strictEqual(writes.length, 0, 'still ממתין after one answer'); await S.reply({ phone: '0506666666', text: 'לא רלוונטי' }, { deps });
+  await S.sheetSync({ sheets, id: 'S', tab: 'לידים' }); assert.deepStrictEqual(writes.map((w) => w.values[0][0]), ['לא מתאים']);
 
   // the same phone never gets a second opening, even after its conversation was forgotten
   process.env.SCREEN_MAX_PER_DAY = '40'; out = [];
