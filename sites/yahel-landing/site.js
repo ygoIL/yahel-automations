@@ -47,9 +47,9 @@ var yahelSource = (function () {
   var h = document.getElementById('heroTitle'), p = document.getElementById('heroLead');
   if (!h || !p) return;
   var V = {
-    menahalim: ['המוקד הבא שתבנו', 'יכול להיות שלכם.', 'אתם יודעים לבנות צוות ולהוביל אותו. פותחים מוקד תחת ההרשאות של יהל תקשורת ל-yes, בזק ופלאפון, עם מערכות מוכנות והכשרה מלאה מרחוק. מכל מקום בארץ.', 1],
-    tikshoret: ['אתם סוגרים.', 'המערכות עושות את השאר.', 'yes, בזק ופלאפון תחת גג אחד, ומערכות שמקלידות, עוקבות ומזכירות. עובדים כעצמאים, מהבית ומכל מקום בארץ.', 0],
-    mechirot: ['למכור אתם כבר יודעים.', 'את המוצר נלמד אתכם.', 'מכירות תקשורת כעצמאים, מהבית ומכל מקום בארץ. הכשרה מלאה מרחוק וליווי עד העסקה הראשונה, גם בלי ניסיון בתקשורת.', 2]
+    menahalim: ['המוקד הבא שתבנו', 'יכול להיות שלכם.', 'אתם יודעים לבנות צוות ולהוביל אותו. אפשר לפתוח מוקד תחת ההרשאות של יהל תקשורת, למכור מוצרים של yes, בזק ופלאפון מכל מקום בארץ, ולקבל מערכות מוכנות והכשרה מלאה מרחוק.', 1],
+    tikshoret: ['אתם סוגרים.', 'המערכות עושות את השאר.', 'מוצרים של yes, בזק ופלאפון תחת קורת גג אחת, ומערכות שמקלידות, עוקבות ומזכירות. עובדים כעצמאים, מהבית ומכל מקום בארץ.', 0],
+    mechirot: ['למכור אתם כבר יודעים.', 'את המוצר נלמד אתכם.', 'מוכרים מוצרי תקשורת כעצמאים, מהבית ומכל מקום בארץ, עם הכשרה מלאה מרחוק וליווי עד העסקה הראשונה, גם בלי ניסיון בתקשורת.', 2]
   };
   var v = V[yahelSource.utm_campaign];
   if (!v) return;
@@ -95,7 +95,7 @@ var yahelSource = (function () {
     function thanks() {
       var box = document.createElement('div'); box.className = 'thanks'; box.tabIndex = -1; box.setAttribute('role', 'status');
       var h = document.createElement('h3'); h.textContent = 'קיבלנו, תודה!';
-      var p = document.createElement('p'); p.textContent = 'נחזור אליכם לשיחת היכרות קצרה, בימים א׳–ה׳ בין 09:30 ל-17:30.';
+      var p = document.createElement('p'); p.textContent = 'נחזור אליכם לשיחת היכרות קצרה, בימים א׳–ה׳ בין השעות 09:30 ל-17:30.';
       box.appendChild(h); box.appendChild(p);
       form.replaceChildren(box); box.focus();
     }
@@ -108,8 +108,8 @@ var yahelSource = (function () {
       var okPhone = /^0\d{8,9}$/.test(digits);
       name.setAttribute('aria-invalid', okName ? 'false' : 'true');
       phone.setAttribute('aria-invalid', okPhone ? 'false' : 'true');
-      if (!okName) { say('נא למלא שם מלא.', 'err'); name.focus(); return; }
-      if (!okPhone) { say('נא למלא מספר טלפון תקין.', 'err'); phone.focus(); return; }
+      if (!okName) { say('נא לכתוב שם מלא.', 'err'); name.focus(); return; }
+      if (!okPhone) { say('נא לכתוב מספר טלפון תקין.', 'err'); phone.focus(); return; }
       if (!form.hasAttribute('data-lead')) {
         say('וואטסאפ נפתח עם הפרטים. לחצו שם על "שליחה" כדי להשלים את הפנייה.', 'ok');
         var win = window.open(waUrl(), '_blank');
