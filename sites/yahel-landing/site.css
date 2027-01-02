@@ -169,7 +169,7 @@ html{scroll-behavior:smooth;scroll-padding-top:96px}
 .formmsg{margin:0;font-size:15px;font-weight:500;min-height:1.4em}
 .formmsg.ok{color:#3DDC97}.formmsg.err{color:#FF9B9B}
 .field input[aria-invalid="true"]{border-color:#FF9B9B}
-.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.hp{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media (max-width:860px){
 html{scroll-padding-top:84px}
 html.js .navtoggle{display:inline-flex}
@@ -254,3 +254,27 @@ html.js body .hero{padding-top:138px}
 .yt .logo img{display:block;height:48px;width:auto;transition:transform .45s cubic-bezier(.34,1.56,.64,1),filter .3s}
 @media (hover:hover) and (prefers-reduced-motion:no-preference){.yt .logo:hover img{transform:rotate(-3deg) scale(1.05);filter:drop-shadow(0 0 12px rgba(167,139,250,.6))}}
 @media (max-width:860px){.yt .logo img{height:36px}}
+
+/* טופס לידים: שדה מלכודת לבוטים, קישור בהודעה, הודעת תודה */
+.hp{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.formmsg a{color:#fff;text-decoration:underline}
+.note a{color:#B9A2FF}
+.form .btn:disabled{opacity:.6;cursor:default}
+.thanks{outline:none;padding:28px 0}
+.thanks h3{margin:0 0 10px;font-size:28px;color:#fff}
+.thanks p{margin:0;color:#D5CDEE}
+/* נייד: בעמוד השותפים כפתור הוואטסאפ הצף מכסה טקסט, ויש כבר שני כפתורי וואטסאפ בעמוד */
+@media (max-width:860px){.pg-partners .wafloat{display:none}}
+
+/* קריאות בעמוד השותפים: טקסט קטן גדול יותר, ריווח רגיל בעברית, ניגודיות גבוהה */
+.pg-partners .kicker,.pg-partners .idx,.pg-partners .person small{font-size:15px;letter-spacing:.02em}
+.pg-partners .note{font-size:15px;color:#B9B1D6}
+.pg-partners .lead,.pg-partners .sub,.pg-partners .pane p,.pg-partners .col p{color:#C9C2E3}
+.pg-partners .ghost{color:#8B6CF0}
+.pg-partners .foot{font-size:15px}
+.pg-partners #how .cols{grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:32px}
+@media (max-width:860px){.pg-partners .links a{font-size:15px}}
+.pg-partners .tri{grid-template-columns:repeat(3,1fr)}
+.pg-partners .pane{padding:36px 28px 32px}
+.pg-partners .pane h3{font-size:26px}
+@media (max-width:960px){.pg-partners .tri{grid-template-columns:1fr}}
