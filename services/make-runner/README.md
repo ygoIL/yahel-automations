@@ -83,6 +83,9 @@ The dialer has a "וואטסאפ" panel where a rep sees the customer's messages
 
 `DIALER_WHATSAPP` = `live` (default) / `dry` / `off`; `DIALER_WA_CHANNEL_ID` (default: the channel "מניצ'ט", be6442d4-…). Uses the existing `DIALER_API_KEY` and `MANYCHAT_API_KEY`. Status and the last 30 messages (no text, no numbers): `GET /admin/dialer` → `whatsapp`. Text only, and only inside WhatsApp's 24 hours.
 
+### Customer replies that moved to the dialer (02/12/2026)
+Scenario 10140179 ("תשובה לפולואפ ← הודעה לנציג") is `off`: the customer's reply no longer goes to the rep's private WhatsApp or to the group "טו צ׳אט". The rep sees it in the dialer's "וואטסאפ" panel instead (above). 9924268 no longer calls its hook, so nothing is passed on to Make.
+
 ## סטטוס נציגים – talk-time report (`src/dialer/repstatus.js`)
 Replaces the Mac scheduled task that read ToChat. Sun–Thu at `REPSTATUS_TIMES` (default `12:28,17:28`, Israel time) it builds the reps' talk-time status and sends it on WhatsApp (wa-gateway `/send`):
 
