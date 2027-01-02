@@ -2,7 +2,7 @@
 const assert = require('assert');
 const fs = require('fs'), os = require('os'), path = require('path');
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-'));
-process.env.SCREEN_MODE = 'live'; process.env.SCREEN_TO = '972504445169'; process.env.SCREEN_CC = '';
+process.env.SCREEN_MODE = 'live'; process.env.SCREEN_TO = '972504445169'; process.env.SCREEN_CC = ''; process.env.SCREEN_PER_RUN = '1'; process.env.SCREEN_MAX_PER_DAY = '40';
 const S = require('../src/recruit-leads/screen');
 const store = require('../src/store');
 
@@ -18,9 +18,11 @@ const lead = (id, phone, at, answers = { 'גיל 18 ומעלה': 'כן', 'שעו
   assert.strictEqual(S.pick(1, 'כן'), 0); assert.strictEqual(S.pick(1, 'פחות'), 1); assert.strictEqual(S.pick(3, 'לא בטוחה'), 1); assert.strictEqual(S.pick(3, 'לא'), 2);
   assert.ok(!S.Q[1].text.includes('בזק') && S.Q[1].text.includes('yes ופלאפון'), 'Q2 without Bezeq');
   assert.ok(S.opening('דנה כהן').startsWith('היי דנה, כאן יהל תקשורת'));
-  // windows: Sat never, Fri until 13:00, weekdays 9-20
+  // windows: weekdays 8-21, Fri until 14:00, Saturday only after Shabbat
   assert.ok(S.inWindow(sun10)); assert.ok(!S.inWindow(Date.parse('2027-01-03T19:00:00Z'))); assert.ok(!S.inWindow(Date.parse('2027-01-02T08:00:00Z')));
-  assert.ok(S.inWindow(Date.parse('2027-01-01T09:00:00Z'))); assert.ok(!S.inWindow(Date.parse('2027-01-01T12:00:00Z')));
+  assert.ok(S.inWindow(Date.parse('2027-01-01T09:00:00Z'))); assert.ok(!S.inWindow(Date.parse('2027-01-01T12:00:00Z'))); assert.ok(S.inWindow(Date.parse('2027-01-01T11:30:00Z')));
+  assert.ok(S.inWindow(Date.parse('2027-01-03T18:30:00Z')), 'Sun 20:30'); assert.ok(S.inWindow(Date.parse('2027-01-02T17:00:00Z')), 'Sat 19:00 winter'); assert.ok(!S.inWindow(Date.parse('2027-01-02T14:00:00Z')), 'Shabbat');
+  assert.ok(!S.inWindow(Date.parse('2027-07-03T16:00:00Z')), 'Sat 19:00 summer'); assert.ok(S.inWindow(Date.parse('2027-07-03T18:00:00Z')), 'Sat 21:00 summer');
   assert.ok(!S.formOk({ a: 'כן', b: 'לא' }));
 
   // first live run: leads from before are never messaged
@@ -34,7 +36,7 @@ const lead = (id, phone, at, answers = { 'גיל 18 ומעלה': 'כן', 'שעו
   assert.strictEqual(r.started, 1); assert.strictEqual(out[1].phone, '972502222222');
   r = await S.startNew(leads, { now: sun10 + 365000, deps }); assert.strictEqual(r.started, 0, 'c not relevant, a and b never twice');
   // night: waits
-  const night = Date.parse('2027-01-03T19:30:00Z');
+  const night = Date.parse('2027-01-03T20:30:00Z');
   r = await S.startNew([lead('d', '0505555555', night - 1000)], { now: night, deps }); assert.strictEqual(r.started, 0);
   r = await S.startNew([lead('d', '0505555555', night - 1000)], { now: Date.parse('2027-01-04T07:05:00Z'), deps }); assert.strictEqual(r.started, 1, 'sent in the morning');
 
@@ -76,7 +78,7 @@ const lead = (id, phone, at, answers = { 'גיל 18 ומעלה': 'כן', 'שעו
   assert.strictEqual(Object.keys(store.load('jobs/recruit-screen', {}).c).length, 0);
 
   // daily cap
-  process.env.SCREEN_MAX_PER_DAY = '1'; out = [];
+  process.env.SCREEN_MAX_PER_DAY = '1'; process.env.SCREEN_FORMNO_MODE = 'off'; out = [];
   const mon = Date.parse('2027-01-11T08:00:00Z');
   await S.startNew([lead('e', '0506666666', mon - 1000)], { now: mon, deps });
   await S.startNew([lead('f', '0507777777', mon - 500)], { now: mon + 200000, deps });

@@ -124,8 +124,8 @@ async function run({ dry = true, now = Date.now(), deps = {} } = {}) {
       try {
         const list = leads.map(({ lead: l, questions }) => ({ id: l.id, at: l.created_time, ...parse(l, questions) }));
         const sc = deps.screen || screen;
-        const s = await sc.startNew(list, { now, handled }); const pl = sc.poll ? await sc.poll({ now }) : {}; const w = await sc.sweep({ now });
-        res.screen = { ...s, ...w, ...(pl.finished || pl.stopped || pl.error || pl.resent ? { poll: pl } : {}) };
+        const s = await sc.startNew(list, { now, handled }); const pl = sc.poll ? await sc.poll({ now }) : {}; const rm = sc.remind ? await sc.remind({ now }) : {}; const w = await sc.sweep({ now });
+        res.screen = { ...s, ...w, ...(pl.finished || pl.stopped || pl.error || pl.resent ? { poll: pl } : {}), ...(rm.reminded || rm.error ? { remind: rm } : {}) };
         if (sheetOn()) { const m = await (deps.screen || screen).sheetSync({ sheets: deps.sheets || require('../google').sheets, id: sheet.SHEET(), tab: sheet.TAB() }); if (m.marked) res.screen.marked = m.marked; }
       } catch (e) { res.screenError = String(e.message || e).slice(0, 200); }
     }
@@ -162,7 +162,7 @@ function start(log = (o) => console.log(JSON.stringify(o))) {
   const tick = () => {
     if (mode() === 'off' || !configured() || busy) return;
     run({ dry: mode() === 'dry' })
-      .then((r) => { const st = state(); if (st.errors) { st.errors = 0; store.save(STATE, st); } if (r.pending || r.added || r.meta || r.sheetError || r.screenError || (r.screen && (r.screen.started || r.screen.late || r.screen.error || r.screen.marked || r.screen.poll))) log({ ev: 'recruit_leads', ...r }); })
+      .then((r) => { const st = state(); if (st.errors) { st.errors = 0; store.save(STATE, st); } if (r.pending || r.added || r.meta || r.sheetError || r.screenError || (r.screen && (r.screen.started || r.screen.late || r.screen.error || r.screen.marked || r.screen.poll || r.screen.remind || r.screen.formNo || r.screen.formNoError))) log({ ev: 'recruit_leads', ...r }); })
       .catch((e) => { log({ ev: 'recruit_leads_err', err: String(e.message || e).slice(0, 200) }); return onError(e).catch(() => {}); });
   };
   // "לא התקבל" messages (reject.js): checked every minute, runs once a day at 17:00; separate from the leads run

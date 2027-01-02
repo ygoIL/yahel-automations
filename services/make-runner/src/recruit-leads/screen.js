@@ -14,9 +14,17 @@
 //  * one opening per phone ever, no reminders, "לא רלוונטי"/"הסר" ends it at once;
 //  * the opening is personal (name + the form they filled), so it isn't read as spam.
 // SCREEN_MODE: off (default) | test (only phones in SCREEN_TEST_PHONES) | live.
+//
+// Since 2/1/2027 (owner: "תעשה הכל שזה ישתפר") the questionnaire goes out from the official yes number, so the limits of
+// the bot line above are eased: up to SCREEN_PER_RUN (3) openings per run, SCREEN_MAX_PER_DAY (80), and the window is
+// Sun–Thu 08:00–21:00, Fri 08:00–14:00 and Saturday night after Shabbat (18:00–21:30 winter time, 20:30–22:00 summer time).
+// Also new: one reminder after SCREEN_REMIND_H (3) hours to whoever hasn't finished (remind()); a "מתאים" candidate picks an
+// interview time from the times Tali opens (slots.js); a lead who answered "לא" in the form gets the polite "לא התקבל"
+// message once (SCREEN_FORMNO_MODE live | off), only for leads that came in after this went live.
 // Stored per candidate until a week after it ends: phone, first name, answers (needed to match replies and to send the summary).
 const store = require('../store');
 const yes = require('./yes');
+const slots = require('./slots');
 
 const E = process.env;
 const STATE = 'jobs/recruit-screen';
@@ -27,7 +35,10 @@ const TO = () => String(E.SCREEN_TO || '972504445169').replace(/\D/g, ''); // י
 // also gets every finished questionnaire (✅ and ⚠️, not ⏳/⛔): טלי, owner 30/12/2026
 const CC = () => String(E.SCREEN_CC == null ? '972525102820' : E.SCREEN_CC).split(',').map((x) => x.replace(/\D/g, '').replace(/^0/, '972')).filter((x) => x.length >= 11 && x !== TO());
 const TESTS = () => String(E.SCREEN_TEST_PHONES || TO()).split(',').map(p9).filter((x) => x.length === 9);
-const MAX_DAY = () => Number(E.SCREEN_MAX_PER_DAY) || 40;
+const MAX_DAY = () => Number(E.SCREEN_MAX_PER_DAY) || 80;
+const PER_RUN = () => Number(E.SCREEN_PER_RUN) || 3;
+const REMIND = () => (Number(E.SCREEN_REMIND_H) || 3) * HOUR;
+const formNoOn = () => (E.SCREEN_FORMNO_MODE || 'live').toLowerCase() === 'live';
 const TIMEOUT = () => (Number(E.SCREEN_TIMEOUT_H) || 24) * HOUR;
 const MAX_WAIT = () => (Number(E.SCREEN_MAX_WAIT_H) || 48) * HOUR;
 const GATEWAY = () => (E.WA_GATEWAY_URL || 'https://wa-gateway-production-3ddb70bf.up.railway.app').replace(/\/$/, '');
@@ -79,7 +90,11 @@ async function gw(path, body) {
 }
 const realDeps = { send: (phone, message) => gw('/send', { phone, message }), watch: (phone, hours) => gw('/recruit/watch', { phone, hours }),
   yesText: (sid, message) => yes.text(sid, message),
-  yesStart: (phone, name) => yes.send('screen', phone, name, yes.clearAnswers()), yesAnswers: (sid) => yes.answers(sid), channel: () => yes.channel() };
+  yesStart: (phone, name) => yes.send('screen', phone, name, yes.clearAnswers()), yesAnswers: (sid) => yes.answers(sid), channel: () => yes.channel(),
+  yesReject: (phone, name) => yes.send('reject', phone, name),
+  slotsFree: (now) => slots.free({ sheets: require('../google').sheets, id: require('./sheet').SHEET(), now }),
+  slotsBook: (o) => slots.book({ sheets: require('../google').sheets, id: require('./sheet').SHEET(), ...o }),
+  slotsInterview: (o) => slots.setInterview({ sheets: require('../google').sheets, id: require('./sheet').SHEET(), tab: require('./sheet').TAB(), ...o }) };
 const viaYes = (deps) => (deps.channel ? deps.channel() : 'green') === 'yes';
 // Summaries to ירדן / טלי go on the Yahel line; one that fails waits in st.outbox and is sent again on a later run.
 async function tell(st, deps, to, text) { const r = await deps.send(to, text); if (!r || !r.ok) st.outbox = [...(st.outbox || []), { to, text }].slice(-200); return r; }
@@ -95,11 +110,13 @@ function ilNow(now) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jerusalem', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(now)).map((x) => [x.type, x.value]));
   return { wd: p.weekday, day: `${p.year}-${p.month}-${p.day}`, min: (Number(p.hour) % 24) * 60 + Number(p.minute) };
 }
+// Israel summer time (UTC+3) or winter time (UTC+2): Shabbat ends about 17:30 in winter and 20:00 in summer
+const summer = (now) => /GMT\+3/.test(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jerusalem', timeZoneName: 'short' }).format(new Date(now)));
 function inWindow(now) {
   const { wd, min } = ilNow(now);
-  if (wd === 'Sat') return false;
-  if (wd === 'Fri') return min >= 540 && min < 780;
-  return min >= 540 && min < 1200;
+  if (wd === 'Sat') return summer(now) ? min >= 1230 && min < 1320 : min >= 1080 && min < 1290;
+  if (wd === 'Fri') return min >= 480 && min < 840;
+  return min >= 480 && min < 1260;
 }
 
 // The form's own yes/no answers (parse() of index.js): every "לא" means not relevant, no questionnaire.
@@ -110,6 +127,8 @@ async function startNew(leads, { now = Date.now(), deps = realDeps, handled = nu
   const m = mode(); if (m === 'off') return { started: 0 };
   const st = state();
   if (m === 'live' && !st.since) st.since = new Date(now).toISOString(); // leads from before it went live are never messaged
+  if (m === 'live' && !st.formNoSince) st.formNoSince = new Date(now).toISOString(); // the polite message only to "לא" leads from now on
+  st.formNo = st.formNo || {}; st.noSent = st.noSent || {};
   const out = { started: 0, skipped: 0 };
   const today = ilNow(now).day; if (st.day.d !== today) st.day = { d: today, n: 0 };
   const from = E.SCREEN_SINCE && Date.parse(E.SCREEN_SINCE) < Date.parse(st.since || now) ? E.SCREEN_SINCE : st.since;
@@ -121,9 +140,9 @@ async function startNew(leads, { now = Date.now(), deps = realDeps, handled = nu
     if (handled && handled.has(String(l.id))) { skip('handled'); continue; }
     if (m === 'test' && !TESTS().includes(ph)) { skip('test'); continue; }
     if (!/^5\d{8}$/.test(ph)) { skip('phone'); continue; }
-    if (!formOk(l.answers)) { skip('form'); continue; }
+    if (!formOk(l.answers)) { skip('form'); if (m === 'live' && formNoOn() && Date.parse(l.at) >= Date.parse(st.formNoSince) && !st.noSent[ph]) st.formNo[ph] = { name: l.name || '', at: l.at }; continue; }
     if (st.since && Date.parse(l.at) >= Date.parse(st.since) && now - Date.parse(l.at) > MAX_WAIT()) { skip('old'); continue; } // a past lead (SCREEN_SINCE) has no wait limit
-    if (!inWindow(now) || st.day.n >= MAX_DAY() || out.started) continue; // waits for the next run / window
+    if (!inWindow(now) || st.day.n >= MAX_DAY() || out.started >= PER_RUN()) continue; // waits for the next run / window
     let r;
     if (viaYes(deps)) r = await deps.yesStart('972' + ph, l.name); // the official yes number (ManyChat flow with buttons)
     else {
@@ -137,6 +156,18 @@ async function startNew(leads, { now = Date.now(), deps = realDeps, handled = nu
     st.day.n++; out.started++;
     store.save(STATE, st);
     if (!r.sid) await deps.watch('972' + ph, Math.ceil(TIMEOUT() / HOUR) + 1);
+  }
+  // "לא" in the form: the polite "לא התקבל" message from the yes number, once per phone, in the same hours
+  if (viaYes(deps) && deps.yesReject) {
+    let n = 0;
+    for (const [ph, q] of Object.entries(st.formNo)) {
+      if (st.noSent[ph] || st.c[ph] || (st.sent || {})[ph] || now - Date.parse(q.at) > 3 * DAY) { delete st.formNo[ph]; continue; }
+      if (!inWindow(now) || n >= PER_RUN()) break;
+      const r = await deps.yesReject('972' + ph, q.name);
+      if (!r || !r.ok) { out.formNoError = (r && r.error) || 'failed'; break; }
+      st.noSent[ph] = new Date(now).toISOString(); delete st.formNo[ph]; n++; store.save(STATE, st);
+    }
+    if (n) out.formNo = n;
   }
   store.save(STATE, st);
   return out;
@@ -191,6 +222,7 @@ async function yesReply({ sid, phone, name, text }, { now = Date.now(), deps = r
     try { await deps.yesText(sid, BYE); } catch (e) { out.error = String(e.message || e).slice(0, 200); }
     await tell(st, deps, TO(), summary(c, { stopped: true })); store.save(STATE, st); return { ...out, done: 'stopped' };
   }
+  if (c && c.done === 'finished' && (c.offer || []).length && !c.booked && /^\s*\d{1,2}\s*[.)]?\s*$/.test(t)) return pickSlot(st, c, sid, Number(t.replace(/\D/g, '')), deps, now);
   if (!st.who[ph] || now - Date.parse(st.who[ph]) > 12 * HOUR) {
     const open = c && !c.done && c.step === 0 && c.via === 'yes';
     try { await deps.yesText(sid, WHO + (open ? '\n\nאם עוד לא ענית על השאלון הקצר, אפשר ללחוץ למעלה על "כן, מתחילים".' : '')); st.who[ph] = new Date(now).toISOString(); out.explained = true; }
@@ -198,6 +230,72 @@ async function yesReply({ sid, phone, name, text }, { now = Date.now(), deps = r
   }
   if (t) await tell(st, deps, TO(), `💬 מועמד/ת כתב/ה למספר של yes\nשם: ${(c && c.name) || name || 'לא ידוע'}\nטלפון: 0${ph}\n"${t.slice(0, 500)}"`);
   store.save(STATE, st); return out;
+}
+
+// ---- interview times (slots.js): offered right after a "מתאים" finish, picked by number ----
+const slotLines = (list) => list.map((x, i) => `${i + 1} - ${x.label}`).join('\n') + '\n0 - אף מועד לא מתאים לי';
+const offerText = (c, list) => `מעולה, תודה${yes.first(c.name) ? ' ' + yes.first(c.name) : ''}! 🙌\nנשמח להכיר אותך בראיון במשרד שלנו בנהריה.\nאיזה מועד נוח לך? עונים במספר:\n${slotLines(list)}`;
+async function offerSlots(st, c, deps, now) {
+  if (c.via !== 'yes' || !c.sid || !deps.slotsFree || slots.mode() === 'off') return '';
+  try {
+    const list = await deps.slotsFree(now);
+    if (!list.length) { c.offer = []; return `\n📅 אין שעות ראיון פתוחות בטאב "${slots.TAB()}", צריך לקבוע ראיון ידנית.`; }
+    await deps.yesText(c.sid, offerText(c, list));
+    c.offer = list.map((x) => x.w); c.offerAt = new Date(now).toISOString(); store.save(STATE, st);
+    return `\n📅 נשלחו למועמד/ת ${list.length} מועדים לבחירה. כשיבחר/תבחר, הראיון יירשם בקובץ וההזמנה תצא לבד.`;
+  } catch (e) { return `\n📅 לא הצלחתי לשלוח מועדים לבחירה (${String(e.message || e).slice(0, 80)}), צריך לקבוע ראיון ידנית.`; }
+}
+async function pickSlot(st, c, sid, n, deps, now) {
+  const out = { handled: true, slot: true }; const who = `${c.name || 'מועמד/ת'} (${c.phone})`;
+  const both = async (text) => { await tell(st, deps, TO(), text); for (const p of CC()) await tell(st, deps, p, text); };
+  try {
+    if (n === 0) {
+      c.booked = { none: true, at: new Date(now).toISOString() }; store.save(STATE, st);
+      await deps.yesText(sid, 'אין בעיה 🙂 מישהו מהצוות יחזור אליך לתאם מועד אחר.');
+      await both(`📅 ${who} ענה/תה שאף מועד לא מתאים. צריך להתקשר ולתאם מועד אחר.`); store.save(STATE, st); return { ...out, none: true };
+    }
+    if (n > c.offer.length) { await deps.yesText(sid, `אפשר לבחור מספר מ-1 עד ${c.offer.length}, או 0 אם אף מועד לא מתאים 🙂`); return { ...out, retry: true }; }
+    const w = c.offer[n - 1];
+    const b = await deps.slotsBook({ now, w, name: c.name, phone: c.phone });
+    if (!b.ok) {
+      const list = await deps.slotsFree(now);
+      if (list.length) { c.offer = list.map((x) => x.w); store.save(STATE, st); await deps.yesText(sid, `המועד הזה כבר נתפס 🙈 אלה המועדים הפנויים כרגע:\n${slotLines(list)}`); return { ...out, taken: true }; }
+      c.booked = { none: true, at: new Date(now).toISOString() }; store.save(STATE, st);
+      await deps.yesText(sid, 'המועד הזה כבר נתפס 🙈 מישהו מהצוות יחזור אליך לתאם מועד אחר.');
+      await both(`📅 ${who} רצה מועד שכבר נתפס ואין עוד שעות פתוחות. צריך להתקשר ולתאם.`); store.save(STATE, st); return { ...out, taken: true };
+    }
+    c.booked = { w, at: new Date(now).toISOString() }; store.save(STATE, st);
+    let lead = { ok: true };
+    if (c.lead !== 'test') lead = await deps.slotsInterview({ lead: c.lead, phone: c.phone, w }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 100) }));
+    await deps.yesText(sid, `מעולה! שריינו לך ראיון ב${slots.label(w)} 🗓️\nבהמשך תגיע הודעה עם הכתובת וכל הפרטים.`);
+    await both(`📅 ${who} קבע/ה ראיון ל${slots.label(w)}${lead.ok ? '. נרשם בקובץ, וההזמנה עם הכתובת תצא לבד.' : ', אבל לא הצלחתי לרשום את זה בשורה שלו/ה בקובץ. צריך לכתוב את המועד ידנית במועד ראיון.'}`);
+    store.save(STATE, st); return { ...out, booked: true };
+  } catch (e) {
+    out.error = String(e.message || e).slice(0, 200);
+    await tell(st, deps, TO(), `📅 ${who} ענה/תה "${n}" על המועדים לראיון, אבל משהו נכשל (${out.error.slice(0, 80)}). צריך לבדוק ולקבוע ידנית.`); store.save(STATE, st); return out;
+  }
+}
+
+// Every run: one reminder to whoever hasn't finished after SCREEN_REMIND_H hours (yes number only, in the sending hours).
+// Nothing answered yet → the questionnaire template again (outside 24h window only a template may go out);
+// answered some → a short nudge (they wrote to us, so free text is allowed and the open question still waits for them).
+async function remind({ now = Date.now(), deps = realDeps } = {}) {
+  const st = state(); const out = { reminded: 0 };
+  if (mode() === 'off' || !inWindow(now)) return out;
+  for (const c of Object.values(st.c)) {
+    if (c.done || c.via !== 'yes' || !c.sid || c.reminded || c.lead === 'test') continue;
+    const age = now - Date.parse(c.at); if (age < REMIND() || age > TIMEOUT() - HOUR) continue;
+    if (out.reminded >= PER_RUN()) break;
+    let r;
+    try {
+      if (!c.step) { r = await deps.yesStart('972' + p9(c.phone), c.name); if (r && r.sid) c.sid = r.sid; }
+      else r = await deps.yesText(c.sid, `היי${yes.first(c.name) ? ' ' + yes.first(c.name) : ''} 🙂 נשארו רק עוד כמה שאלות קצרות בשאלון של יהל תקשורת.\nאפשר פשוט לענות על השאלה האחרונה שקיבלת.`);
+    } catch (e) { r = { ok: false, error: String(e.message || e).slice(0, 200) }; }
+    if (!r || !r.ok) { out.error = (r && r.error) || 'failed'; break; }
+    c.reminded = new Date(now).toISOString(); out.reminded++; store.save(STATE, st);
+  }
+  store.save(STATE, st);
+  return out;
 }
 
 // Every run: questionnaires on the yes number — read the answers the ManyChat flow saved on the contact.
@@ -212,8 +310,9 @@ async function poll({ now = Date.now(), deps = realDeps } = {}) {
     const how = (/^stop/i.test(f.rc_done || '') || Q.some((q) => STOP.test(f['rc_' + q.key] || ''))) ? 'stopped' : (f.rc_done === '1' || c.step === Q.length) ? 'finished' : null;
     if (!how) { store.save(STATE, st); continue; }
     c.done = how; c.doneAt = new Date(now).toISOString(); store.save(STATE, st); out[how]++;
-    await tell(st, deps, TO(), summary(c, { stopped: how === 'stopped' }));
-    if (how === 'finished') for (const p of CC()) { await tell(st, deps, p, summary(c)); c.cc = { ...c.cc, [p.slice(-9)]: true }; }
+    const note = how === 'finished' && good(c) ? await offerSlots(st, c, deps, now) : '';
+    await tell(st, deps, TO(), summary(c, { stopped: how === 'stopped' }) + note);
+    if (how === 'finished') for (const p of CC()) { await tell(st, deps, p, summary(c) + note); c.cc = { ...c.cc, [p.slice(-9)]: true }; }
     store.save(STATE, st);
   }
   // summaries that failed earlier (Yahel line down)
@@ -236,6 +335,7 @@ async function sweep({ now = Date.now(), deps = realDeps } = {}) {
   }
   for (const [id, at] of Object.entries(st.skip || {})) if (now - Date.parse(at) > 60 * DAY) delete st.skip[id];
   for (const [ph, at] of Object.entries(st.sent || {})) if (now - Date.parse(at) > 180 * DAY) delete st.sent[ph];
+  for (const [ph, at] of Object.entries(st.noSent || {})) if (now - Date.parse(at) > 180 * DAY) delete st.noSent[ph];
   store.save(STATE, st);
   return { late };
 }
@@ -282,6 +382,6 @@ async function sheetSync({ sheets, id, tab } = {}) {
   return { marked: done.length };
 }
 
-const status = () => { const st = state(); const all = Object.values(st.c); return { mode: mode(), channel: yes.status(), outbox: (st.outbox || []).length, viaYes: all.filter((c) => c.via === 'yes').length, since: st.since || null, to: '…' + TO().slice(-4), cc: CC().map((p) => '…' + p.slice(-4)), today: st.day, open: all.filter((c) => !c.done).length, finished: all.filter((c) => c.done === 'finished').length, good: all.filter((c) => c.done === 'finished' && good(c)).length, timeout: all.filter((c) => c.done === 'timeout').length, stopped: all.filter((c) => c.done === 'stopped').length }; };
+const status = () => { const st = state(); const all = Object.values(st.c); return { mode: mode(), channel: yes.status(), outbox: (st.outbox || []).length, viaYes: all.filter((c) => c.via === 'yes').length, since: st.since || null, to: '…' + TO().slice(-4), cc: CC().map((p) => '…' + p.slice(-4)), today: st.day, open: all.filter((c) => !c.done).length, finished: all.filter((c) => c.done === 'finished').length, good: all.filter((c) => c.done === 'finished' && good(c)).length, timeout: all.filter((c) => c.done === 'timeout').length, stopped: all.filter((c) => c.done === 'stopped').length, reminded: all.filter((c) => c.reminded).length, offered: all.filter((c) => (c.offer || []).length).length, booked: all.filter((c) => c.booked && c.booked.w).length, formNoSent: Object.keys(st.noSent || {}).length, formNoWaiting: Object.keys(st.formNo || {}).length, perRun: PER_RUN(), maxDay: MAX_DAY(), slots: slots.mode() }; };
 
-module.exports = { yesReply, WHO, poll, startNew, startOne, resendCC, sheetSync, mark, colA1, reply, sweep, status, pick, opening, ask, summary, inWindow, formOk, Q };
+module.exports = { remind, offerText, yesReply, WHO, poll, startNew, startOne, resendCC, sheetSync, mark, colA1, reply, sweep, status, pick, opening, ask, summary, inWindow, formOk, Q };
