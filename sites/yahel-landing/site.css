@@ -274,3 +274,7 @@ html.js body .hero{padding-top:138px}
 .pg-partners .foot{font-size:15px}
 .pg-partners #how .cols{grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:32px}
 @media (max-width:860px){.pg-partners .links a{font-size:15px}}
+.pg-partners .tri{grid-template-columns:repeat(3,1fr)}
+.pg-partners .pane{padding:36px 28px 32px}
+.pg-partners .pane h3{font-size:26px}
+@media (max-width:960px){.pg-partners .tri{grid-template-columns:1fr}}
