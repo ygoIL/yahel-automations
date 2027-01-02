@@ -293,9 +293,13 @@ async function run({ write = false, send = false, month = MONTH(), final, now = 
   store.save(GREEN, green);
   const days = await callDays(deps.days || require('../dialer/attendance').days, `${month}-01`, minKey(addDays(today, -1), monthEnd(month)));
   const s = score({ reps, deals: p.deals, lines: li.lines, days, exceptions: ex, aliases, agentAliases: { ...require('../dialer/repstatus').BUILTIN_ALIASES, ...ag }, month, final, rules: rules() });
+  // CONTEST_EXCLUDE: managers who sell but do not compete. They are scored first and dropped after, so their sales stay theirs and go to nobody else.
+  const out = new Set((E.CONTEST_EXCLUDE || '').split(',').map(clean).filter(Boolean)); const isOut = (n) => out.has(clean(n));
+  for (const n of out) if (!reps.some((r) => clean(r.name) === n)) problems.push(`CONTEST_EXCLUDE: ${n} לא נמצא ב'יעדים'`);
+  s.table = s.table.filter((x) => !isOut(x.name)).map((x, i) => ({ ...x, place: i + 1 }));
   problems.push(...p.problems, ...li.problems, ...ex.problems, ...s.problems);
   const pt = dates.parts(now, TZ); const at = `${pad(pt.D)}/${pad(pt.M)} ${pad(pt.h)}:${pad(pt.m)}`;
-  const res = { status: 'done', month, final, at, table: s.table, problems, unknown: s.unknown, reps: reps.map((x) => x.name), exceptions: data.exc.map((x, i) => ({ row: i + 1, cells: Array.from({ length: 5 }, (_, j) => norm(x[j])) })).slice(1).filter((x) => x.cells.some(Boolean)), message: message(s.table, month, final), wrote: false, group: null };
+  const res = { status: 'done', month, final, at, table: s.table, problems, unknown: s.unknown, reps: reps.map((x) => x.name).filter((n) => !isOut(n)), exceptions: data.exc.map((x, i) => ({ row: i + 1, cells: Array.from({ length: 5 }, (_, j) => norm(x[j])) })).slice(1).filter((x) => x.cells.some(Boolean)), message: message(s.table, month, final), wrote: false, group: null };
   if (month === MONTH()) store.save(LAST, res);
   if (write) { await writeBoard(sheets, data.titles, boardRows(s.table, problems, at, final)); res.wrote = true; }
   if (send && res.message) {

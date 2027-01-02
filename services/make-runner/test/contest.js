@@ -87,6 +87,11 @@ const B = 'יס וסיב יס';
     const s1 = await hit('POST', base + '/settings', { rules: { line: 3, late: -1, lateAfter: '10:00' }, time: '09:30', send: false }); assert.strictEqual(s1.code, 200); assert.strictEqual(s1.json.result.table[0].total, 16); assert.strictEqual(s1.json.time, '09:30'); assert.strictEqual(K.mode(), 'board');
     for (const b of [{ rules: { line: 'x' } }, { rules: { nope: 1 } }, { rules: { lowMin: 200 } }, { rules: { late: 5 } }, { time: '03:00' }, { alias: { from: 'א', to: 'זר' } }]) assert.strictEqual((await hit('POST', base + '/settings', b)).code, 400, JSON.stringify(b));
     assert.strictEqual((await hit('POST', base + '/settings', { rules: { line: 2 }, send: true, alias: { from: 'קיצור', to: names[1] } })).json.aliases['קיצור'], names[1]); assert.strictEqual(K.mode(), 'live');
+    { // a manager who sells does not compete: his reps move up, his points go to nobody
+      const before = (await hit('POST', base + '/refresh')).json.result; const top = before.table[0].name; process.env.CONTEST_EXCLUDE = ` ${top} ,אין כזה`;
+      const r = (await hit('POST', base + '/refresh')).json.result; assert.ok(!r.table.some((x) => x.name === top) && !r.reps.includes(top)); assert.strictEqual(r.table.length, before.table.length - 1);
+      assert.deepStrictEqual(r.table.map((x) => [x.place, x.name, x.total]), before.table.slice(1).map((x, i) => [i + 1, x.name, x.total])); assert.ok(r.problems.some((x) => x.includes('אין כזה')) && !r.unknown.includes(top)); delete process.env.CONTEST_EXCLUDE;
+    }
     calls.length = 0; assert.strictEqual((await hit('POST', base + '/exception', { date: '2027-01-04', rep: names[1], kind: 'points', points: -5 })).code, 200); assert.ok(calls.some((c) => c.url.includes(':append') && c.body.values[0][3] === -5));
     assert.strictEqual((await hit('POST', base + '/exception', { date: '2027-01-04', rep: 'זר', kind: 'skip' })).code, 400);
     assert.strictEqual((await hit('POST', base + '/exception-remove', { row: 2, cells: ['a', 'b', 'c', 'd', 'e'] })).code, 400, 'the row changed in the sheet');
